@@ -1,0 +1,1687 @@
+import * as THREE from "three";
+import { listRooms } from "../net/room";
+import { AudioSys } from "./audio/audio";
+import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
+import { BIOMES } from "./data/biomes";
+import { BOSS_TITLES, ENEMIES } from "./data/enemies";
+import { DIFFICULTIES, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, UPGRADES, type Profile, type Settings } from "./data/meta";
+import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { REACTIONS, SPELLS } from "./data/spells";
+import { ELEMENT_COLOR, ELEMENTS, type Element } from "./data/weapons";
+import { Body } from "./player/body";
+import { center, Combat, hex, spellScale } from "./player/combat";
+import { Hazards } from "./player/hazards";
+import { Input } from "./player/input";
+import { Shots } from "./player/shots";
+import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
+import { loadModels } from "./render/assets";
+import { Environment, QUALITY } from "./render/env";
+import { Fx } from "./render/fx";
+import { patchFog, shared } from "./render/materials";
+import { Overlay, type Marker } from "./render/overlay";
+import { View } from "./render/view";
+import { ViewModel } from "./render/viewmodel";
+import { ClientSession, HostSession, type Me, type Session } from "./session";
+import {
+  ES, PF, type ClientMsg, type HostMsg, type HudState, type LobbyPlayer, type PlayerFx, type PlayerSnap, type RunResult, type Snapshot,
+} from "./sim/protocol";
+import { Store, type ShopItem } from "./store";
+import { World, type Poi } from "./world/world";
+
+interface Pick {
+  floor: Rarity;
+  title: string;
+  list: PerkDef[] | null;
+}
+interface Zone {
+  p: V3;
+  r: number;
+  t: number;
+}
+
+const DOWN_TIME = 40;
+const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, used: [], ready: [], kills: [] };
+
+/** Owns the frame loop and glues session, simulation views, player and UI together. */
+export class Game {
+  readonly store = new Store();
+  readonly audio = new AudioSys();
+  readonly view: View;
+  readonly input: Input;
+  readonly overlay: Overlay;
+  readonly fx: Fx;
+  readonly vm: ViewModel;
+  readonly body = new Body();
+  readonly shots: Shots;
+  readonly hazards: Hazards;
+  readonly avatars: Avatars;
+  enemies!: Enemies;
+  combat: Combat | null = null;
+  world!: World;
+  profile: Profile;
+  stats: Stats = baseStats();
+  build: Build = {};
+  difficulty = 0;
+  stage = 0;
+  inDome = false;
+  domes: Zone[] = [];
+  private wells: Zone[] = [];
+  private env: Environment | null = null;
+  private session: Session | null = null;
+  private hud: HudState = EMPTY_HUD;
+  private lobbyPlayers: LobbyPlayer[] = [];
+  private snaps: Snapshot[] = [];
+  private clock = 0;
+  private playing = false;
+  private hp = 100;
+  private shield = 0;
+  private lastHurt = 0;
+  private downT = 0;
+  private downed = false;
+  private dead = false;
+  private spares = 1;
+  private spareT = 0;
+  private phoenix = true;
+  private sparks = 0;
+  private rerolls = 0;
+  private picks: Pick[] = [];
+  private pickOpen = 0;
+  private shop: ShopItem[] | null = null;
+  private use: { key: string; t: number } | null = null;
+  private stateT = 0;
+  private uiT = 0;
+  private menuT = 0;
+  private keepers: Keeper[] = [];
+  private trauma = 0;
+  private punch = { x: 0, y: 0, vx: 0, vy: 0 };
+  private dip = 0;
+  private tilt = 0;
+  private fov = 95;
+  private hurtFx = 0;
+  private flashFx = 0;
+  private slowmo = 0;
+  private timers: { t: number; f: () => void }[] = [];
+  private orbitT = 0;
+  private orbs: V3[] = [];
+  private drops = new Map<number, { p: V3; mesh: THREE.Mesh }>();
+  private readonly dropGeo = new THREE.IcosahedronGeometry(0.28, 1);
+  private readonly dropMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x7dffc8).multiplyScalar(1.6) });
+  private rope: V3 | null = null;
+  private mateRopes = new Map<number, { p: V3; t: number }>();
+  private mateHook = new Map<number, V3>();
+  private toastId = 0;
+  private bannerT = 0;
+  private hint = 0;
+  private hintT = 0;
+  private bossBar = 0;
+  private raf = 0;
+  private lastT = 0;
+  private worker: Worker | null = null;
+  private warnedPicks = false;
+  private rng = makeRng(randomSeed());
+  private disposed = false;
+  private frames = 0;
+  private fpsT = 0;
+  fps = 0;
+
+  constructor(gl: HTMLCanvasElement, hud: HTMLCanvasElement) {
+    patchFog();
+    this.profile = loadProfile();
+    this.view = new View(gl, QUALITY[this.profile.settings.quality]);
+    this.input = new Input(gl);
+    this.overlay = new Overlay(hud);
+    this.fx = new Fx(this.view.scene);
+    this.vm = new ViewModel(this.view.gunScene);
+    this.shots = new Shots(this);
+    this.hazards = new Hazards(this);
+    this.avatars = new Avatars(this.view.scene, this.profile.settings.quality !== "low");
+    this.audio.setVolumes(this.profile.settings);
+    this.input.onLock = (locked) => {
+      this.store.set({ locked });
+      if (!locked && this.playing && this.store.state.modal === "none" && !document.hidden) this.setModal("pause");
+    };
+    this.input.onEscape = () => {
+      if (this.playing && this.store.state.modal !== "none") this.resume();
+    };
+    window.addEventListener("resize", this.onResize);
+    window.addEventListener("beforeunload", this.onUnload);
+    this.startTicker();
+  }
+
+  private readonly onResize = () => {
+    this.view.resize();
+    this.overlay.resize();
+  };
+  private readonly onUnload = (e: BeforeUnloadEvent) => {
+    if (this.playing) e.preventDefault();
+  };
+
+  async boot() {
+    let m = 0;
+    let a = 0;
+    const report = () => this.store.set({ loading: m * 0.75 + a * 0.2 });
+    await Promise.all([
+      loadModels((f) => { m = f; report(); }),
+      this.audio.preload((f) => { a = f; report(); }),
+      document.fonts.load("700 20px 'Golos Text'").catch(() => []),
+    ]);
+    if (this.disposed) return;
+    this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
+    this.loadWorld(new World(20261, 0));
+    this.showMenuScene();
+    this.store.set({ loading: 1, screen: "menu" });
+    this.audio.setMusic("menu");
+    this.lastT = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** A worker clock keeps the host simulating while its tab is in the background. */
+  private startTicker() {
+    try {
+      const url = URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: "text/javascript" }));
+      this.worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      this.worker.onmessage = () => {
+        if (document.hidden) this.step(performance.now(), false);
+      };
+    } catch {
+      // Without a worker the host simply pauses in the background.
+    }
+  }
+
+  private readonly frame = (now: number) => {
+    this.raf = requestAnimationFrame(this.frame);
+    this.step(now, true);
+  };
+
+  private step(now: number, render: boolean) {
+    const real = clamp((now - this.lastT) / 1000, 0.0001, render ? 0.1 : 0.5);
+    this.lastT = now;
+    this.frames++;
+    this.fpsT += real;
+    if (this.fpsT > 0.5) {
+      this.fps = Math.round(this.frames / this.fpsT);
+      this.frames = this.fpsT = 0;
+    }
+    const paused = this.isPaused();
+    if (this.session instanceof HostSession) this.session.paused = paused;
+    this.slowmo = Math.max(0, this.slowmo - real);
+    // Hit-stop only bends local time when nobody else shares the clock.
+    const dt = paused ? 0 : real * (this.slowmo > 0 && this.session?.solo ? 0.35 : 1);
+    shared.uTime.value += paused ? 0 : dt;
+    this.session?.update(dt);
+    if (this.playing) this.play(dt, real);
+    else this.menu(real);
+    if (render) this.view.render(real);
+    this.input.endFrame();
+  }
+
+  private isPaused() {
+    return this.playing && !!this.session?.solo && this.store.state.modal !== "none";
+  }
+
+  // ---------------------------------------------------------------- world
+
+  private loadWorld(w: World) {
+    this.env?.dispose(this.view.scene);
+    this.world = w;
+    this.stage = w.stage;
+    this.fx.clear();
+    this.fx.world = w;
+    this.shots.clear();
+    this.hazards.clear();
+    this.enemies.clear();
+    for (const d of this.drops.values()) this.view.scene.remove(d.mesh);
+    this.drops.clear();
+    this.domes = [];
+    this.wells = [];
+    this.env = new Environment(w, this.view.scene, QUALITY[this.profile.settings.quality]);
+  }
+
+  private showMenuScene() {
+    this.vm.root.visible = false;
+    this.overlay.clear();
+    this.avatars.clear();
+    this.refreshKeepers();
+  }
+
+  private refreshKeepers() {
+    for (const k of this.keepers) this.view.scene.remove(k.root);
+    this.keepers = [];
+    if (this.playing) return;
+    const list: { color: number }[] = this.store.state.screen === "lobby" && this.lobbyPlayers.length ? this.lobbyPlayers : [{ color: this.profile.color }];
+    const t = this.world.spawn;
+    const a = this.world.tramYaw;
+    list.forEach((p, i) => {
+      const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], true);
+      const side = (i - (list.length - 1) / 2) * 1.7;
+      const x = t.x - Math.sin(a) * side - Math.cos(a) * 1.5;
+      const z = t.z + Math.cos(a) * side - Math.sin(a) * 1.5;
+      k.root.position.set(x, this.world.ground(x, z, t.y + 2, 1), z);
+      k.root.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)) + 0.25;
+      k.play(i % 2 ? "idle" : "idle");
+      this.view.scene.add(k.root);
+      this.keepers.push(k);
+    });
+  }
+
+  private menu(dt: number) {
+    if (!this.env) return;
+    this.menuT += dt;
+    const t = this.world.spawn;
+    const a = this.world.tramYaw;
+    const cam = this.view.camera;
+    const sway = Math.sin(this.menuT * 0.14) * 0.16;
+    const wide = this.store.state.screen === "lobby" ? 6.4 : 5.2;
+    const ang = a + Math.PI + sway - 0.38;
+    cam.position.set(t.x + Math.cos(ang) * wide, t.y + 1.75 + Math.sin(this.menuT * 0.2) * 0.12, t.z + Math.sin(ang) * wide);
+    // Look past the figure so it stands on the right third, clear of the menu column.
+    const right = { x: -Math.sin(ang), z: Math.cos(ang) };
+    const off = this.store.state.screen === "lobby" ? 0 : 1.45 * Math.min(1, this.view.camera.aspect - 0.6);
+    cam.lookAt(t.x - Math.cos(a) * 1.5 + right.x * off, t.y + 1.75, t.z - Math.sin(a) * 1.5 + right.z * off);
+    this.view.setFov(84);
+    for (const k of this.keepers) k.update(dt);
+    this.env.sky.ignite = 0.12;
+    this.env.update(cam.position, new THREE.Vector3(t.x, t.y, t.z), dt);
+    this.fx.update(dt);
+    this.audio.listener(cam.position, 0);
+    this.view.grade.put("uHurt", 0);
+    this.view.grade.put("uDead", 0);
+    this.view.grade.put("uFlash", 0);
+    this.view.grade.put("uFocus", 0);
+    this.view.grade.put("uSpeed", 0);
+  }
+
+  // ---------------------------------------------------------------- lobby
+
+  private me(): Me {
+    const p = this.profile;
+    return { name: p.name, color: p.color, level: levelFromXp(p.xp), weapons: p.loadout.w };
+  }
+  private readonly events = {
+    onMsg: (m: HostMsg) => this.onMsg(m),
+    onSnapshot: (s: Snapshot) => this.onSnapshot(s),
+    onClosed: (reason: string) => this.onClosed(reason),
+  };
+
+  startSolo(difficulty: number) {
+    this.leave();
+    const s = new HostSession(this.me(), this.events);
+    this.session = s;
+    s.setDifficulty(difficulty);
+    s.start();
+    this.input.lock();
+  }
+
+  async createRoom(isPublic: boolean) {
+    this.store.set({ busy: "Готовим вагон", error: "" });
+    try {
+      this.leave();
+      this.session = await HostSession.open(this.me(), isPublic, this.events);
+      this.store.set({ screen: "lobby", busy: "" });
+      this.refreshLobby();
+    } catch (e) {
+      this.store.set({ busy: "", error: e instanceof Error ? e.message : "Не удалось создать отряд" });
+    }
+  }
+
+  async joinRoom(code: string) {
+    this.store.set({ busy: "Ищем вагон", error: "" });
+    try {
+      this.leave();
+      this.session = await ClientSession.open(code.trim().toUpperCase(), this.me(), this.events);
+      this.store.set({ screen: "lobby", busy: "" });
+      this.refreshLobby();
+    } catch (e) {
+      this.store.set({ busy: "", error: e instanceof Error ? e.message : "Не удалось войти" });
+    }
+  }
+
+  async refreshRooms() {
+    try {
+      this.store.set({ rooms: await listRooms() });
+    } catch {
+      this.store.set({ rooms: [] });
+    }
+  }
+
+  setDifficulty(d: number) {
+    this.session?.setDifficulty(d);
+  }
+  startRun() {
+    if (!this.session?.isHost) return;
+    this.session.start();
+    this.input.lock();
+  }
+  private refreshLobby() {
+    if (!this.session) return;
+    this.store.set({
+      lobby: { players: this.lobbyPlayers, difficulty: this.difficulty, code: this.session.code, isHost: this.session.isHost, mySlot: this.session.slot, inRun: this.playing },
+    });
+    if (!this.playing) this.refreshKeepers();
+  }
+
+  leave() {
+    this.session?.close();
+    this.session = null;
+    this.lobbyPlayers = [];
+  }
+  toMenu() {
+    if (this.playing) this.bank(false);
+    this.leave();
+    this.stopPlaying();
+    this.loadWorld(new World(20261, 0));
+    this.store.set({ screen: "menu", modal: "none", lobby: null, hud: null, end: null, banner: null, toasts: [], error: "" });
+    this.showMenuScene();
+    this.audio.setMusic("menu");
+  }
+  toLobby() {
+    if (!this.session) {
+      this.toMenu();
+      return;
+    }
+    this.session.toLobby();
+    this.stopPlaying();
+    this.loadWorld(new World(20261, 0));
+    this.store.set({ screen: this.session.code ? "lobby" : "menu", modal: "none", hud: null, end: null, banner: null });
+    if (!this.session.code) this.leave();
+    this.showMenuScene();
+    this.refreshLobby();
+    this.audio.setMusic("menu");
+  }
+
+  private onClosed(reason: string) {
+    const was = this.playing;
+    this.toMenu();
+    this.store.set({ error: was ? `${reason}. Угли за рейс сохранены.` : reason });
+  }
+
+  updateProfile(f: (p: Profile) => void) {
+    f(this.profile);
+    saveProfile(this.profile);
+    this.store.set({ profileRev: this.store.state.profileRev + 1 });
+    if (this.session && !this.playing) this.session.setMe(this.me());
+    if (!this.playing) this.refreshKeepers();
+  }
+  setSettings(p: Partial<Settings>) {
+    const q = this.profile.settings.quality;
+    this.profile.settings = { ...this.profile.settings, ...p };
+    saveProfile(this.profile);
+    this.audio.setVolumes(this.profile.settings);
+    if (p.quality && p.quality !== q) {
+      this.view.setQuality(QUALITY[p.quality]);
+      const used = this.hud.used;
+      this.env?.dispose(this.view.scene);
+      this.env = new Environment(this.world, this.view.scene, QUALITY[p.quality]);
+      for (const id of used) this.env.setPoiUsed(id);
+      this.env.setGate(this.hud.phase === "gate");
+    }
+    this.store.set({ profileRev: this.store.state.profileRev + 1 });
+  }
+
+  // ---------------------------------------------------------------- run lifecycle
+
+  private beginStage(m: Extract<HostMsg, { k: "stage" }>) {
+    const first = !this.playing;
+    this.difficulty = m.difficulty;
+    if (first) {
+      this.build = {};
+      this.picks = [];
+      this.sparks = 25 * (this.profile.upgrades.purse ?? 0);
+      this.rerolls = 1 + (this.profile.upgrades.reroll ?? 0);
+      this.spares = 1 + (this.profile.upgrades.spare ?? 0);
+      this.recalc();
+      this.hp = this.stats.maxHp;
+      this.shield = this.stats.shield;
+      this.vm.root.visible = true;
+      this.combat = new Combat(this, this.profile.loadout.w, this.profile.loadout.s);
+      // Joining late: catch up on the levels the crew already earned.
+      for (let i = 1; i < m.level; i++) this.picks.push({ floor: "common", title: "Новый уровень", list: null });
+      this.hint = this.profile.stats.runs === 0 ? 1 : 0;
+      this.hintT = 0;
+    }
+    this.hud = { ...EMPTY_HUD, level: m.level, time: first ? 0 : this.hud.time };
+    this.playing = true;
+    for (const k of this.keepers) this.view.scene.remove(k.root);
+    this.keepers = [];
+    this.loadWorld(new World(m.seed, m.stage));
+    this.snaps = [];
+    this.avatars.clear();
+    this.downed = this.dead = false;
+    this.phoenix = true;
+    this.shop = null;
+    this.hp = Math.max(this.hp, this.stats.maxHp * 0.7);
+    const slot = Math.max(0, this.session?.slot ?? 0);
+    const s = this.world.spawn;
+    const a = this.world.tramYaw;
+    const x = s.x - Math.sin(a) * (slot - 1.5) * 1.6;
+    const z = s.z + Math.cos(a) * (slot - 1.5) * 1.6;
+    this.body.place({ x, y: this.world.ground(x, z, s.y + 3, 1), z }, Math.atan2(-s.x, -s.z));
+    const b = this.world.biome;
+    this.store.set({ screen: "game", modal: "none", end: null, shop: null, cards: null, toasts: [] });
+    this.banner(b.name, b.lore, "stage", 6.5);
+    this.audio.stopLoops();
+    this.audio.play("tram_arrive");
+    this.audio.setMusic("run");
+    this.sendXp();
+  }
+
+  private stopPlaying() {
+    this.playing = false;
+    this.combat = null;
+    this.enemies.clear();
+    this.avatars.clear();
+    this.shots.clear();
+    this.hazards.clear();
+    this.audio.stopLoops();
+    this.input.unlock();
+    this.rope = null;
+    this.timers = [];
+  }
+
+  /** Turns run progress into permanent currency. Runs once, also when a run is abandoned. */
+  private bank(win: boolean, r?: RunResult) {
+    const kills = (r?.kills ?? this.hud.kills)[this.session?.slot ?? 0] ?? 0;
+    const beacons = r?.beacons ?? this.stage * 3 + this.hud.beacons.filter((b) => b >= 1).length;
+    const bosses = r?.bosses ?? this.stage;
+    const k = DIFFICULTIES[this.difficulty]?.reward ?? 1;
+    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (win ? 180 : 0)) * k);
+    const xp = Math.round(embers * 1.5 + (r?.time ?? this.hud.time) * 0.15);
+    const p = this.profile;
+    const before = levelFromXp(p.xp);
+    p.embers += embers;
+    p.xp += xp;
+    p.stats.runs++;
+    p.stats.kills += kills;
+    p.stats.bosses += bosses;
+    if (win) {
+      p.stats.wins++;
+      p.stats.bestTime = p.stats.bestTime ? Math.min(p.stats.bestTime, r?.time ?? 0) : (r?.time ?? 0);
+      p.maxDifficulty = Math.max(p.maxDifficulty, Math.min(DIFFICULTIES.length, this.difficulty + 2));
+    }
+    saveProfile(p);
+    this.store.set({ profileRev: this.store.state.profileRev + 1 });
+    return { embers, xp, levelUp: levelFromXp(p.xp) - before };
+  }
+
+  private finish(r: RunResult) {
+    if (!this.playing) return;
+    const gain = this.bank(r.win, r);
+    const names = this.lobbyPlayers.map((p) => ({ slot: p.slot, name: p.name, color: p.color, kills: r.kills[p.slot] ?? 0 }));
+    this.stopPlaying();
+    this.overlay.clear();
+    this.vm.root.visible = false;
+    this.audio.setMusic(r.win ? "victory" : "defeat");
+    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, names } });
+  }
+
+  // ---------------------------------------------------------------- messages
+
+  send(m: ClientMsg) {
+    this.session?.send(m);
+  }
+
+  private onSnapshot(s: Snapshot) {
+    if (!this.playing) return;
+    const last = this.snaps[this.snaps.length - 1];
+    if (last && s.time < last.time - 1) this.snaps = [];
+    this.snaps.push(s);
+    if (this.snaps.length > 12) this.snaps.shift();
+  }
+
+  private name(slot: number) {
+    return this.lobbyPlayers.find((p) => p.slot === slot)?.name ?? "Фонарщик";
+  }
+  private colorOf(slot: number) {
+    return PLAYER_COLORS[this.lobbyPlayers.find((p) => p.slot === slot)?.color ?? 0] ?? PLAYER_COLORS[0];
+  }
+  private get slot() {
+    return this.session?.slot ?? 0;
+  }
+
+  private onMsg(m: HostMsg) {
+    switch (m.k) {
+      case "welcome":
+        if (this.session) this.session.slot = m.slot;
+        return;
+      case "lobby": {
+        const joined = m.players.filter((p) => !this.lobbyPlayers.some((q) => q.slot === p.slot));
+        if (this.lobbyPlayers.length && joined.length) {
+          this.audio.play("player_join");
+          if (this.playing) for (const p of joined) this.toast(`${p.name} в вагоне`, "info");
+        }
+        this.lobbyPlayers = m.players;
+        if (!this.playing) this.difficulty = m.difficulty;
+        this.refreshLobby();
+        return;
+      }
+      case "stage":
+        this.beginStage(m);
+        return;
+      case "leave":
+        if (this.playing) this.toast(`${this.name(m.slot)} сошёл с рейса`, "info");
+        this.avatars.remove(m.slot);
+        return;
+      default:
+        if (this.playing) this.onRunMsg(m);
+    }
+  }
+
+  private onRunMsg(m: Exclude<HostMsg, { k: "welcome" | "lobby" | "stage" | "leave" }>) {
+    const { fx, audio, overlay } = this;
+    switch (m.k) {
+      case "hud": {
+        for (const id of m.used) if (!this.hud.used.includes(id)) this.env?.setPoiUsed(id);
+        this.hud = m;
+        this.env?.setGate(m.phase === "gate");
+        break;
+      }
+      case "die":
+        this.onDeath(m);
+        break;
+      case "proj":
+        this.shots.foe(m.kind, m.list, m.dmg, m.home);
+        audio.play("enemy_shoot", { at: { x: m.list[0]?.[0] ?? 0, y: m.list[0]?.[1] ?? 0, z: m.list[0]?.[2] ?? 0 }, vol: m.kind === "queen" || m.kind === "eclipse" ? 0.4 : 0.8, gap: 0.09 });
+        break;
+      case "tele":
+      case "ring":
+      case "beams":
+      case "pull":
+        this.hazards.on(m);
+        break;
+      case "boom":
+        fx.element(m.p, m.el === "none" ? "fire" : m.el, m.r);
+        audio.play(m.r > 5 ? "explosion_big" : "explosion", { at: m.p, vol: 0.7 });
+        this.shakeAt(m.p, 0.35);
+        break;
+      case "cast":
+        this.onCast(m);
+        break;
+      case "dn":
+        for (const [id, dmg, crit, el] of m.list) {
+          const v = this.enemies.views.get(id);
+          if (!v) continue;
+          v.flash = Math.max(v.flash, 0.7);
+          overlay.number(center(v), dmg, crit === 1, hex(ELEMENT_COLOR[ELEMENTS[el] ?? "none"]), id + 1e5);
+        }
+        if (m.list.length) overlay.hitmark(false);
+        break;
+      case "react": {
+        const r = REACTIONS[m.r];
+        overlay.word(m.p, r.name, hex(r.color));
+        fx.explosion(m.p, r.radius + 1, r.color, 0xffffff);
+        audio.play("reaction", { at: m.p, vary: 0.1 });
+        break;
+      }
+      case "drop": {
+        const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
+        mesh.position.set(m.p.x, m.p.y, m.p.z);
+        this.view.scene.add(mesh);
+        this.drops.set(m.id, { p: m.p, mesh });
+        break;
+      }
+      case "taken": {
+        const d = this.drops.get(m.id);
+        if (!d) break;
+        this.view.scene.remove(d.mesh);
+        this.drops.delete(m.id);
+        fx.burst(d.p, { n: 10, color: 0xffffff, color2: 0x7dffc8, speed: 5, up: 2, size: 0.25, life: 0.4, streak: 1 });
+        if (m.by === this.slot) {
+          this.heal(22 + this.stats.maxHp * 0.12);
+          audio.play("heal");
+        }
+        break;
+      }
+      case "level":
+        this.picks.push({ floor: "common", title: `Уровень ${m.level}`, list: null });
+        audio.play("level_up");
+        this.flashFx = Math.max(this.flashFx, 0.35);
+        fx.shell({ ...this.body.p, y: this.body.p.y + 1 }, 0.5, 6, 0.7, 0xffd98a);
+        this.heal(this.stats.maxHp * 0.12);
+        break;
+      case "used":
+        this.onUsed(m.id, m.by);
+        break;
+      case "beacon":
+        this.onBeacon(m.i, m.state);
+        break;
+      case "phase":
+        this.onPhase(m);
+        break;
+      case "revive":
+        if (m.slot === this.slot && this.downed && !this.dead) {
+          this.stand(0.45);
+          this.toast(`${this.name(m.by)} вернул тебе огонь`, "good");
+        } else fx.shell(this.avatars.list.get(m.slot)?.snap ?? this.body.p, 0.4, 4, 0.6, 0xffd98a);
+        break;
+      case "respawn":
+        if (this.downed || this.dead) {
+          const mate = [...this.avatars.list.values()].find((a) => !(a.snap.flags & (PF.down | PF.dead)));
+          if (this.dead && mate) this.body.place({ x: mate.snap.x, y: mate.snap.y + 1, z: mate.snap.z }, this.body.yaw);
+          this.stand(0.6);
+        }
+        break;
+      case "fx":
+        if (m.by !== this.slot) this.onMateFx(m.by, m.fx);
+        break;
+      case "end":
+        this.finish(m.result);
+        break;
+      default:
+        assertNever(m);
+    }
+  }
+
+  private onDeath(m: Extract<HostMsg, { k: "die" }>) {
+    const { fx, audio, build, stats } = this;
+    const def = ENEMIES[m.t];
+    this.enemies.remove(m.id);
+    fx.death(m.p, def.color, def.boss ? 6 : m.elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
+    const mine = m.by === this.slot;
+    audio.play(def.boss ? "boss_death" : m.t === "brute" || m.elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: def.boss ? 300 : 60, vary: 0.12 });
+    if (m.by >= 0 || def.boss) {
+      this.sparks += m.sp;
+      // Sparks stream to the player: a reward you can see.
+      const b = this.body.p;
+      for (let i = 0; i < Math.min(m.sp, 6); i++) {
+        fx.burst(m.p, { n: 1, color: 0xfff0b0, color2: 0xffb347, speed: 3, size: 0.3, life: 0.55, streak: 1, drag: 0.2, dir: { x: (b.x - m.p.x) * 1.7, y: (b.y + 1 - m.p.y) * 1.7 + 2, z: (b.z - m.p.z) * 1.7 } });
+      }
+      audio.play("pickup_spark", { vol: 0.35, vary: 0.2, gap: 0.05 });
+    }
+    if (def.boss) {
+      this.slowmo = 1.4;
+      this.flashFx = 1;
+      this.shake(1);
+      fx.explosion(m.p, 14, def.color);
+    }
+    if (!mine || !this.combat) return;
+    this.overlay.kill();
+    audio.play("kill", { vol: 0.75, vary: 0.08 });
+    if (m.elite || m.t === "brute") this.slowmo = Math.max(this.slowmo, 0.09);
+    const id = this.combat.weapon.id;
+    this.profile.mastery[id] = (this.profile.mastery[id] ?? 0) + 1;
+    if (build.harvest) for (const s of this.combat.spells) s.cd = Math.max(0, s.cd - 0.5 * build.harvest);
+    if (build.perpetual) this.combat.perpetual++;
+    if (build.popcorn && Math.random() < 0.25 * build.popcorn) this.boom(m.p, 4.4, 75 * stats.dmg * spellScale(this.stage), "fire", 8);
+  }
+
+  private onCast(m: Extract<HostMsg, { k: "cast" }>) {
+    const { fx, audio } = this;
+    const mine = m.by === this.slot;
+    const c = ELEMENT_COLOR[SPELLS[m.s].element];
+    if (!mine) audio.play(`spell_${m.s}`, { at: m.p, vol: 0.7 });
+    switch (m.s) {
+      case "frost":
+        fx.shell(m.p, 1, m.r, 0.5, c);
+        fx.light(m.p, c, 90, 0.5);
+        fx.burst(m.p, { n: 60, color: 0xffffff, color2: c, speed: m.r * 2.2, size: 0.34, life: 0.55, streak: 1, drag: 2.4 });
+        fx.burst(m.p, { n: 24, color: c, speed: m.r * 1.3, size: 1.8, grow: 3, life: 0.6, drag: 3, add: 0.6 });
+        break;
+      case "well":
+        this.wells.push({ p: m.p, r: m.r, t: m.dur });
+        fx.shell(m.p, 0.6, 0.9, m.dur, 0xff5fd2, true);
+        break;
+      case "dome":
+        this.domes.push({ p: m.p, r: m.r, t: m.dur });
+        fx.shell({ ...m.p, y: m.p.y + 0.2 }, m.r, m.r, m.dur, 0xffc860, true);
+        fx.light({ ...m.p, y: m.p.y + 3 }, 0xffc860, 70, 1.2);
+        break;
+      case "chain":
+        if (!mine) {
+          let from: V3 = this.avatars.muzzle(m.by) ?? m.p;
+          const seen = new Set<number>();
+          for (let i = 0; i < 6; i++) {
+            const n = this.combat?.nearest(from, i ? 14 : 26, seen);
+            if (!n) break;
+            seen.add(n.id);
+            fx.lightning(from, center(n), c, 0.2, 0.3);
+            from = center(n);
+          }
+        }
+        break;
+      case "fire":
+      case "swarm":
+        break;
+      default:
+        assertNever(m.s);
+    }
+  }
+
+  private onMateFx(by: number, f: PlayerFx) {
+    const { fx, audio } = this;
+    const at = this.avatars.muzzle(by);
+    switch (f.f) {
+      case "shot":
+        audio.play(`shot_${f.w}`, { at: f.a, vol: 0.5 });
+        for (const b of f.b) {
+          if (f.w === "tesla") fx.lightning(at ?? f.a, b, 0xc08bff, 0.08, 0.1);
+          else fx.beam(at ?? f.a, b, f.w === "rail" ? 0x7ef0ff : 0xffcf80, f.w === "rail" ? 0.2 : 0.05, f.w === "rail" ? 0.28 : 0.09);
+        }
+        fx.light(at ?? f.a, 0xffc070, 12, 0.07);
+        break;
+      case "nade":
+        this.shots.own({ kind: "nade", p: f.p, v: f.v, grav: 17, r: 5.2, dmg: 0, el: "none", life: 4, home: 0 }, false);
+        break;
+      case "fireball":
+        this.shots.own({ kind: "fireball", p: f.p, v: f.v, grav: 6, r: 6.2, dmg: 0, el: "fire", life: 4, home: 0 }, false);
+        break;
+      case "swarm":
+        for (let i = 0; i < 12; i++) {
+          this.shots.own({ kind: "fly", p: f.p, v: { x: (Math.random() - 0.5) * 20, y: 6 + Math.random() * 6, z: (Math.random() - 0.5) * 20 }, grav: 0, r: 0, dmg: 0, el: "light", life: 3.2, home: 1 }, false);
+        }
+        break;
+      case "dash":
+        fx.burst({ ...f.p, y: f.p.y + 1 }, { n: 14, color: 0xffe0a0, color2: this.colorOf(by), speed: 4, size: 0.4, life: 0.4, streak: 1 });
+        audio.play("dash", { at: f.p, vol: 0.5 });
+        break;
+      case "hook":
+        if (f.p) this.mateHook.set(by, f.p);
+        else this.mateHook.delete(by);
+        break;
+      default:
+        assertNever(f);
+    }
+  }
+
+  private onUsed(id: number, by: number) {
+    const poi = this.world.pois[id];
+    if (!poi) return;
+    this.env?.setPoiUsed(id);
+    const p = { x: poi.x, y: poi.y + 1.2, z: poi.z };
+    const mine = by === this.slot;
+    switch (poi.kind) {
+      case "chest":
+        this.audio.play("chest_open", { at: p });
+        this.fx.explosion(p, 2, 0xffc860);
+        this.picks.push({ floor: "common", title: mine ? "Сундук звездочётов" : `Сундук открывает ${this.name(by)}`, list: null });
+        break;
+      case "nest":
+        this.audio.play("chest_open", { at: p });
+        this.fx.explosion(p, 3.4, 0xd68bff);
+        this.picks.push({ floor: "rare", title: "Сокровище гнезда", list: null });
+        this.sparks += 40;
+        break;
+      case "altar":
+        this.audio.play("altar", { at: p });
+        this.fx.explosion(p, 3, 0xff4d6d);
+        if (mine) {
+          this.hp = Math.max(1, this.hp - this.stats.maxHp * 0.4);
+          this.hurtFx = 1;
+          this.picks.push({ floor: "epic", title: "Дар алтаря", list: null });
+        }
+        break;
+      case "well":
+        this.audio.play("heal", { at: p });
+        this.fx.shell(p, 0.5, 9, 0.9, 0x6fffe0);
+        this.fx.burst(p, { n: 40, color: 0xffffff, color2: 0x6fffe0, speed: 7, up: 5, size: 0.4, life: 0.9, gravity: 6 });
+        if (Math.hypot(this.body.p.x - poi.x, this.body.p.z - poi.z) < 14) this.heal(this.stats.maxHp * 0.75);
+        break;
+      case "beacon":
+      case "gate":
+      case "tram":
+        break;
+      default:
+        assertNever(poi.kind);
+    }
+  }
+
+  private onBeacon(i: number, state: "start" | "done") {
+    const poi = this.world.pois.filter((p) => p.kind === "beacon")[i];
+    if (state === "start") {
+      this.audio.play("beacon_start");
+      this.audio.play("wave_warning", { vol: 0.7 });
+      this.toast("Маяк разгорается", "gold", "Держитесь рядом, пока он не вспыхнет");
+      return;
+    }
+    const top = { x: poi.x, y: poi.y + 7.5, z: poi.z };
+    this.audio.play("beacon_done");
+    this.fx.shell(top, 1, 45, 1.3, 0xffc060);
+    this.fx.light(top, 0xffb050, 260, 1.4);
+    this.fx.burst(top, { n: 90, color: 0xfff4d0, color2: 0xffa040, speed: 24, size: 0.5, life: 1.4, streak: 1, drag: 1.4, gravity: 5 });
+    this.flashFx = 0.9;
+    this.shake(0.7);
+    this.heal(this.stats.maxHp * 0.35);
+    this.sparks += 20;
+    const lit = this.hud.beacons.filter((b, n) => b >= 1 || n === i).length;
+    this.toast(`Маяк горит. ${lit} из 3`, "gold", lit < 3 ? "Вастро отзывается на свет" : "Печать в центре острова открыта");
+  }
+
+  private onPhase(m: Extract<HostMsg, { k: "phase" }>) {
+    this.hud = { ...this.hud, phase: m.phase };
+    switch (m.phase) {
+      case "beacons":
+        break;
+      case "gate":
+        this.env?.setGate(true);
+        break;
+      case "boss":
+        if (m.boss) this.banner(ENEMIES[m.boss].name, BOSS_TITLES[m.boss] ?? "", "boss", 4.2);
+        this.audio.play("boss_intro");
+        this.later(1.1, () => this.audio.play("boss_roar"));
+        this.audio.setMusic("boss");
+        this.shake(0.8);
+        break;
+      case "depart":
+        this.picks.push({ floor: "epic", title: "Наследство хозяина острова", list: null });
+        this.audio.setMusic("run");
+        this.hazards.clear();
+        this.shots.clear();
+        if (this.stage < BIOMES.length - 1) {
+          this.later(2, () => this.audio.play("tram_arrive"));
+          this.banner("Остров свободен", "Трамвай ждёт у края. В вагоне открыта лавка", "good", 5);
+        } else this.banner("Вастро просыпается", "Свет возвращается домой", "good", 6);
+        break;
+      default:
+        assertNever(m.phase);
+    }
+  }
+
+  // ---------------------------------------------------------------- player state
+
+  recalc() {
+    const s = baseStats();
+    for (const u of UPGRADES) {
+      const l = this.profile.upgrades[u.id] ?? 0;
+      if (l) u.apply?.(s, l);
+    }
+    for (const [id, n] of Object.entries(this.build)) PERK_BY_ID.get(id)?.apply?.(s, n);
+    s.maxHp = Math.round(s.maxHp * s.hpMul);
+    const grew = s.maxHp - this.stats.maxHp;
+    this.stats = s;
+    if (grew > 0 && this.playing) this.hp += grew;
+    this.hp = Math.min(this.hp, s.maxHp);
+  }
+  private sendXp() {
+    this.send({ k: "xp", mul: this.stats.xp });
+  }
+
+  heal(v: number, quiet = false) {
+    if (this.downed || this.dead || v <= 0) return;
+    const before = this.hp;
+    this.hp = Math.min(this.stats.maxHp, this.hp + v);
+    if (!quiet && this.hp - before > 4) {
+      this.fx.burst({ ...this.body.p, y: this.body.p.y + 0.4 }, { n: 8, color: 0xffffff, color2: 0x7dffc8, speed: 1.5, up: 3, size: 0.2, life: 0.7, spread: 1.4 });
+    }
+  }
+
+  hurt(dmg: number, from: V3, knock = 0) {
+    const { body, stats, build } = this;
+    if (body.invuln > 0 || this.downed || this.dead || dmg <= 0) return;
+    // Choosing a card in co-op cannot pause the world, so it shields instead.
+    if (this.store.state.modal === "perks" && this.pickOpen < 8) return;
+    dmg *= 1 - stats.armor;
+    if (this.inDome) dmg *= 0.7;
+    this.lastHurt = 0;
+    const absorbed = Math.min(this.shield, dmg);
+    this.shield -= absorbed;
+    if (absorbed > 0 && this.shield <= 0) this.audio.play("shield_break");
+    this.hp -= dmg - absorbed;
+    body.invuln = 0.3;
+    this.hurtFx = Math.min(1, this.hurtFx + 0.35 + dmg / stats.maxHp);
+    this.shake(clamp(dmg / 40, 0.25, 0.8));
+    this.audio.play("hurt", { vary: 0.1 });
+    const dx = from.x - body.p.x;
+    const dz = from.z - body.p.z;
+    this.overlay.hurtFrom(Math.atan2(dx, dz));
+    if (knock) {
+      const l = Math.hypot(dx, dz) || 1;
+      body.v.x -= (dx / l) * knock;
+      body.v.z -= (dz / l) * knock;
+      body.v.y = Math.max(body.v.y, knock * 0.45);
+    }
+    if (build.thorns) this.boom({ ...body.p, y: body.p.y + 1 }, 5, 80 * build.thorns * stats.dmg * spellScale(this.stage), "none", 10);
+    if (this.hp <= 0) this.fallDown();
+  }
+
+  private fallDown() {
+    this.hp = 0;
+    if (this.build.phoenix && this.phoenix) {
+      this.phoenix = false;
+      this.hp = this.stats.maxHp * 0.5;
+      this.body.invuln = 2;
+      this.boom({ ...this.body.p, y: this.body.p.y + 1 }, 9, 300 * spellScale(this.stage), "fire", 16);
+      this.flashFx = 0.9;
+      this.toast("Феникс вернул тебя", "gold");
+      this.audio.play("revived");
+      return;
+    }
+    this.downed = true;
+    this.downT = DOWN_TIME;
+    this.spareT = this.spares > 0 ? 2.4 : 0;
+    this.body.hook = null;
+    this.rope = null;
+    if (this.store.state.modal !== "pause") this.closeModal();
+    this.audio.play("downed");
+  }
+
+  private stand(f: number) {
+    this.downed = this.dead = false;
+    this.spareT = 0;
+    this.hp = Math.max(this.hp, this.stats.maxHp * f);
+    this.shield = this.stats.shield;
+    this.body.invuln = 2.2;
+    this.fx.shell({ ...this.body.p, y: this.body.p.y + 1 }, 0.5, 7, 0.7, 0xffd98a);
+    this.boom({ ...this.body.p, y: this.body.p.y + 1 }, 7, 40 * spellScale(this.stage), "light", 18);
+    this.audio.play("revived");
+  }
+
+  boom(p: V3, r: number, dmg: number, el: Element, kb: number, fx = true) {
+    this.send({ k: "boom", p, r: Math.min(40, r * this.stats.aoe), dmg: Math.round(dmg), el, kb, fx, rx: 1 + (this.build.alchemy ?? 0) });
+  }
+
+  orbiters(): readonly V3[] {
+    return this.orbs;
+  }
+  later(t: number, f: () => void) {
+    this.timers.push({ t, f });
+  }
+  shake(v: number) {
+    this.trauma = Math.min(1, this.trauma + v * this.profile.settings.shake);
+  }
+  shakeAt(p: V3, v: number) {
+    const d = Math.hypot(p.x - this.body.p.x, p.z - this.body.p.z);
+    if (d < 34) this.shake(v * (1 - d / 34) * 0.8);
+  }
+  kick(k: number) {
+    this.punch.vy += k * 0.85;
+    this.punch.vx += (Math.random() - 0.5) * k * 0.5;
+  }
+  get runTime() {
+    return this.hud.time;
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  private play(dt: number, real: number) {
+    const { input, body, stats, combat, fx, audio } = this;
+    if (!combat || !this.env) return;
+    const modal = this.store.state.modal;
+    this.keys(modal);
+    const set = this.profile.settings;
+    const control = input.locked && modal === "none" && !this.downed && !this.dead;
+    const look = input.locked && modal === "none";
+    if (look) body.turn(input.dx, input.dy, set.sensitivity, set.invertY);
+    this.interpolate(dt);
+
+    if (dt > 0) {
+      for (let i = this.timers.length - 1; i >= 0; i--) {
+        this.timers[i].t -= dt;
+        if (this.timers[i].t <= 0) this.timers.splice(i, 1)[0].f();
+      }
+      this.vitals(dt);
+      if (!this.dead) {
+        const h = body.hook;
+        if (h && h.enemy >= 0) {
+          const v = this.enemies.views.get(h.enemy);
+          if (v) h.p = center(v);
+          else body.endHook(false, stats);
+        }
+        if (control && input.hit("hook") && body.hookCd <= 0 && !body.hook) this.throwHook();
+        body.update(dt, control ? input : null, stats, this.world);
+        this.bodyEvents();
+      }
+      combat.update(dt, control);
+      this.zones(dt);
+      this.orbit(dt);
+      this.hazards.update(dt);
+      this.shots.update(dt);
+      this.pickups(dt);
+      this.enemies.update(dt);
+      this.avatars.update(dt);
+      this.ropes(dt);
+      this.interact(dt, control);
+      this.stateT += dt;
+      if (this.stateT >= 0.05) {
+        this.stateT = 0;
+        this.sendState();
+      }
+    }
+    fx.update(dt);
+    this.camera(real, dt);
+    const cam = this.view.camera;
+    this.hud.beacons.forEach((b, i) => this.env?.setBeacon(i, b, this.hud.active === i));
+    const lit = this.hud.beacons.reduce((a, b) => a + (b >= 1 ? 1 : b * 0.3), 0);
+    this.env.sky.ignite = clamp01((this.stage + lit / 3.4 + (this.hud.phase === "depart" ? 0.4 : 0)) / 3);
+    this.env.update(cam.position, new THREE.Vector3(body.p.x, body.p.y, body.p.z), real);
+    audio.listener(cam.position, body.yaw);
+    let near = 0;
+    for (const v of this.enemies.views.values()) if (Math.hypot(v.x - body.p.x, v.z - body.p.z) < 34) near += ENEMIES[v.type].cost;
+    audio.setHeat(clamp01(near / 7 + (this.hud.active >= 0 ? 0.6 : 0)), real);
+    audio.loop("low_health_loop", !this.downed && !this.dead && this.hp / stats.maxHp < 0.3 ? 0.8 : 0);
+    audio.loop("slide_loop", body.sliding && dt > 0 ? 0.6 : 0, clamp(body.speed / 14, 0.7, 1.4));
+    const b = this.hud.active >= 0 ? this.world.pois.filter((p) => p.kind === "beacon")[this.hud.active] : null;
+    const bd = b ? Math.hypot(b.x - body.p.x, b.z - body.p.z) : 99;
+    audio.loop("beacon_loop", b && bd < 40 ? 0.7 * (1 - bd / 40) : 0, 0.8 + (this.hud.beacons[this.hud.active] ?? 0) * 0.6);
+    this.vm.update(dt || real * 0.0001, {
+      speed: body.speed, grounded: body.grounded, sliding: body.sliding, dx: look ? input.dx : 0, dy: look ? input.dy : 0,
+      reload: combat.reloadT > 0 ? 1 - combat.reloadT / combat.reloadDur : 0, vy: body.v.y, charge: combat.charge,
+      visible: !this.downed && !this.dead,
+    });
+    this.post(real);
+    this.overlay.draw(dt, cam, {
+      crosshair: !this.downed && !this.dead && modal === "none", markers: this.markers(), yaw: body.yaw, charge: combat.charge,
+      spread: combat.weapon.spread * (combat.weapon.kind === "arc" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
+    });
+    this.uiT -= real;
+    if (this.uiT <= 0) {
+      this.uiT = 0.07;
+      this.pushHud();
+    }
+  }
+
+  private hookCache = { t: 0, v: false };
+  private hookAim() {
+    const now = performance.now();
+    if (now - this.hookCache.t > 90) {
+      this.hookCache = { t: now, v: this.hookTarget() !== null };
+    }
+    return this.hookCache.v;
+  }
+  private hookTarget() {
+    const eye = this.body.eyePos();
+    const d = this.body.look();
+    const wall = this.world.raycast(eye, d, 52);
+    const foe = this.combat?.targets(eye, d, wall?.t ?? 52, 0.35)[0];
+    if (foe) return { p: center(foe.v), enemy: foe.v.id, t: foe.t };
+    if (!wall) return null;
+    return { p: { x: eye.x + d.x * wall.t, y: eye.y + d.y * wall.t, z: eye.z + d.z * wall.t }, enemy: -1, t: wall.t };
+  }
+  private throwHook() {
+    this.audio.play("grapple_fire");
+    const h = this.hookTarget();
+    if (!h) {
+      this.body.hookCd = 0.4;
+      return;
+    }
+    this.body.startHook(h.p, h.enemy, h.t);
+    this.later(h.t / 130, () => {
+      this.audio.play("grapple_attach");
+      this.fx.burst(h.p, { n: 8, color: 0xffffff, color2: 0x7cf0dc, speed: 6, size: 0.22, life: 0.3, streak: 1 });
+    });
+    this.send({ k: "fx", fx: { f: "hook", p: h.p } });
+  }
+
+  private ropes(dt: number) {
+    const h = this.body.hook;
+    if (h) {
+      const a = this.view.camera.localToWorld(new THREE.Vector3(-0.32, -0.3, -0.6));
+      const k = clamp01(h.t / Math.max(h.fly, 0.01));
+      const tip = { x: lerp(a.x, h.p.x, k), y: lerp(a.y, h.p.y, k), z: lerp(a.z, h.p.z, k) };
+      this.fx.beam(a, tip, 0x7cf0dc, 0.055, Math.max(dt * 2, 0.02));
+    }
+    for (const [slot, p] of this.mateHook) {
+      const s = this.avatars.list.get(slot)?.snap;
+      if (s) this.fx.beam({ x: s.x, y: s.y + 1.3, z: s.z }, p, 0x7cf0dc, 0.06, Math.max(dt * 2, 0.02));
+    }
+  }
+
+  private bodyEvents() {
+    const { body, audio, fx, build, stats } = this;
+    for (const e of body.events.splice(0)) {
+      switch (e.e) {
+        case "jump":
+          audio.play(e.air ? "jump_double" : "jump", { vol: 0.6 });
+          if (e.air) fx.burst(body.p, { n: 12, color: 0xfff0c0, color2: 0x8ff0e0, speed: 4, size: 0.3, life: 0.4, drag: 4 });
+          break;
+        case "land":
+          this.dip = Math.min(0.32, e.speed * 0.012);
+          audio.play("land", { vol: clamp(e.speed / 22, 0.15, 0.9) });
+          if (e.speed > 24) {
+            this.shake(0.3);
+            fx.burst(body.p, { n: 18, color: 0xa0b0c8, speed: 7, up: 1, size: 0.7, grow: 1.5, life: 0.6, add: 0.1, drag: 4 });
+          }
+          break;
+        case "dash":
+          audio.play("dash");
+          this.punch.vy -= 0.4;
+          this.send({ k: "fx", fx: { f: "dash", p: { ...body.p } } });
+          if (this.combat) this.combat.breathT = build.breath ? 2.5 : 0;
+          if (build.trail) this.boom({ ...body.p, y: body.p.y + 0.8 }, 4.5, 60 * build.trail * stats.spell * spellScale(this.stage), "fire", 8);
+          break;
+        case "slide":
+          if (build.slideload) {
+            this.combat?.topUp(0.4 * build.slideload);
+            audio.play("reload_end", { vol: 0.6 });
+          }
+          break;
+        case "pad":
+          audio.play("jumppad");
+          fx.shell({ ...body.p, y: body.p.y + 0.3 }, 0.5, 4, 0.5, 0x6ff0ff);
+          break;
+        case "step":
+          audio.play(`footstep_${1 + Math.floor(Math.random() * 3)}`, { vol: 0.4, vary: 0.12 });
+          break;
+        case "fall":
+          this.hp = Math.max(1, this.hp - stats.maxHp * 0.2);
+          this.hurtFx = 1;
+          audio.play("hurt");
+          this.toast("Бездна вернула тебя", "bad", "Падение стоит пятой части здоровья");
+          break;
+        case "hookEnd":
+          this.send({ k: "fx", fx: { f: "hook", p: null } });
+          if (this.combat && build.hook) this.combat.hookT = 2.5;
+          break;
+        default:
+          assertNever(e);
+      }
+    }
+  }
+
+  private vitals(dt: number) {
+    const s = this.stats;
+    this.lastHurt += dt;
+    if (this.downed && !this.dead) {
+      if (this.spareT > 0) {
+        this.spareT -= dt;
+        if (this.spareT <= 0) {
+          this.spares--;
+          this.stand(0.5);
+          this.toast("Запасной фитиль сгорел", "bad", this.spares > 0 ? `Осталось: ${this.spares}` : "Больше запасных нет");
+        }
+      } else {
+        this.downT -= dt;
+        if (this.downT <= 0) this.dead = true;
+      }
+      return;
+    }
+    if (this.dead) return;
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 6 ? 2 : 0)) * dt);
+    if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * dt);
+    this.shield = Math.min(this.shield, s.shield);
+  }
+
+  private zones(dt: number) {
+    const b = this.body.p;
+    this.inDome = false;
+    for (const d of this.domes) {
+      d.t -= dt;
+      if (Math.hypot(b.x - d.p.x, b.y - d.p.y, b.z - d.p.z) < d.r) {
+        this.inDome = true;
+        this.heal(this.stats.maxHp * 0.07 * dt, true);
+      }
+    }
+    this.domes = this.domes.filter((d) => d.t > 0);
+    for (const w of this.wells) {
+      w.t -= dt;
+      for (let i = 0; i < 2; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = w.r * (0.5 + Math.random() * 0.5);
+        this.fx.burst({ x: w.p.x + Math.cos(a) * r, y: w.p.y + (Math.random() - 0.5) * 3, z: w.p.z + Math.sin(a) * r }, {
+          n: 1, color: 0xffb0f0, color2: 0xa040ff, speed: 0.2, size: 0.4, life: 0.5, streak: 1, drag: 0, dir: { x: -Math.cos(a) * r * 2 - Math.sin(a) * 6, y: 0, z: -Math.sin(a) * r * 2 + Math.cos(a) * 6 },
+        });
+      }
+    }
+    this.wells = this.wells.filter((w) => w.t > 0);
+  }
+
+  private orbit(dt: number) {
+    const n = this.build.orbit ? 3 * this.build.orbit : 0;
+    this.orbs = [];
+    if (!n || this.downed || this.dead) return;
+    this.orbitT += dt;
+    for (let i = 0; i < n; i++) {
+      const a = this.orbitT * 2.6 + (i / n) * Math.PI * 2;
+      this.orbs.push({ x: this.body.p.x + Math.cos(a) * 3.2, y: this.body.p.y + 1.1, z: this.body.p.z + Math.sin(a) * 3.2 });
+    }
+    const beat = 0.3;
+    if (Math.floor(this.orbitT / beat) === Math.floor((this.orbitT - dt) / beat)) return;
+    for (const o of this.orbs) {
+      if (this.combat?.nearest(o, 1.5, new Set())) this.boom(o, 1.6 / this.stats.aoe, 26 * this.stats.dmg * spellScale(this.stage), "fire", 1, false);
+    }
+  }
+
+  private pickups(dt: number) {
+    const b = this.body.p;
+    for (const [id, d] of this.drops) {
+      d.mesh.rotation.y += dt * 2;
+      d.mesh.position.y = d.p.y + Math.sin(shared.uTime.value * 3 + id) * 0.15 + 0.1;
+      if (Math.random() < dt * 5) this.fx.burst(d.p, { n: 1, color: 0x7dffc8, speed: 0.6, up: 1.2, size: 0.2, life: 0.6 });
+      const need = this.hp < this.stats.maxHp - 3;
+      if (need && !this.downed && !this.dead && Math.hypot(b.x - d.p.x, b.y + 0.8 - d.p.y, b.z - d.p.z) < 2.4) this.send({ k: "take", id });
+    }
+  }
+
+  private flags() {
+    const b = this.body;
+    return (b.grounded ? PF.ground : 0) | (b.sliding ? PF.slide : 0) | (this.downed ? PF.down : 0) | (this.dead ? PF.dead : 0)
+      | ((this.combat?.fired ?? 0) > 0 ? PF.fire : 0) | (this.downed && this.spareT > 0 ? PF.spare : 0)
+      | (this.shield > 0 ? PF.shield : 0) | (this.store.state.modal !== "none" ? PF.busy : 0);
+  }
+  private sendState() {
+    const b = this.body;
+    if (!this.combat) return;
+    this.session?.sendState({
+      x: b.p.x, y: b.p.y, z: b.p.z, vx: b.v.x, vz: b.v.z, yaw: b.yaw, pitch: b.pitch, hp: this.hp / this.stats.maxHp,
+      weapon: this.combat.weapon.id, flags: this.flags(),
+    });
+  }
+
+  private interpolate(dt: number) {
+    const last = this.snaps[this.snaps.length - 1];
+    if (!last) return;
+    // Stay a little behind the host: long enough to hide jitter, short enough to feel live.
+    const delay = this.session?.isHost ? 0.06 : 0.11;
+    const goal = last.time - delay;
+    this.clock += dt;
+    const err = goal - this.clock;
+    this.clock = Math.abs(err) > 0.4 ? goal : this.clock + err * Math.min(1, dt * 4);
+    let i = this.snaps.length - 1;
+    while (i > 0 && this.snaps[i - 1].time > this.clock) i--;
+    const b = this.snaps[i];
+    const a = this.snaps[i - 1] ?? b;
+    const t = b.time > a.time ? clamp((this.clock - a.time) / (b.time - a.time), 0, 1.25) : 1;
+    const prev = new Map(a.enemies.map((e) => [e.id, e]));
+    this.enemies.apply(b.enemies.map((e) => {
+      const p = prev.get(e.id);
+      if (!p) return e;
+      return { ...e, x: lerp(p.x, e.x, t), y: lerp(p.y, e.y, t), z: lerp(p.z, e.z, t), yaw: p.yaw + wrapAngle(e.yaw - p.yaw) * Math.min(t, 1) };
+    }));
+    const pp = new Map(a.players.map((p) => [p.slot, p]));
+    for (const p of b.players) {
+      if (p.slot === this.slot) continue;
+      const q = pp.get(p.slot) ?? p;
+      const s: PlayerSnap = { ...p, x: lerp(q.x, p.x, t), y: lerp(q.y, p.y, t), z: lerp(q.z, p.z, t), yaw: q.yaw + wrapAngle(p.yaw - q.yaw) * Math.min(t, 1), pitch: lerp(q.pitch, p.pitch, Math.min(t, 1)) };
+      this.avatars.set(p.slot, this.colorOf(p.slot), s);
+    }
+    for (const slot of this.avatars.list.keys()) if (!b.players.some((p) => p.slot === slot)) this.avatars.remove(slot);
+  }
+
+  private camera(real: number, dt: number) {
+    const { body, view } = this;
+    const cam = view.camera;
+    const p = this.punch;
+    const sdt = Math.min(real, 0.033);
+    p.vx += (-190 * p.x - 20 * p.vx) * sdt;
+    p.vy += (-190 * p.y - 20 * p.vy) * sdt;
+    p.x += p.vx * sdt;
+    p.y += p.vy * sdt;
+    this.dip = damp(this.dip, 0, 9, real);
+    this.trauma = Math.max(0, this.trauma - real * 1.7);
+    const sh = this.trauma ** 2;
+    const n = (f: number) => (Math.sin(shared.uTime.value * f) + Math.sin(shared.uTime.value * f * 1.7 + 2)) * 0.5;
+    const right = -body.v.x * Math.cos(body.yaw) + body.v.z * Math.sin(body.yaw);
+    this.tilt = damp(this.tilt, clamp(-right * 0.0028, -0.04, 0.04) + (body.sliding ? 0.055 : 0), 9, real);
+    if (this.dead) {
+      const mate = [...this.avatars.list.values()].find((a) => !(a.snap.flags & PF.dead));
+      const c = mate?.snap ?? body.p;
+      const l = body.look();
+      cam.position.lerp(new THREE.Vector3(c.x - l.x * 6, Math.max(c.y + 2.2 - l.y * 5, this.world.height(c.x - l.x * 6, c.z - l.z * 6) + 0.6), c.z - l.z * 6), 1 - Math.exp(-6 * real));
+      cam.lookAt(c.x, c.y + 1.3, c.z);
+    } else {
+      const eye = this.downed ? 0.45 : body.eye;
+      cam.position.set(body.p.x, body.p.y + eye - this.dip, body.p.z);
+      cam.rotation.set(
+        body.pitch + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + Math.PI + p.x * 0.35 + n(27) * sh * 0.05,
+        this.tilt + n(23) * sh * 0.05 + (this.downed ? 0.35 : 0), "YXZ",
+      );
+    }
+    const boost = clamp((body.speed - 9) * 0.55, 0, 13) + (body.dashT > 0 ? 6 : 0);
+    this.fov = damp(this.fov, this.profile.settings.fov + (dt > 0 ? boost : 0), 9, real);
+    view.setFov(this.fov);
+    cam.updateMatrixWorld();
+  }
+
+  private post(dt: number) {
+    const g = this.view.grade;
+    this.hurtFx = Math.max(0, this.hurtFx - dt * 1.6);
+    this.flashFx = Math.max(0, this.flashFx - dt * 1.5);
+    const low = this.downed ? 0.8 : clamp01(0.32 - this.hp / this.stats.maxHp) * 1.8 * (0.7 + 0.3 * Math.sin(shared.uTime.value * 5));
+    g.put("uHurt", Math.max(this.hurtFx, low));
+    g.put("uDead", this.dead ? 1 : this.downed ? 0.6 : 0);
+    g.put("uFlash", this.flashFx ** 2);
+    g.put("uFocus", this.shield > 0 ? 0.25 * clamp01(this.shield / Math.max(1, this.stats.shield)) : 0);
+    g.put("uSpeed", clamp01((this.body.speed - 13) / 16));
+  }
+
+  // ---------------------------------------------------------------- interaction
+
+  private cost(p: Poi) {
+    return p.kind === "chest" ? Math.round(24 * (1 + this.stage * 0.75)) : 0;
+  }
+
+  private findUse(): { key: string; text: string; hold: number; bad?: boolean; run: () => void } | null {
+    const b = this.body.p;
+    for (const [slot, a] of this.avatars.list) {
+      const s = a.snap;
+      if (!(s.flags & PF.down) || s.flags & (PF.dead | PF.spare)) continue;
+      if (Math.hypot(s.x - b.x, s.y - b.y, s.z - b.z) < 3.4) {
+        return { key: `r${slot}`, text: `Вернуть огонь: ${this.name(slot)}`, hold: 2, run: () => this.send({ k: "revive", slot }) };
+      }
+    }
+    const beacons = this.world.pois.filter((p) => p.kind === "beacon");
+    for (const p of this.world.pois) {
+      const d = Math.hypot(p.x - b.x, p.z - b.z);
+      const reach = p.kind === "gate" ? 5 : p.kind === "tram" ? 8 : p.kind === "beacon" ? 4.6 : 3.4;
+      if (d > reach || Math.abs(p.y - b.y) > 4 || this.hud.used.includes(p.id)) continue;
+      const use = () => this.send({ k: "use", id: p.id });
+      switch (p.kind) {
+        case "beacon":
+          if (this.hud.phase !== "beacons" || this.hud.active >= 0 || (this.hud.beacons[beacons.indexOf(p)] ?? 0) >= 1) break;
+          return { key: `p${p.id}`, text: "Разжечь маяк", hold: 0.55, run: use };
+        case "chest": {
+          const c = this.cost(p);
+          const bad = this.sparks < c;
+          return { key: `p${p.id}`, text: bad ? `Сундук: нужно ${c} искр` : `Открыть сундук за ${c} искр`, hold: 0.35, bad, run: () => { this.sparks -= c; use(); } };
+        }
+        case "nest": {
+          const guarded = [...this.enemies.views.values()].some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 26 && e.status & 8);
+          return { key: `p${p.id}`, text: guarded ? "Сначала победи стражей гнезда" : "Забрать сокровище", hold: 0.4, bad: guarded, run: use };
+        }
+        case "altar":
+          return { key: `p${p.id}`, text: "Отдать 40% здоровья за звёздный осколок", hold: 0.7, run: use };
+        case "well":
+          return { key: `p${p.id}`, text: "Напиться из источника", hold: 0.3, run: use };
+        case "gate":
+          if (this.hud.phase !== "gate") break;
+          return { key: `p${p.id}`, text: "Сломать печать и вызвать хозяина острова", hold: 0.9, run: use };
+        case "tram":
+          if (this.hud.phase !== "depart" || this.stage >= BIOMES.length - 1) break;
+          return { key: `p${p.id}`, text: "Войти в вагон", hold: 0.2, run: () => this.openShop() };
+        default:
+          assertNever(p.kind);
+      }
+    }
+    return null;
+  }
+
+  private prompt: { text: string; hold: number; bad?: boolean } | null = null;
+  private interact(dt: number, control: boolean) {
+    const u = control ? this.findUse() : null;
+    this.prompt = u ? { text: u.text, hold: 0, bad: u.bad } : null;
+    if (!u || !this.input.down("use")) {
+      this.use = null;
+      return;
+    }
+    if (u.bad) {
+      if (this.input.hit("use")) this.audio.play("denied");
+      return;
+    }
+    if (this.use?.key !== u.key) this.use = { key: u.key, t: 0 };
+    if (this.use.t < 0) return;
+    this.use.t += dt;
+    if (this.prompt) this.prompt.hold = clamp01(this.use.t / u.hold);
+    if (this.use.t >= u.hold) {
+      u.run();
+      this.use.t = -1e9;
+    }
+  }
+
+  private keys(modal: string) {
+    const { input } = this;
+    if (input.hit("perks") && !this.downed && !this.dead) {
+      if (modal === "none" && this.picks.length) this.openPicks();
+      else if (modal === "perks") this.resume();
+      else if (modal === "none") this.toast("Осколков для выбора пока нет", "info");
+    }
+    if (modal === "perks") {
+      this.pickOpen += 1 / 60;
+      (["pick1", "pick2", "pick3"] as const).forEach((a, i) => input.hit(a) && this.choose(i));
+      if (input.hit("reroll")) this.reroll();
+    }
+  }
+
+  // ---------------------------------------------------------------- modals
+
+  private setModal(m: "none" | "perks" | "shop" | "pause") {
+    this.store.set({ modal: m, build: this.buildList() });
+  }
+  private buildList() {
+    return Object.entries(this.build).flatMap(([id, n]) => {
+      const perk = PERK_BY_ID.get(id);
+      return perk ? [{ perk, n }] : [];
+    });
+  }
+  private closeModal() {
+    this.store.set({ modal: "none", cards: null });
+  }
+  resume() {
+    this.closeModal();
+    this.input.lock();
+  }
+  openPicks() {
+    if (!this.picks.length) return;
+    this.pickOpen = 0;
+    this.setModal("perks");
+    this.showPick();
+    this.audio.play("card_open");
+    this.input.unlock();
+  }
+  private showPick() {
+    const p = this.picks[0];
+    if (!p) {
+      this.resume();
+      return;
+    }
+    p.list ??= rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor);
+    if (!p.list.length) {
+      this.picks.shift();
+      this.sparks += 50;
+      this.showPick();
+      return;
+    }
+    this.store.set({ cards: { list: p.list, floor: p.floor, title: p.title, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
+  }
+  choose(i: number) {
+    const p = this.picks[0];
+    const perk = p?.list?.[i];
+    if (!perk) return;
+    this.gain(perk);
+    this.picks.shift();
+    this.audio.play(perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
+    this.pickOpen = 0;
+    this.showPick();
+  }
+  reroll() {
+    const p = this.picks[0];
+    if (!p || this.rerolls <= 0) {
+      this.audio.play("denied");
+      return;
+    }
+    this.rerolls--;
+    p.list = null;
+    this.audio.play("card_open");
+    this.showPick();
+  }
+  private gain(perk: PerkDef) {
+    this.build[perk.id] = (this.build[perk.id] ?? 0) + 1;
+    this.recalc();
+    this.sendXp();
+    this.toast(perk.name, perk.rarity === "legendary" || perk.rarity === "epic" ? "gold" : "good", perk.desc);
+  }
+
+  openShop() {
+    this.shop ??= [
+      ...rollPerks(this.rng, this.build, this.stats.luck + 0.6, 4).map((perk): ShopItem => ({ kind: "perk", perk, price: Math.round(RARITY[perk.rarity].price * (1 + this.stage * 0.35)), sold: false })),
+      { kind: "heal", price: 25, sold: false },
+      { kind: "reroll", price: 20, sold: false },
+    ];
+    this.setModal("shop");
+    this.store.set({ shop: { items: [...this.shop], sparks: this.sparks } });
+    this.audio.play("ui_click");
+    this.input.unlock();
+  }
+  buy(i: number) {
+    const it = this.shop?.[i];
+    if (!it || it.sold || this.sparks < it.price || !this.shop) {
+      this.audio.play("denied");
+      return;
+    }
+    this.sparks -= it.price;
+    this.audio.play("buy");
+    switch (it.kind) {
+      case "perk":
+        it.sold = true;
+        if (it.perk) this.gain(it.perk);
+        break;
+      case "heal":
+        it.sold = true;
+        this.heal(this.stats.maxHp);
+        break;
+      case "reroll": {
+        const fresh = rollPerks(this.rng, this.build, this.stats.luck + 0.6, 4);
+        this.shop = this.shop.map((s, n) => (s.kind === "perk" && fresh[n] ? { kind: "perk", perk: fresh[n], price: Math.round(RARITY[fresh[n].rarity].price * (1 + this.stage * 0.35)), sold: false } : s));
+        it.price = Math.round(it.price * 1.6);
+        break;
+      }
+      default:
+        assertNever(it.kind);
+    }
+    this.store.set({ shop: { items: [...this.shop], sparks: this.sparks }, build: this.buildList() });
+  }
+  depart() {
+    this.send({ k: "ready" });
+    this.audio.play("tram_depart");
+    this.resume();
+    if (!this.session?.solo) this.toast("Ждём остальных в вагоне", "info");
+  }
+
+  // ---------------------------------------------------------------- HUD
+
+  toast(text: string, tone: "info" | "good" | "bad" | "gold", sub?: string) {
+    const id = ++this.toastId;
+    this.store.set({ toasts: [...this.store.state.toasts.slice(-3), { id, text, sub, tone }] });
+    setTimeout(() => this.store.set({ toasts: this.store.state.toasts.filter((t) => t.id !== id) }), 3600);
+  }
+  private banner(title: string, sub: string, tone: "stage" | "boss" | "good", time: number) {
+    const id = ++this.toastId;
+    this.store.set({ banner: { id, title, sub, tone } });
+    setTimeout(() => {
+      if (this.store.state.banner?.id === id) this.store.set({ banner: null });
+    }, time * 1000);
+  }
+
+  private markers(): Marker[] {
+    const out: Marker[] = [];
+    const beacons = this.world.pois.filter((p) => p.kind === "beacon");
+    for (const p of this.world.pois) {
+      const at = (h: number) => ({ x: p.x, y: p.y + h, z: p.z });
+      const used = this.hud.used.includes(p.id);
+      switch (p.kind) {
+        case "beacon": {
+          const i = beacons.indexOf(p);
+          const b = this.hud.beacons[i] ?? 0;
+          if (this.hud.phase === "beacons" && b < 1 && (this.hud.active < 0 || this.hud.active === i)) {
+            out.push({ p: at(10.5), label: this.hud.active === i ? `${Math.floor(b * 100)}%` : "", color: "#ffb45c", icon: "beacon", clampEdge: true, progress: b });
+          }
+          break;
+        }
+        case "gate":
+          if (this.hud.phase === "gate") out.push({ p: at(3), label: "Печать", color: "#ff7ad0", icon: "gate", clampEdge: true });
+          break;
+        case "tram":
+          if (this.hud.phase === "depart" && this.stage < BIOMES.length - 1) out.push({ p: at(5), label: "Трамвай", color: "#ffd98a", icon: "tram", clampEdge: true });
+          break;
+        case "chest":
+          if (!used) out.push({ p: at(2), label: "", color: "#ffd98a", icon: "chest", clampEdge: false, maxDist: 42 });
+          break;
+        case "nest":
+          if (!used) out.push({ p: at(2.6), label: "Гнездо", color: "#d68bff", icon: "nest", clampEdge: false, maxDist: 60 });
+          break;
+        case "altar":
+          if (!used) out.push({ p: at(2.8), label: "", color: "#ff5c7a", icon: "altar", clampEdge: false, maxDist: 42 });
+          break;
+        case "well":
+          if (!used) out.push({ p: at(2.8), label: "", color: "#6fffe0", icon: "well", clampEdge: false, maxDist: 42 });
+          break;
+        default:
+          assertNever(p.kind);
+      }
+    }
+    for (const [slot, a] of this.avatars.list) {
+      const s = a.snap;
+      if (s.flags & PF.dead) continue;
+      const down = !!(s.flags & PF.down);
+      out.push({ p: { x: s.x, y: s.y + 2.3, z: s.z }, label: down ? this.name(slot) : this.name(slot), color: down ? "#ff4d6d" : hex(this.colorOf(slot)), icon: down ? "down" : "mate", clampEdge: true });
+    }
+    return out;
+  }
+
+  private objective() {
+    const lit = this.hud.beacons.filter((b) => b >= 1).length;
+    switch (this.hud.phase) {
+      case "beacons":
+        return this.hud.active >= 0 ? "Держитесь у маяка, пока он разгорается" : `Разожгите маяки: ${lit} из 3`;
+      case "gate":
+        return "Сломайте печать в центре острова";
+      case "boss":
+        return "Погасите хозяина острова";
+      case "depart":
+        return this.stage < BIOMES.length - 1 ? "Возвращайтесь к трамваю" : "Смотрите на небо";
+      default:
+        return assertNever(this.hud.phase);
+    }
+  }
+
+  private hintText(): string {
+    if (this.hint === 0) return "";
+    this.hintT += 0.07;
+    const steps: [string, () => boolean][] = [
+      ["WASD: бег. Мышь: обзор. Пробел: прыжок, ещё раз в воздухе", () => this.hintT > 5],
+      ["Shift: рывок. Во время рывка ты неуязвим", () => this.hintT > 5],
+      ["Правая кнопка мыши: гарпун. Цепляется за всё, даже за врагов", () => this.hintT > 6],
+      ["C: подкат. Со склона он разгоняет, прыжок сохранит скорость", () => this.hintT > 5],
+      ["Q и E: заклинания. Огонь по льду даёт паровой взрыв", () => this.hintT > 6],
+      ["Найди маяк по оранжевой метке и удерживай F", () => this.hintT > 7],
+    ];
+    const s = steps[this.hint - 1];
+    if (!s) {
+      this.hint = 0;
+      return "";
+    }
+    if (s[1]()) {
+      this.hint++;
+      this.hintT = 0;
+    }
+    return s[0];
+  }
+
+  private pushHud() {
+    const { combat, body, stats } = this;
+    if (!combat) return;
+    if (this.picks.length && !this.warnedPicks) {
+      this.warnedPicks = true;
+      if (this.profile.stats.runs < 2) this.toast("Осколок ждёт", "gold", "Tab: выбрать усиление");
+    }
+    const slot = combat.slots[combat.cur];
+    this.store.set({
+      hud: {
+        hp: this.hp, maxHp: stats.maxHp, shield: this.shield, maxShield: stats.shield, ammo: slot.ammo, mag: combat.magOf(slot.id),
+        reloading: combat.reloadT > 0 ? 1 - combat.reloadT / combat.reloadDur : 0, weapon: slot.id, other: combat.slots[1 - combat.cur].id, charge: combat.charge,
+        spells: combat.spells.map((s) => ({ id: s.id, cd: Math.max(0, s.cd), max: s.max })), dashes: body.dashes, maxDashes: stats.dashes, dashFill: body.dashFill,
+        hook: body.hook ? 0 : clamp01(1 - body.hookCd / (3.6 * stats.hookCd)), sparks: this.sparks, level: this.hud.level, xp: this.hud.xp, time: this.hud.time,
+        threat: this.hud.threat, phase: this.hud.phase, beacons: this.hud.beacons, active: this.hud.active, boss: this.hud.boss, picks: this.picks.length,
+        prompt: this.prompt,
+        down: this.downed || this.dead ? { t: this.dead ? 0 : this.spareT > 0 ? this.spareT : this.downT, spare: this.spareT > 0, dead: this.dead } : null,
+        team: [...this.avatars.list].map(([s, a]) => ({ slot: s, name: this.name(s), color: this.colorOf(s), hp: a.snap.hp, down: !!(a.snap.flags & PF.down), dead: !!(a.snap.flags & PF.dead) })),
+        objective: this.objective(), hint: this.hintText(),
+      },
+    });
+  }
+
+  /** Development hooks for automated playtests; stripped from production by the caller. */
+  debug() {
+    return {
+      game: this, PERKS, ES,
+      host: () => (this.session instanceof HostSession ? this.session.sim : null),
+      give: (id: string) => { const p = PERK_BY_ID.get(id); if (p) this.gain(p); },
+      sparks: (n: number) => { this.sparks += n; },
+    };
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.worker?.terminate();
+    window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("beforeunload", this.onUnload);
+    this.leave();
+    this.input.dispose();
+    this.shots.dispose();
+    this.enemies?.dispose(this.view.scene);
+    this.avatars.dispose();
+    this.fx.dispose(this.view.scene);
+    this.env?.dispose(this.view.scene);
+    this.vm.dispose();
+    this.view.dispose();
+  }
+}

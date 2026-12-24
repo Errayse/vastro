@@ -1,0 +1,498 @@
+import * as THREE from "three";
+import { assertNever, clamp, clamp01, lerp, type V3 } from "../core/util";
+import { ENEMIES } from "../data/enemies";
+import { masteryLevel } from "../data/meta";
+import { SPELLS, type SpellId } from "../data/spells";
+import { ELEMENT_COLOR, ELEMENTS, WEAPONS, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
+import type { Game } from "../game";
+import { weakPoint, type EnemyView } from "../render/actors";
+import { ES, SF, type HitTuple } from "../sim/protocol";
+
+interface Slot {
+  id: WeaponId;
+  ammo: number;
+}
+interface RayTarget {
+  v: EnemyView;
+  t: number;
+  weak: boolean;
+}
+
+export const spellScale = (stage: number) => 1 + 0.28 * stage;
+
+/** Everything the player shoots and casts. Hits are found on this screen, then reported to the host. */
+export class Combat {
+  slots: [Slot, Slot];
+  cur = 0;
+  reloadT = 0;
+  reloadDur = 1;
+  charge = 0;
+  spells: { id: SpellId; cd: number; max: number }[];
+  bloom = 0;
+  fired = 0;
+  breathT = 0;
+  hookT = 0;
+  perpetual = 0;
+  private fireT = 0;
+  private swapT = 0;
+  private novaN = 0;
+  private hits: HitTuple[] = [];
+  private queued = false;
+  private readonly tmp = new THREE.Vector3();
+
+  constructor(private readonly g: Game, weapons: [WeaponId, WeaponId], spells: [SpellId, SpellId]) {
+    this.slots = [{ id: weapons[0], ammo: 0 }, { id: weapons[1], ammo: 0 }];
+    this.spells = spells.map((id) => ({ id, cd: 0, max: SPELLS[id].cd }));
+    for (const s of this.slots) s.ammo = this.magOf(s.id);
+    g.vm.setWeapon(this.slots[0].id);
+  }
+
+  get weapon(): WeaponDef {
+    return WEAPONS[this.slots[this.cur].id];
+  }
+  magOf(id: WeaponId) {
+    return Math.max(1, Math.round(WEAPONS[id].mag * this.g.stats.mag));
+  }
+
+  update(dt: number, active: boolean) {
+    const { input, stats, audio, vm } = this.g;
+    this.fireT -= dt;
+    this.swapT -= dt;
+    this.fired -= dt;
+    this.breathT -= dt;
+    this.hookT -= dt;
+    this.bloom = Math.max(0, this.bloom - dt * 0.09);
+    for (const s of this.spells) {
+      if (s.cd <= 0) continue;
+      s.cd -= dt;
+      if (s.cd <= 0) audio.play("spell_ready", { vol: 0.5 });
+    }
+    const slot = this.slots[this.cur];
+    const def = this.weapon;
+    if (this.reloadT > 0) {
+      this.reloadT -= dt;
+      if (this.reloadT <= 0) {
+        slot.ammo = this.magOf(slot.id);
+        audio.play("reload_end", { vol: 0.8 });
+      }
+    }
+    if (active) {
+      if (input.hit("swap") || (input.hit("w1") && this.cur !== 0) || (input.hit("w2") && this.cur !== 1)) this.swap();
+      if (input.hit("reload")) this.reload();
+      if (input.hit("spell1")) this.cast(0);
+      if (input.hit("spell2")) this.cast(1);
+      if (input.hit("fire")) this.queued = true;
+      const want = def.auto ? input.down("fire") : this.queued || input.down("fire");
+      const ready = this.fireT <= 0 && this.swapT <= 0 && this.reloadT <= 0;
+      if (def.charge > 0) {
+        const speed = this.rate() / def.charge;
+        if (input.down("fire") && ready && slot.ammo > 0) {
+          if (this.charge === 0) audio.play("rail_charge", { rate: clamp(speed * 0.42, 0.7, 2), vol: 0.6 });
+          this.charge = Math.min(1, this.charge + dt * speed);
+          if (this.charge >= 1) {
+            this.charge = 0;
+            this.fire(def, slot);
+          }
+        } else this.charge = Math.max(0, this.charge - dt * 4);
+        if (slot.ammo <= 0 && ready) this.reload();
+      } else if (want && ready) {
+        if (slot.ammo > 0) this.fire(def, slot);
+        else {
+          audio.play("empty_click");
+          this.reload();
+        }
+        this.queued = false;
+      }
+      if (this.fireT < -0.15 && !input.down("fire")) this.queued = false;
+    } else this.charge = 0;
+    vm.setWeapon(slot.id);
+    if (this.hits.length) {
+      // Twin bursts can exceed one message: split instead of dropping.
+      for (let i = 0; i < this.hits.length; i += 200) this.g.send({ k: "hit", list: this.hits.slice(i, i + 200) });
+      this.hits = [];
+    }
+  }
+
+  private rate() {
+    const { stats, build } = this.g;
+    return stats.fireRate * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
+  }
+
+  swap() {
+    this.cur = 1 - this.cur;
+    this.reloadT = 0;
+    this.charge = 0;
+    this.swapT = 0.24;
+    this.queued = false;
+    this.g.audio.play("weapon_swap", { vol: 0.7 });
+  }
+
+  reload() {
+    const s = this.slots[this.cur];
+    if (this.reloadT > 0 || s.ammo >= this.magOf(s.id) || this.swapT > 0) return;
+    this.reloadDur = this.reloadT = this.weapon.reload / this.g.stats.reload;
+    this.charge = 0;
+    this.g.audio.play("reload_start", { vol: 0.8 });
+  }
+
+  /** Quick partial load from the slide perk. */
+  topUp(f: number) {
+    for (const s of this.slots) {
+      const m = this.magOf(s.id);
+      s.ammo = Math.min(m, s.ammo + Math.ceil(m * f));
+    }
+    this.reloadT = 0;
+  }
+
+  muzzle(): V3 {
+    const cam = this.g.view.camera;
+    const k = Math.tan((cam.fov * Math.PI) / 360) / Math.tan((this.g.view.gunCamera.fov * Math.PI) / 360);
+    this.g.vm.muzzleLocal(this.tmp);
+    this.tmp.x *= k;
+    this.tmp.y *= k;
+    this.tmp.applyMatrix4(cam.matrixWorld);
+    return { x: this.tmp.x, y: this.tmp.y, z: this.tmp.z };
+  }
+
+  /** Damage multiplier from the current situation. */
+  situational(dist: number) {
+    const { body, build } = this.g;
+    let m = 1;
+    if (!body.grounded) m += 0.35 * (build.falling ?? 0);
+    if (dist < 9) m += 0.28 * (build.close ?? 0);
+    if (dist > 24) m += 0.28 * (build.far ?? 0);
+    if (this.hookT > 0) m += 0.3 * (build.hook ?? 0);
+    if (build.perpetual) m += Math.min(1.2, this.perpetual * 0.006);
+    if (this.g.inDome) m += 0.2;
+    return m;
+  }
+
+  private fire(def: WeaponDef, slot: Slot) {
+    const { body, stats, build, audio, vm, fx } = this.g;
+    const last = slot.ammo === 1 && !!build.last;
+    slot.ammo--;
+    this.fireT = 60 / (def.rpm * this.rate());
+    this.fired = 0.15;
+    const mastery = 1 + 0.02 * masteryLevel(this.g.profile.mastery[def.id] ?? 0);
+    const mul = stats.dmg * mastery * (last ? 5 : 1);
+    let volleys = 1 + Math.floor(stats.multishot);
+    if (Math.random() < stats.multishot % 1) volleys++;
+    const muzzle = this.muzzle();
+    const ends: V3[] = [];
+    for (let i = 0; i < volleys; i++) this.volley(def, mul, i > 0 ? 0.025 : 0, muzzle, ends);
+    vm.shot(def.kick, last ? 0xfff0a0 : def.color);
+    audio.play(`shot_${def.id}`, { vary: 0.06, vol: def.id === "smg" || def.id === "tesla" ? 0.7 : 0.95 });
+    this.g.kick(def.kick * (last ? 1.6 : 1));
+    this.bloom = Math.min(0.05, this.bloom + def.kick * (def.auto ? 0.0032 : 0.004));
+    if (def.id === "shotgun" && !body.grounded) {
+      const d = body.look();
+      body.v.x -= d.x * 4.5;
+      body.v.y -= d.y * 5.5;
+      body.v.z -= d.z * 4.5;
+    }
+    fx.light(muzzle, def.color, 14, 0.07);
+    if (ends.length) this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 8).map(round) } });
+    if (slot.ammo <= 0) this.g.later(0.12, () => this.slots[this.cur] === slot && this.reload());
+  }
+
+  private volley(def: WeaponDef, mul: number, extra: number, muzzle: V3, ends: V3[]) {
+    const { body, fx } = this.g;
+    const eye = body.eyePos();
+    const look = body.look();
+    switch (def.kind) {
+      case "hitscan":
+        for (let i = 0; i < def.pellets; i++) {
+          const d = jitter(look, def.spread + this.bloom + extra);
+          const end = this.ray(eye, d, def, mul);
+          ends.push(end);
+          fx.beam(muzzle, end, def.color, def.id === "rail" ? 0.22 : 0.05, def.id === "rail" ? 0.3 : 0.075);
+        }
+        break;
+      case "grenade": {
+        const d = jitter(look, def.spread + extra * 2);
+        const v = { x: d.x * 40 + body.v.x * 0.3, y: d.y * 40 + 3.5, z: d.z * 40 + body.v.z * 0.3 };
+        this.g.shots.own({ kind: "nade", p: muzzle, v, grav: 17, r: def.aoe * this.g.stats.aoe, dmg: def.dmg * mul * this.situational(12), el: this.rollElement(def), life: 4, home: 0 });
+        this.g.send({ k: "fx", fx: { f: "nade", p: round(muzzle), v: round(v) } });
+        break;
+      }
+      case "arc":
+        this.arc(def, mul, muzzle, eye, look, ends);
+        break;
+      default:
+        assertNever(def.kind);
+    }
+  }
+
+  private rollElement(def: WeaponDef): Element {
+    const s = this.g.stats;
+    const k = clamp(def.dmg / 26, 0.45, 1.6);
+    if (Math.random() < s.burn * k) return "fire";
+    if (Math.random() < s.frost * k) return "frost";
+    if (Math.random() < s.shock * k || (def.kind === "arc" && Math.random() < 0.06)) return "shock";
+    return "none";
+  }
+
+  targets(o: V3, d: V3, max: number, pad: number): RayTarget[] {
+    const out: RayTarget[] = [];
+    for (const v of this.g.enemies.views.values()) {
+      const def = ENEMIES[v.type];
+      const w = weakPoint(v);
+      const tw = raySphere(o, d, w, w.r + pad);
+      if (tw !== null && tw < max) {
+        out.push({ v, t: tw, weak: true });
+        continue;
+      }
+      const s = v.status & SF.elite ? 1.3 : 1;
+      const r = def.r * s;
+      const t = def.flying ? raySphere(o, d, v, r + pad) : rayCapsule(o, d, v, r, def.h * s, r + pad);
+      if (t !== null && t < max) out.push({ v, t, weak: false });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  private ray(o: V3, d: V3, def: WeaponDef, mul: number): V3 {
+    const { world, fx, audio } = this.g;
+    const wall = world.raycast(o, d, def.range);
+    const max = wall?.t ?? def.range;
+    let pierce = def.pierce;
+    let end = max;
+    for (const h of this.targets(o, d, max, def.pellets > 1 ? 0.05 : 0.14)) {
+      const p = { x: o.x + d.x * h.t, y: o.y + d.y * h.t, z: o.z + d.z * h.t };
+      const fall = lerp(1, 0.45, clamp01((h.t - def.falloff) / Math.max(1, def.range - def.falloff)));
+      this.strike(h.v, def, mul * fall * this.situational(h.t), h.weak, p);
+      fx.impact(p, { x: -d.x, y: -d.y, z: -d.z }, h.weak ? 0xffe08a : ENEMIES[h.v.type].color, true);
+      if (pierce-- <= 0) {
+        end = h.t;
+        break;
+      }
+    }
+    const e = { x: o.x + d.x * end, y: o.y + d.y * end, z: o.z + d.z * end };
+    if (wall && end === max) {
+      fx.impact(e, { x: wall.nx, y: wall.ny, z: wall.nz }, def.color, false);
+      if (def.pierce) audio.play("explosion", { vol: 0.25, at: e });
+    }
+    return e;
+  }
+
+  private strike(v: EnemyView, def: WeaponDef, mul: number, weak: boolean, p: V3) {
+    const s = this.g.stats;
+    const crit = weak || Math.random() < def.crit + s.crit;
+    const dmg = def.dmg * mul * (crit ? s.critMul : 1);
+    this.hit(v, dmg, crit, this.rollElement(def), p, true);
+  }
+
+  private arc(def: WeaponDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
+    const { fx, world } = this.g;
+    let best: EnemyView | null = null;
+    let score = Math.cos(def.spread);
+    for (const v of this.g.enemies.views.values()) {
+      const c = center(v);
+      const dx = c.x - eye.x;
+      const dy = c.y - eye.y;
+      const dz = c.z - eye.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > def.range + ENEMIES[v.type].r) continue;
+      const dot = (dx * look.x + dy * look.y + dz * look.z) / d + ENEMIES[v.type].r / Math.max(d, 1) * 0.4;
+      if (dot > score && world.clear(eye, c)) {
+        score = dot;
+        best = v;
+      }
+    }
+    if (!best) {
+      const d = jitter(look, 0.12);
+      const e = { x: eye.x + d.x * 9, y: eye.y + d.y * 9, z: eye.z + d.z * 9 };
+      fx.lightning(muzzle, e, def.color, 0.05, 0.08);
+      ends.push(e);
+      return;
+    }
+    let from = muzzle;
+    let cur: EnemyView | null = best;
+    const seen = new Set<number>();
+    for (let i = 0; i <= def.pierce && cur; i++) {
+      const c = center(cur);
+      fx.lightning(from, c, def.color, 0.09 - i * 0.015, 0.1);
+      ends.push(c);
+      seen.add(cur.id);
+      this.strike(cur, def, mul * 0.78 ** i * this.situational(8), false, c);
+      from = c;
+      cur = this.nearest(c, 9, seen);
+    }
+  }
+
+  nearest(p: V3, r: number, skip: ReadonlySet<number>): EnemyView | null {
+    let best: EnemyView | null = null;
+    let bd = r;
+    for (const v of this.g.enemies.views.values()) {
+      if (skip.has(v.id) || v.state === ES.spawn) continue;
+      const c = center(v);
+      const d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) - ENEMIES[v.type].r;
+      if (d < bd) {
+        bd = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  /** Registers damage on this client's behalf. `proc` lets perks chain off it once. */
+  hit(v: EnemyView, dmg: number, crit: boolean, el: Element, p: V3, proc: boolean) {
+    const { audio, overlay, fx, build, stats } = this.g;
+    if (v.state === ES.spawn && ENEMIES[v.type].boss) return;
+    const boss = ENEMIES[v.type].boss;
+    this.hits.push([v.id, Math.round(dmg * 10) / 10 + (build.snuffer && !boss && v.hp < 0.14 ? 9e4 : 0), crit ? 1 : 0, ELEMENTS.indexOf(el)]);
+    v.flash = 1;
+    overlay.number(p, dmg, crit, el !== "none" ? hex(ELEMENT_COLOR[el]) : crit ? "#ffd35c" : "#fff6e8", v.id);
+    overlay.hitmark(crit);
+    audio.play(crit ? "hit_crit" : "hit", { vol: crit ? 0.8 : 0.6, vary: 0.08, gap: 0.045 });
+    if (stats.lifesteal > 0) this.g.heal(Math.min(dmg * stats.lifesteal, 7), true);
+    if (!proc) return;
+    if (build.nova && ++this.novaN >= 12) {
+      this.novaN = 0;
+      this.g.boom(p, 4.2, 95 * build.nova * stats.dmg * spellScale(this.g.stage), "light", 5);
+    }
+    if (build.ricochet) {
+      const n = this.nearest(p, 13, new Set([v.id]));
+      if (n) {
+        const c = center(n);
+        fx.beam(p, c, 0xffd9a0, 0.05, 0.12);
+        this.hit(n, dmg * 0.45 * build.ricochet, false, "none", c, false);
+      }
+    }
+    if (build.storm && crit) {
+      const seen = new Set([v.id]);
+      for (let i = 0; i < 3; i++) {
+        const n = this.nearest(p, 11, seen);
+        if (!n) break;
+        seen.add(n.id);
+        const c = center(n);
+        fx.lightning(p, c, 0xc69bff, 0.08, 0.14);
+        this.hit(n, dmg * 0.3 * build.storm, false, "shock", c, false);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ spells
+
+  private cast(i: number) {
+    const { body, stats, build, audio, vm, world, fx } = this.g;
+    const s = this.spells[i];
+    if (s.cd > 0) {
+      audio.play("denied", { vol: 0.5, gap: 0.2 });
+      return;
+    }
+    const def = SPELLS[s.id];
+    const eye = body.eyePos();
+    const look = body.look();
+    const r = def.radius * stats.aoe;
+    const pow = stats.spell * (this.g.inDome ? 1.2 : 1);
+    const dmg = def.dmg * pow * spellScale(this.g.stage);
+    const rx = 1 + (build.alchemy ?? 0);
+    const send = (p: V3) => this.g.send({ k: "cast", s: s.id, p: round(p), d: round(look), pow, r, rx });
+    switch (s.id) {
+      case "fire": {
+        const v = { x: look.x * 40, y: look.y * 40 + 2, z: look.z * 40 };
+        const p = { x: eye.x + look.x * 0.8, y: eye.y - 0.2, z: eye.z + look.z * 0.8 };
+        this.g.shots.own({ kind: "fireball", p, v, grav: 6, r, dmg, el: "fire", life: 4, home: 0 });
+        this.g.send({ k: "fx", fx: { f: "fireball", p: round(p), v: round(v) } });
+        break;
+      }
+      case "frost":
+        send({ ...body.p, y: body.p.y + 1 });
+        break;
+      case "chain": {
+        const seen = new Set<number>();
+        let cur: EnemyView | null = this.targets(eye, look, r, 2.2).find((t) => world.clear(eye, center(t.v)))?.v ?? this.nearest(eye, 20, seen);
+        if (!cur) {
+          audio.play("denied", { vol: 0.5 });
+          return;
+        }
+        let from = this.muzzle();
+        for (let n = 0; n < 8 && cur; n++) {
+          const c = center(cur);
+          seen.add(cur.id);
+          fx.lightning(from, c, ELEMENT_COLOR.shock, 0.26, 0.32);
+          fx.burst(c, { n: 8, color: 0xffffff, color2: ELEMENT_COLOR.shock, speed: 9, size: 0.25, life: 0.35, streak: 1 });
+          this.hit(cur, dmg * 0.9 ** n, false, "shock", c, false);
+          from = c;
+          cur = this.nearest(c, 14, seen);
+        }
+        send(eye);
+        break;
+      }
+      case "swarm":
+        for (let n = 0; n < 12; n++) {
+          const d = jitter(look, 0.6);
+          this.g.shots.own({ kind: "fly", p: { x: eye.x + look.x * 0.5, y: eye.y, z: eye.z + look.z * 0.5 }, v: { x: d.x * 17, y: d.y * 17 + 4, z: d.z * 17 }, grav: 0, r: 0, dmg, el: "light", life: 3.2, home: 1 });
+        }
+        this.g.send({ k: "fx", fx: { f: "swarm", p: round(eye), ids: [] } });
+        break;
+      case "well": {
+        const hit = world.raycast(eye, look, 26);
+        const enemy = this.targets(eye, look, hit?.t ?? 26, 0.6)[0];
+        const t = Math.max(2, (enemy?.t ?? hit?.t ?? 26) - 0.6);
+        const p = { x: eye.x + look.x * t, y: eye.y + look.y * t, z: eye.z + look.z * t };
+        p.y = Math.max(p.y, world.height(p.x, p.z) + 1.3);
+        send(p);
+        break;
+      }
+      case "dome":
+        send(body.p);
+        break;
+      default:
+        assertNever(s.id);
+    }
+    vm.cast(ELEMENT_COLOR[def.element]);
+    audio.play(`spell_${s.id}`);
+    this.g.shake(0.18);
+    if (Math.random() < 0.35 * (build.echo ?? 0)) {
+      this.g.toast("Эхо: заклинание готово", "good");
+      s.cd = 0.4;
+      s.max = 0.4;
+    } else s.cd = s.max = def.cd * stats.spellCd;
+  }
+}
+
+export function center(v: EnemyView): V3 {
+  const d = ENEMIES[v.type];
+  return { x: v.x, y: d.flying ? v.y : v.y + d.h * 0.5 * (v.status & SF.elite ? 1.3 : 1), z: v.z };
+}
+export const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
+export const round = (v: V3): V3 => ({ x: Math.round(v.x * 50) / 50, y: Math.round(v.y * 50) / 50, z: Math.round(v.z * 50) / 50 });
+
+function jitter(d: V3, a: number): V3 {
+  if (a <= 0) return d;
+  const r = a * Math.sqrt(Math.random());
+  const t = Math.random() * Math.PI * 2;
+  // Any two axes perpendicular to the aim direction.
+  const ux = -d.z;
+  const uz = d.x;
+  const l = Math.hypot(ux, uz) || 1;
+  const u = { x: ux / l, y: 0, z: uz / l };
+  const w = { x: d.y * u.z, y: d.z * u.x - d.x * u.z, z: -d.y * u.x };
+  const c = Math.cos(t) * r;
+  const s = Math.sin(t) * r;
+  const o = { x: d.x + u.x * c + w.x * s, y: d.y + w.y * s, z: d.z + u.z * c + w.z * s };
+  const n = Math.hypot(o.x, o.y, o.z);
+  return { x: o.x / n, y: o.y / n, z: o.z / n };
+}
+function raySphere(o: V3, d: V3, c: V3, r: number): number | null {
+  const x = c.x - o.x;
+  const y = c.y - o.y;
+  const z = c.z - o.z;
+  const t = x * d.x + y * d.y + z * d.z;
+  if (t < 0) return null;
+  const q = x * x + y * y + z * z - t * t;
+  if (q > r * r) return null;
+  return Math.max(0, t - Math.sqrt(r * r - q));
+}
+/** Vertical capsule: closest approach between the ray and the body axis. */
+function rayCapsule(o: V3, d: V3, feet: V3, r: number, h: number, pad: number): number | null {
+  const y0 = feet.y + Math.min(r, h / 2);
+  const y1 = feet.y + Math.max(h - r, h / 2);
+  const flat = d.x * d.x + d.z * d.z;
+  const x = feet.x - o.x;
+  const z = feet.z - o.z;
+  const t = flat > 1e-6 ? (x * d.x + z * d.z) / flat : 0;
+  const y = clamp(o.y + d.y * Math.max(t, 0), y0, y1);
+  return raySphere(o, d, { x: feet.x, y, z: feet.z }, pad);
+}
