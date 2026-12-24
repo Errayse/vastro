@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   allowedDevOrigins: ["127.0.0.1"],
   experimental: { agentUpgrade: false },
+  // Packs are named by their contents, so a returning player never downloads one twice.
+  headers: async () => [
+    { source: "/pack/:file([0-9a-f]+\\.bin)", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+  ],
   serverExternalPackages: ["@electric-sql/pglite"],
 };
 

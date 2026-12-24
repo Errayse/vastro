@@ -19,6 +19,7 @@ files:
   - desktop/icon.png
   - desktop/dist/client/**
   - "!desktop/dist/client/og.jpg"
+  - "!desktop/dist/client/pack"
   - "!**/node_modules/**"
 extraFiles:
   - from: node_modules/@fontsource/golos-text/LICENSE

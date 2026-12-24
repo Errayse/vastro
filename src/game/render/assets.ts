@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { readFile } from "../../lib/files";
 
 export interface Model {
   scene: THREE.Group;
@@ -27,7 +28,7 @@ export async function loadModels(onProgress: (f: number) => void) {
   await Promise.all(
     names.map(async (n) => {
       try {
-        const g = await loader.loadAsync(`/models/${n}.glb`);
+        const g = await loader.parseAsync(await readFile(`models/${n}.glb`), "");
         cache.set(n, { scene: g.scene, clips: g.animations });
       } catch (err) {
         console.warn(`Model ${n} failed to load`, err);

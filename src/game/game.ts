@@ -3,6 +3,7 @@ import { pc, type CrewState } from "../lib/platform";
 import { codePlace, DEFAULT_PLACE, setHostPlace, type HostPlace } from "../net/crew";
 import { listRooms } from "../net/room";
 import type { LinkState } from "../net/types";
+import { closePacks, openPacks, openPictures } from "../lib/files";
 import { AudioSys } from "./audio/audio";
 import { SnapClock } from "./core/clock";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
@@ -223,12 +224,18 @@ export class Game {
   async boot() {
     let m = 0;
     let a = 0;
-    const report = () => this.store.set({ loading: m * 0.75 + a * 0.2 });
+    let d = 0;
+    let packs = false;
+    // With packs the wait is the download, without them each model and sound downloads on its own.
+    const report = () => this.store.set({ loading: packs ? d * 0.85 + m * 0.07 + a * 0.03 : m * 0.75 + a * 0.2 });
+    packs = await openPacks((f) => { d = f; report(); });
     await Promise.all([
+      openPictures(),
       loadModels((f) => { m = f; report(); }),
       this.audio.preload((f) => { a = f; report(); }),
       document.fonts.load("700 20px 'Golos Text'").catch(() => []),
     ]);
+    closePacks();
     if (this.disposed) return;
     this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
     this.loadWorld(new World(20261, 0));
