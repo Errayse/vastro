@@ -1,0 +1,62 @@
+appId: bot.grok.vastro
+productName: Вастро
+copyright: VASTRO
+directories:
+  output: desktop/dist/release
+  buildResources: desktop
+extraMetadata:
+  main: desktop/main.mjs
+  author:
+    name: VASTRO
+  description: "Вастро: ночной трамвай"
+# The client is already bundled, so nothing from node_modules is needed at run time.
+files:
+  - desktop/main.mjs
+  - desktop/protocol.mjs
+  - desktop/preload.cjs
+  - desktop/icon.png
+  - desktop/dist/client/**
+  - "!desktop/dist/client/og.jpg"
+  - "!**/node_modules/**"
+extraFiles:
+  - from: node_modules/@fontsource/golos-text/LICENSE
+    to: licenses/golos-text.txt
+  - from: node_modules/@fontsource/yeseva-one/LICENSE
+    to: licenses/yeseva-one.txt
+npmRebuild: false
+compression: maximum
+electronLanguages:
+  - ru
+  - en-US
+# The --inspect switch stays available: desktop/smoke.mjs drives the packaged exe through it.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+publish: null
+win:
+  target:
+    - target: nsis
+      arch: x64
+    - target: portable
+      arch: x64
+  icon: desktop/icon.ico
+  executableName: Vastro
+nsis:
+  artifactName: Vastro-Setup-${version}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Вастро
+  uninstallDisplayName: Вастро
+  installerLanguages: ru_RU
+  language: "1049"
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+  packElevateHelper: false
+  include: desktop/installer.nsh
+portable:
+  artifactName: Vastro-Portable-${version}.${ext}

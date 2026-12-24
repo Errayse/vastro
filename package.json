@@ -1,6 +1,6 @@
 {
   "name": "vastro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,16 +8,24 @@
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pc:client": "vite build --config desktop/vite.config.ts",
+    "pc": "electron desktop/main.mjs",
+    "pc:dist": "npm run pc:client && electron-builder --win --x64 --config desktop/builder.yml --publish never"
   },
   "devDependencies": {
+    "@fontsource/golos-text": "5.3.1",
+    "@fontsource/yeseva-one": "5.3.1",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "playwright": "^1.66.1",
     "typescript": "^5.9.3",
+    "vite": "8.4.6",
     "vitest": "^5.1.2"
   },
   "dependencies": {
