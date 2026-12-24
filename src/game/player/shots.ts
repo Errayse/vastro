@@ -205,7 +205,7 @@ export class Shots {
         s.seen.add(foe.v.id);
         fx.impact(s.p, { x: -d.x, y: -d.y, z: -d.z }, foe.weak ? 0xffe08a : color, true);
         if (s.mine && combat) {
-          combat.strike(foe.v, def, s.dmg, foe.weak, { ...s.p });
+          combat.strike(foe.v, def, s.dmg, foe.weak, { ...s.p }, s.el);
           if (s.kind === "needle") combat.pin(foe.v, def, s.dmg, { ...s.p });
         }
         if ((s.pierce ?? 0) <= 0) return this.spent(s);

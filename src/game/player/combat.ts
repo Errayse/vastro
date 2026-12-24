@@ -312,7 +312,7 @@ export class Combat {
     const m = this.muzzle();
     const p = { x: eye.x + look.x * 0.7, y: eye.y + look.y * 0.7, z: eye.z + look.z * 0.7 };
     const kind = def.kind === "arrow" ? "arrow" : def.kind === "disc" ? "disc" : "needle";
-    this.g.shots.own({ kind, p, v, grav, r, dmg: mul, el: "none", life: kind === "disc" ? 3.4 : 2.4, home: 0, pierce, from: m });
+    this.g.shots.own({ kind, p, v, grav, r, dmg: mul, el: this.rollElement(def), life: kind === "disc" ? 3.4 : 2.4, home: 0, pierce, from: m });
     this.g.send({ k: "fx", fx: { f: "throw", w: def.id, p: round(m), v: round(v) } });
   }
 
@@ -408,7 +408,8 @@ export class Combat {
     return e;
   }
 
-  strike(v: EnemyView, def: WeaponDef, mul: number, weak: boolean, p: V3) {
+  /** `el` is what the shot carries. Shots that take time to arrive get it when they leave. */
+  strike(v: EnemyView, def: WeaponDef, mul: number, weak: boolean, p: V3, el = this.rollElement(def)) {
     const s = this.g.stats;
     if (v.type === "crab" && plated(v, this.g.body.p)) {
       this.g.audio.play("crab_block", { at: p, vol: 0.8, vary: 0.12, gap: 0.06 });
@@ -418,7 +419,7 @@ export class Combat {
     }
     const crit = weak || Math.random() < def.crit + s.crit;
     const dmg = def.dmg * mul * (crit ? s.critMul : 1);
-    this.hit(v, dmg, crit, this.rollElement(def), p, true);
+    this.hit(v, dmg, crit, el, p, true);
   }
 
   private arc(def: WeaponDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
