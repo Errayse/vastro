@@ -84,7 +84,7 @@ export type ProjKind = "orb" | "spit" | "queen" | "eclipse";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
-  | { k: "lobby"; players: LobbyPlayer[]; difficulty: number; inRun: boolean }
+  | { k: "lobby"; players: LobbyPlayer[]; difficulty: number; inRun: boolean; code: string }
   | { k: "stage"; seed: number; stage: number; difficulty: number; level: number }
   | HudState
   | { k: "die"; id: number; by: number; t: EnemyId; p: V3; elite: boolean; crit: boolean; sp: number }

@@ -43,6 +43,7 @@ export class HostSession implements Session {
   private difficulty = 0;
   private snapT = 0;
   private closed = false;
+  private sentCode = "";
 
   constructor(me: Me, private readonly ev: SessionEvents) {
     this.lobby.set(0, { ...me, slot: 0 });
@@ -121,7 +122,8 @@ export class HostSession implements Session {
   }
 
   private pushLobby() {
-    this.emit({ k: "lobby", players: [...this.lobby.values()], difficulty: this.difficulty, inRun: !!this.sim });
+    this.sentCode = this.code;
+    this.emit({ k: "lobby", players: [...this.lobby.values()], difficulty: this.difficulty, inRun: !!this.sim, code: this.code });
     this.net?.setMeta({ players: this.lobby.size, inRun: !!this.sim, stage: this.sim?.stage ?? 0 });
   }
 
@@ -163,6 +165,8 @@ export class HostSession implements Session {
   }
 
   update(dt: number) {
+    // The room service hands out a new code when it loses the room.
+    if (this.code !== this.sentCode) this.pushLobby();
     if (this.sim && !this.paused) {
       this.sim.update(dt);
       this.snapT += dt;
@@ -194,7 +198,7 @@ export class ClientSession implements Session {
   private last = -1;
   private readonly queue: HostMsg[] = [];
   private readonly snaps: Snapshot[] = [];
-  private constructor(readonly code: string, private readonly ev: SessionEvents) {}
+  private constructor(public code: string, private readonly ev: SessionEvents) {}
 
   static async open(code: string, me: Me, ev: SessionEvents): Promise<ClientSession> {
     const s = new ClientSession(code, ev);
@@ -236,7 +240,10 @@ export class ClientSession implements Session {
   toLobby() {}
   update() {
     for (const m of this.queue.splice(0)) {
-      if (m.k === "lobby" && !m.inRun) this.resetClock();
+      if (m.k === "lobby") {
+        this.code = m.code || this.code;
+        if (!m.inRun) this.resetClock();
+      }
       this.ev.onMsg(m);
     }
     for (const s of this.snaps.splice(0)) this.ev.onSnapshot(s);
