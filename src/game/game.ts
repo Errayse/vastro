@@ -308,7 +308,7 @@ export class Game {
     this.wells = [];
     this.env = new Environment(w, this.view.scene, QUALITY[this.profile.settings.quality]);
     this.chart = null;
-    this.mapOpen = false;
+    this.showMap(false);
     this.found.clear();
     this.fallen.clear();
     this.body.gravity = w.biome.gravity;
@@ -1830,7 +1830,7 @@ export class Game {
       else if (modal === "none") this.toast("Осколков для выбора пока нет", "info");
     }
     if (input.hit("map") && modal === "none") {
-      this.mapOpen = !this.mapOpen;
+      this.showMap(!this.mapOpen);
       this.audio.play(this.mapOpen ? "map_open" : "map_close");
     }
     if (modal === "letter") {
@@ -1847,7 +1847,7 @@ export class Game {
   // ---------------------------------------------------------------- modals
 
   private setModal(m: Modal) {
-    this.mapOpen = false;
+    this.showMap(false);
     if (m === "letter") this.pickOpen = 0;
     this.store.set({ modal: m, build: this.buildList() });
   }
@@ -2052,6 +2052,12 @@ export class Game {
       out.push({ p: { x: s.x, y: s.y + 2.3, z: s.z }, label: down ? this.name(slot) : this.name(slot), color: down ? "#ff4d6d" : hex(this.colorOf(slot)), icon: down ? "down" : "mate", clampEdge: true });
     }
     return out;
+  }
+
+  private showMap(on: boolean) {
+    if (on === this.mapOpen) return;
+    this.mapOpen = on;
+    this.store.set({ map: on });
   }
 
   /** Everything the map knows right now. */

@@ -86,6 +86,8 @@ export interface UiState {
   busy: string;
   error: string;
   locked: boolean;
+  /** The big map covers the screen. */
+  map: boolean;
   end: (RunResult & { embers: number; xp: number; levelUp: number; names: { slot: number; name: string; color: number; kills: number }[] }) | null;
   profileRev: number;
 }
@@ -94,7 +96,7 @@ export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
     screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, line: null, shop: null,
-    build: [], lobby: null, rooms: null, link: null, busy: "", error: "", locked: false, end: null, profileRev: 0,
+    build: [], lobby: null, rooms: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;
   readonly subscribe = (f: () => void) => {

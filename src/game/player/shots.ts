@@ -78,12 +78,16 @@ export class Shots {
     // Near-white core plus a saturated halo: unmistakable in a bright fight.
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, premultipliedAlpha: true,
-      vertexShader: `varying vec2 vU; varying vec3 vC; void main(){ vU = uv * 2.0 - 1.0; vC = instanceColor;
+      vertexShader: `varying vec2 vU; varying vec3 vC; varying float vN; void main(){ vU = uv * 2.0 - 1.0; vC = instanceColor;
         vec4 mv = modelViewMatrix * instanceMatrix * vec4(0.0,0.0,0.0,1.0); float s = length(instanceMatrix[0].xyz);
+        vN = smoothstep(0.03, 0.13, s / max(-mv.z, 0.1));
         mv.xy += position.xy * s * 5.0; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `varying vec2 vU; varying vec3 vC; void main(){ float r = length(vU) * 2.5; float core = smoothstep(1.0, 0.82, r); float rim = smoothstep(1.12, 0.95, r);
-        float halo = pow(max(1.0 - r / 2.5, 0.0), 2.4) * 0.9; vec3 c = mix(vC, vec3(1.0), smoothstep(0.85, 0.2, r)) * (1.1 + core);
-        gl_FragColor = vec4(c * rim * 1.6 + vC * halo, rim * 0.9); }`,
+      fragmentShader: `varying vec2 vU; varying vec3 vC; varying float vN; void main(){ float r = length(vU) * 2.5; float core = smoothstep(1.0, 0.82, r); float rim = smoothstep(1.12, 0.95, r);
+        float halo = pow(max(1.0 - r / 2.5, 0.0), 2.4) * 0.9 * (1.0 - vN * 0.55);
+        // Up close the ball shows its colour and a bright edge; a full white core would blind.
+        vec3 far = mix(vC, vec3(1.0), smoothstep(0.85, 0.2, r)) * (1.1 + core) * 1.6;
+        vec3 close = vC * (0.3 + 1.1 * smoothstep(0.45, 1.0, r)) + vec3(0.8) * smoothstep(0.42, 0.0, r);
+        gl_FragColor = vec4(mix(far, close, vN) * rim + vC * halo, rim * mix(0.9, 0.72, vN)); }`,
     });
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), m, CAP);
     this.mesh.setColorAt(0, new THREE.Color(1, 1, 1));

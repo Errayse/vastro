@@ -15,7 +15,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
   return (
     <>
       {h && (
-        <div className={`hud ${s.modal !== "none" ? "hud-dim" : ""}`}>
+        <div className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
           <div className="hud-tl">
             <div className="lvl"><b>{h.level}</b><div><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
             <div className="sparks"><Spark />{h.sparks}</div>

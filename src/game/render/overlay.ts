@@ -266,9 +266,10 @@ export class Overlay {
   /** The whole island on one sheet; the fight goes on behind it. */
   private big(m: Chart, k: number) {
     const c = this.ctx;
-    const side = Math.min(this.w * 0.62, this.h * 0.8);
+    // The island takes the middle of the chart, so the empty rim may leave the sheet.
+    const side = Math.min(this.w * 0.8, this.h * 1.12);
     const x0 = (this.w - side) / 2;
-    const y0 = (this.h - side) / 2 + 1.2 * this.rem;
+    const y0 = (this.h - side) / 2 + 1.8 * this.rem;
     const s = side / CHART;
     c.save();
     c.globalAlpha = k;
@@ -281,10 +282,10 @@ export class Overlay {
     c.textAlign = "center";
     c.fillStyle = "#f4ecde";
     c.font = `400 ${2 * this.rem}px ${getComputedStyle(document.documentElement).getPropertyValue("--font-display") || "Georgia"}, Georgia, serif`;
-    c.fillText(m.title, this.w / 2, y0 - 2.1 * this.rem);
+    c.fillText(m.title, this.w / 2, 2.6 * this.rem);
     c.font = `400 ${0.95 * this.rem}px ${FONT}`;
     c.fillStyle = "#b9bfd0";
-    c.fillText(m.sub, this.w / 2, y0 - 0.5 * this.rem);
+    c.fillText(m.sub, this.w / 2, 4.5 * this.rem);
     for (const f of m.foes) {
       if (!f.big) continue;
       const p = toChart(f.x, f.z);
@@ -393,6 +394,9 @@ export class Overlay {
 
   private markers(cam: THREE.PerspectiveCamera, list: Marker[]) {
     const c = this.ctx;
+    // The corner under the small map belongs to the task list.
+    const edge = { x: this.w - 20 * this.rem, y: 26 * this.rem };
+    const parked: { x: number; y: number }[] = [];
     for (const m of list) {
       const s = this.project(m.p, cam);
       if (m.maxDist && s.dist > m.maxDist) continue;
@@ -407,9 +411,15 @@ export class Overlay {
         const f = s.behind ? k : Math.min(k, 1);
         x = this.w / 2 + dx * f;
         y = this.h / 2 + dy * f;
+        if (x > edge.x && y < edge.y) y = edge.y;
+        for (const q of parked) if (Math.abs(q.x - x) < 34 && Math.abs(q.y - y) < 46) y = q.y + 46;
+        if (y > this.h - 170 && x > edge.x) continue;
+        if (y > this.h - 20) continue;
+        parked.push({ x, y });
       }
       const near = Math.hypot(x - this.w / 2, y - this.h / 2) < 90;
-      c.globalAlpha = near ? 0.4 : 0.95;
+      const under = !off && x > edge.x && y < edge.y;
+      c.globalAlpha = under ? 0.25 : near ? 0.4 : 0.95;
       c.save();
       c.translate(x, y);
       c.rotate(Math.PI / 4);
@@ -430,6 +440,10 @@ export class Overlay {
         c.lineWidth = 4;
         c.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * m.progress);
         c.stroke();
+      }
+      if (under) {
+        c.globalAlpha = 1;
+        continue;
       }
       const label = m.icon === "mate" ? m.label : `${m.label ? `${m.label}  ` : ""}${Math.round(s.dist)} м`;
       c.font = `600 13px ${FONT}`;

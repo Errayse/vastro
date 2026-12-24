@@ -71,7 +71,7 @@ function Trophies({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className="modal modal-cards">
       <h2>Работа мастера Горна</h2>
-      <p className="lead">Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место «{now}» до конца рейса.</p>
+      <p className="lead">Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место оружия «{now}» до конца рейса.</p>
       <div className="cards">
         {t.list.map((a, i) => {
           const w = WEAPONS[a.id];
