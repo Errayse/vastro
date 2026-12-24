@@ -23,8 +23,10 @@ OUT = pathlib.Path(__file__).resolve().parents[2] / "public" / "audio"
 TMP = pathlib.Path(os.environ.get("VASTRO_AUDIO_TMP", "/tmp/audio"))
 PAD = 4096
 MIN_LEN = S.secs(.2)
-MUSIC_LOOPS = {"music_menu", "music_calm", "music_combat", "music_boss", "amb_wind"}
-MUSIC_GAIN = dict(music_menu=.6, music_calm=.55, music_combat=.55, music_boss=.58, music_victory=.7, music_defeat=.65, amb_wind=.4)
+LAYERS = [[f"music_{layer}{island}" for layer in ("calm", "combat", "peak")] for island in ("", "_2", "_3")]
+MUSIC_LOOPS = {"music_menu", "music_boss", "amb_wind", "amb_tide", "amb_gears", "amb_void"}.union(*LAYERS)
+MUSIC_GAIN = dict(music_menu=.6, music_boss=.58, music_victory=.7, music_defeat=.65, amb_wind=.4,
+                  amb_tide=.4, amb_gears=.4, amb_void=.4) | {name: .55 for group in LAYERS for name in group}
 
 
 def encode(x, path, kbps):
@@ -102,8 +104,9 @@ def main(argv):
         row, rep = process(name)
         man[name] = row
         print(f"{name:18s} " + " ".join(f"{k}={v:.4f}" if k in ("dc", "seam", "step99") else f"{k}={v:.2f}" for k, v in rep.items() if k != "name"), flush=True)
-    if "music_calm" in man and "music_combat" in man:
-        assert all(man["music_calm"][k] == man["music_combat"][k] for k in ("loopStart", "loopEnd", "dur")), "calm/combat loop points differ"
+    for group in LAYERS:
+        layers = [man[name] for name in group if name in man]
+        assert all(m[k] == layers[0][k] for m in layers for k in ("loopStart", "loopEnd", "dur")), f"loop points differ: {group}"
     mf.write_text(json.dumps({k: man[k] for k in names if k in man}, indent=1) + "\n")
     print("total MB", sum(f.stat().st_size for f in OUT.iterdir()) / 1e6)
 

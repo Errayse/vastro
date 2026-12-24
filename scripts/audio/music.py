@@ -322,6 +322,385 @@ def combat():
     return S.master(out, -15.2, low=-2, high=2, sat=.8), s
 
 
+# ---------------------------------------------------------------- peak: summed with combat, never heard alone
+def peak():
+    """Only what combat lacks: low drums and toms between its hits, stabs in its gaps, an ostinato an octave above its strings."""
+    s = Song(120, 128)
+    big = ["x.....x...x.....", "x..x....x..x....", "x...............", "x..x..x...x..x.."]
+    toms = ["..o-..o-..o-.-oo", ".-o-.-o-.-o-.-oo", "......o-......oo", "-.o--.o--.o-o.oo"]
+    for bar in range(32):
+        sec, i, t0 = bar // 8, bar % 8, bar * 4
+        thin = sec == 2 and i < 4
+        lvl = {"x": 1.0, "o": .75, "-": .45}
+        for k, c in enumerate("x...x...x.x.x.xx" if i == 7 else big[sec if thin or sec != 2 else 1]):
+            if c in lvl:
+                s.add("odaiko", S.taiko(lvl[c], 50, .5, k % 5), t0 + k / 4, .9, -.12 if k % 8 else .12)
+        for k, c in enumerate("oo-ooo-ooo-ooooo" if i == 7 else toms[sec if thin or sec != 2 else 1]):
+            if c in lvl:
+                s.add("toms", S.taiko(lvl[c], (96, 118, 106, 132)[k % 4], .16, k % 5), t0 + k / 4, .8, (-.55, .5, -.3, .6)[k % 4])
+        # Clockwork anvil on the off-beats, where combat leaves its backbeat open.
+        for k in (() if thin else (2, 10) if sec == 0 else (2, 6, 10, 14)):
+            s.add("anvil", S.tick(1.0, k % 8 == 6), t0 + k / 4, .9, .3 if k % 8 == 2 else -.3)
+            s.add("anvil", S.hat(.7, .05, k % 6), t0 + k / 4, .5, -.4)
+    # Combat stabs on steps 6, 9 and 12 of these bars; peak takes the other bars and the pick-ups.
+    taken = {1, 3, 9, 11, 13, 25, 27, 29, 31}
+    voiced = lead_voices(GRID, 53, 71)
+    for bar, v in enumerate(voiced):
+        sec, i = bar // 8, bar % 8
+        if bar in taken or sec == 2 and i < 4:
+            steps = ()
+        elif i == 7:
+            steps = ((8, .8), (11, .9), (14, 1.0))
+        else:
+            steps = ((0, 1.0), (3, .8), (10, .85)) if sec % 2 else ((0, 1.0), (3, .8), (6, .9), (14, .75))
+        for st, vel in steps:
+            tones = v
+            if GRID[bar] == "A7" and st < 8:
+                tones = lead_voices(["A7sus"], 53, 71)[0]
+            for j, m in enumerate(tones):
+                s.add("stab", S.brass(m, .12, vel, att=.010, bright=1.4), bar * 4 + st / 4, .6, (j - 1.5) * .35)
+            s.add("stab", S.brass(bass_note(GRID[bar], 38), .14, vel, att=.010, bright=1.2), bar * 4 + st / 4, .55)
+    for bar, name in enumerate(GRID):
+        sec, i = bar // 8, bar % 8
+        for hb, nm, hd in halves(name):
+            ns = arp_notes(nm, 74, 96)
+            pat = ([2, 0, 1, 0], [2, 1, 0, 1, 3, 1, 0, 1], [1, 0, 2, 0], [3, 2, 1, 2, 4, 2, 1, 2])[sec]
+            for k in range(int(hd * 4)):
+                kk = k + int(hb * 4)
+                if sec == 2 and i < 4 and kk % 2:
+                    continue
+                m = ns[min(pat[kk % len(pat)], len(ns) - 1)]
+                v = .95 if kk % 16 in (0, 3, 6, 8, 11, 14) else .6
+                s.add("ostinato", S.spicc(m, .08, v, .9), bar * 4 + kk / 4, .8, .5 if kk % 2 else .15)
+    for bar in (7, 15, 23, 31):
+        for j, m in enumerate(voiced[bar]):
+            s.add("swell", S.brass(m, 1.9, .9, att=.1, swell=.95, bright=1.2), bar * 4, .6, (j - 1.5) * .4)
+    for b in (32, 64, 80, 96, 128):
+        s.add("air", S.riser(1.0, .9, 900, 10000), b - 2, .6)
+    s.duck(["ostinato", "swell"], range(128), .25, .09)
+    s.fx("odaiko", lambda x: S.shelf(S.hp(x, 55, 2), 110, -4, False))
+    s.fx("toms", lambda x: S.hp(x, 85, 2))
+    s.fx("stab", lambda x: S.hp(x, 110, 2))
+    lv = dict(odaiko=-19.5, toms=-21, anvil=-31, stab=-20, ostinato=-22, swell=-24, air=-31)
+    out = s.render(lv, {"hall": dict(odaiko=-12, toms=-13, stab=-8, ostinato=-11, swell=-7, anvil=-10, air=-8),
+                        "room": dict(odaiko=-9, toms=-8, ostinato=-11, anvil=-10)}, irs())
+    return S.master(out, -20, ceil=-6, low=-3, high=1.5, sat=.6), s
+
+
+# ---------------------------------------------------------------- shared by the island layers
+def steps(pattern):
+    """(step, level) of every mark in a 16-step pattern."""
+    return [(k, {"x": 1.0, "o": .72, "-": .45}[c]) for k, c in enumerate(pattern) if c != "."]
+
+
+def stabs(song, bar, name, pattern, lo=53, hi=71, root=38, bright=1.4, dur=.12):
+    for k, v in steps(pattern):
+        for j, m in enumerate(lead_voices([name], lo, hi)[0]):
+            song.add("stab", S.brass(m, dur, v, att=.010, bright=bright), bar * 4 + k / 4, .6, (j - 1.5) * .35)
+        song.add("stab", S.brass(bass_note(name, root), dur + .02, v, att=.010, bright=1.2), bar * 4 + k / 4, .55)
+
+
+def ostinato(song, bus, bar, name, pat, lo, hi, inst, gain=.8, rate=4, accents=(0, 3, 6, 8, 11, 14), spread=.4):
+    ns = arp_notes(name, lo, hi)
+    for k in range(rate * 4):
+        i = pat[k % len(pat)]
+        if i is None:
+            continue
+        v = .95 if k * 4 // rate in accents else .58
+        song.add(bus, inst(ns[min(i, len(ns) - 1)], v), bar * 4 + k / rate, gain, spread if k % 2 else -spread * .5)
+
+
+# ---------------------------------------------------------------- island 2, Amber Terraces: G harmonic minor, 132 bpm
+AMBER = ("D5:.5 G5:.5 A5:1 D6:1.5 C6:.5 | A5:1 Bb5:.5 A5:.5 F#5:2 | G5:.5 A5:.5 Bb5:1 Eb6:1.5 D6:.5 | C6:1 Bb5:.5 A5:.5 D5:2 | "
+         "G5:.5 C6:.5 D6:1 Eb6:1.5 C6:.5 | D6:1.5 Bb5:.5 G5:2 | Bb5:.5 A5:.5 G5:1 Eb5:1 G5:1 | F#5:1.5 G5:.5 A5:2")
+AMBER_LIFT = ("D6:1.5 C6:.5 Bb5:1 F5:1 | C6:1.5 A5:.5 F5:2 | Bb5:1.5 A5:.5 G5:1 D5:1 | A5:1 C6:1 F#5:2 | "
+              "G5:1.5 Bb5:.5 Eb6:2 | D6:1.5 C6:.5 Bb5:2 | C6:1 Bb5:.5 A5:.5 G5:1 Eb5:1 | F#5:1 A5:1 D6:2")
+AMBER_CALL = ("D4:.5 G4:.5 A4:1 D5:2 | Eb5:1.5 D5:.5 C5:2 | D4:.5 G4:.5 Bb4:1 D5:2 | C5:1.5 A4:.5 F#4:2 | "
+              "Eb4:.5 G4:.5 Bb4:1 D5:2 | Eb5:1.5 D5:.5 C5:1 G4:1 | A4:1 C5:1 Eb5:2 | D5:1.5 C5:.5 A4:1 F#4:1")
+AMBER_VAMP_CH = ["Gm", "Cm/G", "Gm", "D7/F#", "Ebmaj7", "Cm7", "F#dim7", "D7"]
+AMBER_CH = ["Gm", "D7/F#", "Ebmaj7", "D7", "Cm7", "Gm/Bb", "Ebmaj7", "D7b9"]
+AMBER_LIFT_CH = ["Bb", "F/A", "Gm", "D7/F#", "Ebmaj7", "Bb/D", "Cm7", "D7b9"]
+AMBER_GRID = AMBER_VAMP_CH + AMBER_CH + AMBER_LIFT_CH + AMBER_CH
+AMBER_TIME = (132, 128)
+
+
+def amber_calm():
+    s = Song(*AMBER_TIME)
+    r = S.rng(31)
+    frag = tune("D5:.5 G5:.5 A5:1 D6:2 | r:4 | D5:.5 G5:.5 Bb5:1 D6:2 | r:2 C6:1 A5:1 | G5:.5 Bb5:.5 D6:1 Eb6:2 | r:4 | r:2 A5:1 C6:1 | F#5:2 r:2")
+    for b, m, d in frag:
+        echo(s, "lead", S.musicbox(m, .85), b, .8, .15)
+    for b, m, d in tune(AMBER):
+        echo(s, "lead", S.musicbox(m, .95 if b % 1 == 0 else .8), 32 + b, .9, .1)
+        s.add("reed", S.brass(m - 12, d * s.spb / S.SR * .9, .45, att=.06, bright=.6), 32 + b, .5, -.2)
+        echo(s, "lead", S.musicbox(m + 12, .75), 96 + b, .6, .2)
+        s.add("wood", S.marimba(m, .9), 96 + b, .8, -.1)
+        s.add("reed", S.brass(m - 12, d * s.spb / S.SR * .9, .55, att=.05, bright=.7), 96 + b, .7, .15)
+    for b, m, d in tune(AMBER_LIFT):
+        s.add("reed", S.brass(m - 12, d * s.spb / S.SR * .95, .6, att=.07, bright=.7), 64 + b, .9, -.1)
+        s.add("reed", S.strings(m, d * s.spb / S.SR, .6, att=.12, bright=.5), 64 + b, .6, .25)
+        if d >= 1:
+            echo(s, "lead", S.musicbox(m, .6), 64 + b, .5, .3)
+    pats = ([0, None, 2, None, None, 3, None, 1, 0, None, 2, None, 4, None, 3, None], [0, 2, None, 3, 2, None, 4, 2, 0, None, 3, 2, None, 4, 3, None],
+            [0, 2, 3, 2, 4, 2, 3, 2, 1, 2, 3, 2, 5, 3, 2, 3], [0, 2, 4, 2, 3, 2, 5, 3, 0, 2, 4, 2, 5, 4, 3, 2])
+    for bar, name in enumerate(AMBER_GRID):
+        sec = bar // 8
+        ostinato(s, "marimba", bar, name, pats[sec], 55, 79, S.marimba, .8)
+        b = bass_note(name, 31)
+        for at, m, v, d in ((0, b, .9, .6), (1.5, b + 12, .55, .35), (3, b + 7 if (b + 7) % 12 in chord(name)[2] else b, .65, .5)):
+            if sec or at != 1.5:
+                s.add("bass", S.upright(m, d, v), bar * 4 + at, .9)
+        for k in range(16):
+            if sec or k % 2 == 0:
+                s.add("ticks", S.tick((.7, .25, .45, .25)[k % 4], k % 8 >= 4), bar * 4 + k / 4, .6, .4 if k % 4 else -.35, abs(r.normal(0, .002)))
+        for k, v in steps(("....x.......x...", "x..o..x...o.x..-", "x..o..x...o.x..-", "x..o..x.o.o.x.oo")[sec]):
+            s.add("block", S.woodblock(v * .8, 830 if k % 8 == 0 else 1110), bar * 4 + k / 4, .7, -.4 if k % 8 else .35)
+        if sec:
+            s.add("softkick", S.kick(.5, 50, .35, .13), bar * 4, .7)
+            s.add("softkick", S.kick(.4, 50, .3, .11), bar * 4 + 2.5, .7)
+        if bar % 2:
+            s.add("cogs", S.cog(.6, 540), bar * 4 + 3, .6, .5)
+            s.add("cogs", S.cog(.4, 700), bar * 4 + 3.25, .6, .55)
+    for sec, ch in enumerate((AMBER_VAMP_CH, AMBER_CH, AMBER_LIFT_CH, AMBER_CH)):
+        pads(s, "pad", ch, sec * 32, S.strings, .7, 50, 70, .3, vel=.6, att=.45, bright=.4)
+        if sec > 1:
+            pads(s, "choir", ch, sec * 32, S.choir, .7, 50, 68, .3, vowel="oh", att=.4)
+    for b in (32, 64, 96, 128):
+        s.add("air", S.riser(1.8, .5, 500, 5000, 1), b - 4, .5)
+    lv = dict(lead=-19, lead_echo=-27, reed=-22.5, wood=-24, marimba=-21.5, bass=-21, ticks=-31.5, block=-29, softkick=-26, cogs=-34, pad=-25, choir=-27, air=-36)
+    out = s.render(lv, {"hall": dict(lead=-9, lead_echo=-4, reed=-7, pad=-7, choir=-5, marimba=-13, cogs=-6, block=-11, air=-4),
+                        "room": dict(marimba=-9, block=-7, ticks=-8, wood=-8, bass=-18)}, irs())
+    return S.master(out, -18.5, low=1, high=1, sat=.5), s
+
+
+def amber_combat():
+    s = Song(*AMBER_TIME)
+    kp = []
+    for bar, name in enumerate(AMBER_GRID):
+        sec, i = bar // 8, bar % 8
+        half = sec == 2 and i < 4
+        k = "x..x..x.x..x..x." if sec == 0 else "x.....x.x......." if half else "x...x..xx...x.x."
+        sn, tk, g = ("........x......." if half else "....x.......x..."), ("x..o..x...o.x..." if sec % 2 == 0 else "x.....o.x..o..o."), "" if half else "..-....-..-....-"
+        if i == 7:
+            k, sn, tk, g = "x...x...x.x.x.x.", "....x..o..o.oxox", "x.ox.ox.x.oxoxxx", ""
+        kp.append(k)
+        drums(s, bar, k, sn, 2, tk, ghost=g, hat_v=.8)
+        for q, v in steps(("x.oo-.o.x.oo-.oo", "x.-ox.-ox.-ox.oo", "o...o...o...o.o.", "xo-ox-oxxo-ox-oo")[sec]):
+            s.add("block", S.woodblock(v, (760, 1010, 880, 1240)[q % 4]), bar * 4 + q / 4, .8, (-.5, .4, -.2, .55)[q % 4])
+        for q, v in steps("....x.......x..." if half else "....x..o....x.-o"):
+            s.add("cogs", S.cog(v, 560 if q % 8 == 4 else 760), bar * 4 + q / 4, .8, .3)
+        for q in range(16):
+            s.add("ticks", S.tick(.7 if q % 4 == 0 else .4, q % 8 >= 4), bar * 4 + q / 4, .6, .5 if q % 2 else -.5)
+        if i == 0:
+            s.add("crash", S.crash(1.0, 1.1, sec), bar * 4, .9, .2 if sec % 2 else -.2)
+            s.add("boom", S.boom(.8, 38, .6), bar * 4, .7)
+        b, nx = bass_note(name, 31), bass_note(AMBER_GRID[(bar + 1) % 32], 31)
+        for q, c in enumerate("0.....0.8...0..." if half else ("0.08.00.0.08.080", "0.8.0.800.8.0.80", "0.8.0.800.8.0.80", "0088008800880808")[sec]):
+            if c != ".":
+                m = nx + (1 if nx < b else -1) if q == 15 and i % 2 else b + (12 if c == "8" else 0)
+                s.add("bass", S.synthbass(m, .4 if half else .09, 1.0 if q % 4 == 0 else .78, 950 + 200 * sec), bar * 4 + q / 4, .9)
+        if not half:
+            pat = ([0, 2, 1, 2, 3, 2, 1, 2], [0, 1, 2, 3, 4, 3, 2, 1], [4, 2, 3, 2, 5, 2, 3, 2], [2, 3, 4, 3, 5, 3, 4, 3])[sec]
+            ostinato(s, "spicc", bar, name, pat, 55, 79, lambda m, v: S.spicc(m, .09, v), .85)
+        ostinato(s, "marimba", bar, name, [0, 3, 2, 4, 3, 2] if half else [4, 2, 3, 1, 2, 0], 67, 88, S.marimba, .7, spread=.6)
+        if bar in (1, 3, 5, 9, 11, 13, 25, 27, 29):
+            stabs(s, bar, name, "......o..o..x...")
+    beat = s.spb / S.SR
+    for b, m, d in tune(AMBER_CALL):
+        s.add("brass", S.brass(m, d * beat * .9, .9), b, .95, -.12)
+        s.add("brass", S.brass(m - 12, d * beat * .9, .75), b, .6, .25)
+    for b, m, d in tune(AMBER):
+        s.add("brass", S.brass(m - 12, d * beat * .92, .95), 32 + b, 1.0, -.1)
+        s.add("lead", S.musicbox(m + 12, .85), 32 + b, .55, .25)
+        s.add("brass", S.brass(m, d * beat * .92, 1.0), 96 + b, .8, .1)
+        s.add("brass", S.brass(m - 12, d * beat * .92, .95), 96 + b, .9, -.15)
+        s.add("high", S.strings(m + 12, d * beat, .9, att=.05), 96 + b, .5, .2)
+        s.add("lead", S.musicbox(m + 12, .9), 96 + b, .5, .3)
+    for b, m, d in tune(AMBER_LIFT):
+        s.add("high", S.strings(m, d * beat, 1.0, att=.06), 64 + b, .95, .05)
+        s.add("high", S.strings(m - 12, d * beat, .9, att=.06), 64 + b, .7, -.25)
+        s.add("brass", S.brass(m - 12, d * beat * .95, .7), 64 + b, .55 if b < 16 else .8, -.1)
+        s.add("lead", S.musicbox(m, .8), 64 + b, .5, .2)
+    pads(s, "choir", AMBER_LIFT_CH, 64, S.choir, .9, 51, 70, .15, vowel="ah", att=.16, rel=.5)
+    pads(s, "choir", AMBER_CH, 96, S.choir, .85, 51, 70, .15, vowel="ah", att=.12, rel=.5)
+    for b in (32, 64, 96, 128):
+        s.add("air", S.riser(1.8, .9, 400, 9000, 1), b - 4, .7)
+    s.duck(["choir", "bass", "spicc", "high", "marimba"], kick_beats(kp), .36, .10)
+    s.fx("bass", lambda x: S.hp(x, 45, 2))
+    s.fx("taiko", lambda x: S.shelf(S.hp(x, 48, 2), 110, -3, False))
+    lv = dict(kick=-20, snare=-21, taiko=-21, hat=-29, block=-24, cogs=-25.5, ticks=-31, crash=-25, boom=-26, bass=-20, spicc=-23, marimba=-23, stab=-23,
+              brass=-18, high=-19.5, lead=-24, choir=-23.5, air=-29)
+    out = s.render(lv, {"hall": dict(brass=-9, stab=-7, high=-8, choir=-6, taiko=-11, lead=-6, crash=-10, air=-8, spicc=-13, marimba=-14, cogs=-11),
+                        "room": dict(snare=-8, taiko=-8, spicc=-10, block=-8, cogs=-9, marimba=-10, hat=-16, kick=-22, ticks=-8)}, irs())
+    return S.master(out, -15.2, low=-2, high=1.5, sat=.8), s
+
+
+def amber_peak():
+    s = Song(*AMBER_TIME)
+    for bar, name in enumerate(AMBER_GRID):
+        sec, i = bar // 8, bar % 8
+        thin = sec == 2 and i < 4
+        for k, v in steps("x...x...x.x.xxxx" if i == 7 else "x..............." if thin else "x..x..x....x.x.." if sec % 2 else "x....x..x....x.."):
+            s.add("odaiko", S.taiko(v, 51, .45, k % 5), bar * 4 + k / 4, .9, -.12 if k % 8 else .12)
+        for k, v in steps("ooxooxooxooxoxxx" if i == 7 else "......o-......oo" if thin else ".-o.-o.-o.-o.-oo"):
+            s.add("toms", S.taiko(v, (98, 124, 110, 138)[k % 4], .14, k % 5), bar * 4 + k / 4, .8, (-.55, .5, -.3, .6)[k % 4])
+        for k, v in steps("..x...x...x...x." if not thin else "..o.......o....."):
+            s.add("anvil", S.cog(v, 1480 if k % 8 == 2 else 1240, .08), bar * 4 + k / 4, .8, .35 if k % 8 == 2 else -.35)
+        ostinato(s, "ostinato", bar, name, ([2, 0, 1, 0], [3, 1, 2, 0, 2, 1], [1, 0, 2, 0], [4, 2, 3, 1, 3, 2])[sec], 74, 97, lambda m, v: S.spicc(m, .07, v, .9), .8, 2 if thin else 4)
+        if i == 7:
+            stabs(s, bar, name, "x..x..o.x.o.....")
+        elif not thin and bar not in (1, 3, 5, 9, 11, 13, 25, 27, 29):
+            stabs(s, bar, name, "x..o.......x..o." if sec % 2 else "x..o..o.......x.")
+        if i == 7:
+            for j, m in enumerate(lead_voices([name], 53, 71)[0]):
+                s.add("swell", S.brass(m, 1.7, .9, att=.1, swell=.95, bright=1.2), bar * 4, .6, (j - 1.5) * .4)
+    for b in (32, 64, 80, 96, 128):
+        s.add("air", S.riser(.9, .9, 900, 10000, 1), b - 2, .6)
+    s.duck(["ostinato", "swell"], range(128), .25, .09)
+    s.fx("odaiko", lambda x: S.shelf(S.hp(x, 55, 2), 110, -4, False))
+    s.fx("toms", lambda x: S.hp(x, 85, 2))
+    s.fx("stab", lambda x: S.hp(x, 110, 2))
+    lv = dict(odaiko=-19.5, toms=-21, anvil=-28, stab=-20, ostinato=-22, swell=-24, air=-31)
+    out = s.render(lv, {"hall": dict(odaiko=-12, toms=-13, stab=-8, ostinato=-11, swell=-7, anvil=-9, air=-8),
+                        "room": dict(odaiko=-9, toms=-8, ostinato=-11, anvil=-9)}, irs())
+    return S.master(out, -20, ceil=-6, low=-3, high=1, sat=.6), s
+
+
+# ---------------------------------------------------------------- island 3, Porcelain Waste: E minor with a flat second and a tritone, 80 bpm
+WASTE = ("B4:.5 E5:.5 F#5:1 B5:2 | r:4 | A5:1.5 E5:.5 C5:2 | r:4 | B4:.5 E5:.5 G5:1 B5:2 | A5:3 D5:1 | C5:1 E5:1 A5:2 | D#5:3 r:1 | "
+         "Eb5:2 G5:2 | B5:3 G5:1 | Bb5:2 Gb5:2 | A5:2 F#5:1 D#5:1 | "
+         "B4:.5 E5:.5 F#5:1 B5:2 | B5:1.5 A5:.5 G5:2 | G5:1 E5:1 Bb5:2 | B5:2 G5:1 E5:1 | C6:2 A5:1 E5:1 | F5:1 A5:1 C6:2 | D6:2 Bb5:1 F5:1 | D#5:2 A5:1 F#5:1")
+WASTE_GRID = ["Emadd9", "Emadd9", "Fmaj7/E", "Emadd9", "Cmaj7", "Bbmaj7", "Am", "B7b9",
+              "Cm/G", "Em/G", "Ebm/Gb", "B7/F#",
+              "Emadd9", "G/D", "C#dim7", "Cmaj7", "Am", "Fmaj7", "Bbmaj7", "B7b9"]
+WASTE_TIME = (80, 80)
+
+
+def waste_calm():
+    s = Song(*WASTE_TIME)
+    r = S.rng(41)
+    for b, m, d in tune(WASTE):
+        echo(s, "lead", S.celesta(m + (12 if b < 32 else 0), .8), b, .9, .1, (1.5, 3), (.42, .2))
+        if d >= 2:
+            s.add("bells", S.bell(float(S.mtof(m)), 4.5, .6, .04, int(m) % 7), b, .7, -.3)
+        if b >= 48:
+            s.add("bow", S.glass(m, d * .75 + .2, .8, att=.35, rel=1.6), b, .7, .2)
+    pads(s, "choir", WASTE_GRID, 0, S.choir, .9, 40, 60, .6, vel=.8, vowel="oo", att=1.1, rel=1.6, breath=.35)
+    pads(s, "bow", WASTE_GRID[8:12], 32, S.glass, .5, 59, 76, .6, att=1.2, rel=1.8)
+    # Porcelain shards: chord tones that fall off the grid, now and then a semitone sour.
+    for bar, name in enumerate(WASTE_GRID):
+        ns = arp_notes(name, 76, 98)
+        for _ in range(3 if bar % 4 else 2):
+            m = int(ns[r.integers(len(ns))]) + (1 if r.uniform() < .12 else 0)
+            s.add("shards", S.musicbox(m, r.uniform(.3, .65), 1.3), bar * 4 + r.integers(1, 16) / 4, .6, r.uniform(-.8, .8), r.uniform(0, .03))
+        s.add("low", S.glass(bass_note(name, 28) + 12, 2.6, .9, att=.7, rel=1.4), bar * 4, .7)
+        if bar % 4 == 0:
+            s.add("drum", S.taiko(.45, 45, 1.0), bar * 4, .8)
+            s.add("drum", S.boom(.4, 33, 1.0), bar * 4, .6)
+        if bar % 2:
+            s.add("ticks", S.woodblock(.35, 1900), bar * 4 + 2, .5, .6)
+            s.add("ticks", S.woodblock(.22, 1780), bar * 4 + 2.75, .5, .65)
+    for b in (32, 48, 80):
+        s.add("air", S.riser(2.8, .5, 1200, 8000, 2), b - 4, .5)
+    lv = dict(lead=-18.5, lead_echo=-25, bells=-22, bow=-23.5, choir=-20.5, shards=-25.5, low=-24, drum=-25, ticks=-37, air=-35)
+    out = s.render(lv, {"hall": dict(lead=-4, lead_echo=-1, bells=-3, bow=-4, choir=-5, shards=-1, low=-12, drum=-5, ticks=0, air=-3)}, irs())
+    return S.master(out, -18.5, low=0, high=3, sat=.3), s
+
+
+def waste_combat():
+    s = Song(*WASTE_TIME)
+    beat = s.spb / S.SR
+    kp = []
+    for bar, name in enumerate(WASTE_GRID):
+        sec = 0 if bar < 8 else 1 if bar < 12 else 2
+        fill = bar in (7, 11, 19)
+        k = ("x.....x...x.....", "x.........x.....", "x..x..x...x..x..")[sec]
+        tk = "x..xx..xx.x.xxxx" if fill else ("x.....o.x..o..o.", "x...........o.o.", "x..o..x.x..o.oo.")[sec]
+        kp.append(k)
+        drums(s, bar, k, "........x......." if not fill else "........x...o.oo", 1 if sec != 1 else 0, "", hat_v=.7, kv=1.0, sv=1.0)
+        for q, v in steps(tk):
+            s.add("taiko", S.taiko(v, 44 if q % 8 == 0 else 55, .75, q % 5), bar * 4 + q / 4, .9, (-.25, .3)[q % 2])
+        s.add("plate", S.cog(1.0, 233, .32), bar * 4 + 2, .8, .2)
+        s.add("plate", S.snare(.8, .22, .5, 3), bar * 4 + 2, .6, -.1)
+        if bar in (0, 4, 8, 12, 16):
+            s.add("crash", S.crash(1.0, 1.7, bar % 5), bar * 4, .9, -.2)
+            s.add("boom", S.boom(1.0, 33, 1.1), bar * 4, .8)
+            s.add("toll", S.bell(164.81 if bar != 8 else 155.56, 5.0, 1.0, .25, 3), bar * 4, .9, .15)
+        root = bass_note(name, 28)
+        pcs = chord(name)[2]
+        fifth = root + 7 if (root + 7) % 12 in pcs else root + 12
+        for q, m in ((0, root), (3, root), (6, fifth), (8, root), (11, root + 12), (14, fifth)):
+            if sec != 1 or q in (0, 6):
+                s.add("bass", S.synthbass(m, .3 if sec == 1 else .16, 1.0 if q in (0, 8) else .8, 700), bar * 4 + q / 4, .9)
+        for q in range(16):
+            if sec == 1 and q % 4:
+                continue
+            m = {3: 12, 6: fifth - root, 11: 12, 14: fifth - root}.get(q, 0)
+            s.add("spicc", S.spicc(root + 12 + m, .13, 1.0 if q in (0, 3, 6, 8, 11, 14) else .5, .8), bar * 4 + q / 4, .9, -.35)
+            s.add("spicc", S.spicc(root + 24 + m, .12, .8 if q in (0, 3, 6, 8, 11, 14) else .4, .8), bar * 4 + q / 4, .6, .35)
+        # Icy eighths high above the drums.
+        ostinato(s, "ice", bar, name, [4, 1, 3, 0, 2, 1, 3, 2], 71, 91, lambda m, v: S.celesta(m, v, .35), .7, 2, (0, 6, 8, 14), .6)
+    for b, m, d in tune(WASTE):
+        s.add("brass", S.brass(m - 24, d * beat * .95, 1.0, att=.06, bright=1.15), b, 1.0, -.1)
+        if b >= 32:
+            s.add("brass", S.brass(m - 12, d * beat * .95, .9, att=.06), b, .75, .15)
+        s.add("lead", S.celesta(m + 12, .95), b, .7, .2)
+        s.add("lead", S.bell(float(S.mtof(m)), 3.0, .7, .05, int(m) % 7), b, .5, -.25)
+        if b >= 48:
+            s.add("high", S.strings(m, d * beat, 1.0, att=.1), b, .8, .1)
+    pads(s, "choir", WASTE_GRID, 0, S.choir, .95, 47, 66, .2, vowel="oh", att=.3, rel=.8, breath=.2)
+    for bar in (1, 3, 5, 13, 15, 17):
+        for j, m in enumerate(lead_voices([WASTE_GRID[bar]], 45, 62)[0]):
+            s.add("swell", S.brass(m, 2.6, 1.0, att=.1, swell=.9, bright=1.1), bar * 4, .7, (j - 1.5) * .4)
+    for b in (32, 48, 80):
+        s.add("air", S.riser(2.8, 1.0, 300, 7000, 2), b - 4, .7)
+    s.duck(["choir", "bass", "spicc", "high"], kick_beats(kp), .36, .14)
+    s.fx("bass", lambda x: S.hp(x, 40, 2))
+    s.fx("taiko", lambda x: S.shelf(S.hp(x, 40, 2), 90, -2, False))
+    lv = dict(kick=-20, snare=-20.5, taiko=-18, hat=-31, plate=-23, crash=-25, boom=-25, toll=-22.5, bass=-21, spicc=-22, ice=-23.5, brass=-18.5, lead=-20.5, high=-21,
+              choir=-21, swell=-23, air=-29)
+    out = s.render(lv, {"hall": dict(brass=-7, lead=-4, ice=-7, high=-7, choir=-5, swell=-6, taiko=-7, plate=-6, toll=-5, crash=-8, snare=-8, air=-6, spicc=-12),
+                        "room": dict(snare=-7, taiko=-9, spicc=-10, hat=-14, kick=-22)}, irs())
+    return S.master(out, -15.2, low=-2, high=2.5, sat=.8), s
+
+
+def waste_peak():
+    s = Song(*WASTE_TIME)
+    for bar, name in enumerate(WASTE_GRID):
+        sec = 0 if bar < 8 else 1 if bar < 12 else 2
+        fill = bar in (7, 11, 19)
+        for k, v in steps("..x...x.x.x.x.x." if fill else ("...x.....x....x.", "......x.......x.", ".x...x...x..x..x")[sec]):
+            s.add("odaiko", S.taiko(v, 49, .55, k % 5), bar * 4 + k / 4, .9, .15 if k % 4 else -.15)
+        # Thirty-seconds at 80 bpm: the drums double the pace without touching the pulse.
+        for k in range(32):
+            v = (.95, .3, .5, .3)[k % 4] if fill or k % 16 in (0, 1, 2, 3, 6, 7, 10, 12, 13, 14) else 0
+            if v and (sec != 1 or fill or k >= 24):
+                s.add("toms", S.taiko(v, (92, 116, 104, 130)[(k // 2) % 4], .13, k % 5), bar * 4 + k / 8, .8, (-.55, .5, -.3, .6)[(k // 2) % 4])
+        for k, v in steps("....x.......x..o"):
+            s.add("shatter", S.cog(v, 2350 if k == 4 else 2090, .10), bar * 4 + k / 4, .7, .4 if k == 4 else -.4)
+        ostinato(s, "ostinato", bar, name, [1, 0, 2, 0, 1, 0] if sec != 2 else [2, 1, 3, 1, 2, 0], 76, 98, lambda m, v: S.spicc(m, .07, v, .8), .8, 4 if sec == 1 else 8,
+                 (0, 3, 6, 8, 11, 14))
+        if fill:
+            stabs(s, bar, name, "x...x...x..x..x.", 50, 67, 36)
+        elif sec != 1 and bar % 2 == 0:
+            stabs(s, bar, name, "x.....x....o....", 50, 67, 36)
+        elif sec != 1:
+            stabs(s, bar, name, "x..x............", 50, 67, 36)
+        for q in ((0, 2) if sec == 2 else (0,)):
+            for j, m in enumerate(lead_voices([name], 62, 79)[0]):
+                s.add("cry", S.choir(m, .34, 1.0, "ah", .02, .45), bar * 4 + q, .6, (j - 1.5) * .4)
+    for b in (32, 48, 64, 80):
+        s.add("air", S.riser(1.45, .9, 900, 10000, 2), b - 2, .6)
+    s.duck(["ostinato", "cry"], range(80), .25, .12)
+    s.fx("odaiko", lambda x: S.shelf(S.hp(x, 55, 2), 110, -4, False))
+    s.fx("toms", lambda x: S.hp(x, 85, 2))
+    s.fx("stab", lambda x: S.hp(x, 100, 2))
+    lv = dict(odaiko=-19.5, toms=-20.5, shatter=-28, stab=-20.5, ostinato=-23, cry=-23, air=-31)
+    out = s.render(lv, {"hall": dict(odaiko=-9, toms=-12, stab=-7, ostinato=-10, cry=-5, shatter=-4, air=-7),
+                        "room": dict(odaiko=-9, toms=-8, ostinato=-12, shatter=-10)}, irs())
+    return S.master(out, -20, ceil=-6, low=-3, high=1.5, sat=.6), s
+
+
 # ---------------------------------------------------------------- boss
 def boss():
     s = Song(140, 144)
@@ -502,8 +881,97 @@ def wind():
     return S.limit(x, -3), s
 
 
-CUES = {"music_menu": menu, "music_calm": calm, "music_combat": combat, "music_boss": boss, "music_victory": victory, "music_defeat": defeat,
-        "amb_wind": wind}
+# ---------------------------------------------------------------- island ambiences, 20 s
+def stereo_bed(n, bands, seed, mod):
+    """Decorrelated periodic noise bands: (lo, hi, level, slope, exponent on `mod`)."""
+    out = np.zeros((2, n))
+    for i, (lo, hi, a, sl, ex) in enumerate(bands):
+        for c in range(2):
+            out[c] += a * mod ** ex * (.6 * S.periodic_noise(n, lo, hi, seed + i, sl) + .8 * S.periodic_noise(n, lo, hi, seed + 50 + i * 2 + c, sl))
+    return out
+
+
+def bed(x, rms=-23):
+    x = S.circ(lambda y: S.hp(y, 40, 2), x)
+    return S.limit(x * S.db(rms - S.rms_db(x)), -3)
+
+
+def tide():
+    n = 20 * S.SR
+    t = S.tt(n)
+    r = S.rng(91)
+    # Three unequal waves; each one climbs slowly, breaks and drains.
+    surf = np.full(n, .12)
+    for at, a in ((1.2, 1.0), (7.6, .72), (13.4, .9)):
+        u = (t - at) % 20
+        surf += a * np.where(u < 2.4, (u / 2.4) ** 2.2, np.exp(-(u - 2.4) / 1.5)) * np.clip((20 - u) / 2, 0, 1)
+    x = stereo_bed(n, [(50, 180, .5, -.3, .4), (180, 600, .55, -.4, .8), (600, 1800, .42, -.4, 1.2), (1800, 5000, .26, -.5, 1.8), (5000, 11000, .14, -.6, 2.4)], 900, surf)
+    s = Song(60, 20)
+    for _ in range(46):
+        f = 320 * 5 ** r.uniform()
+        d = r.uniform(.03, .09)
+        k = secs(d)
+        s.add("bubbles", S.sine(f * (1 + .7 * np.linspace(0, 1, k) ** 2), k) * S.exp_env(k, d * .35, .003) * r.uniform(.15, .8), r.choice([4.6, 11.0, 17.2]) + r.normal(0, 1.1), .5,
+              r.uniform(-.8, .8))
+    for b, pts, d, g, p in ((3.0, ((0, 155), (.5, 208), (1.6, 185), (2.6, 233), (3.4, 147)), 3.4, .8, -.4), (12.2, ((0, 233), (.9, 175), (2.0, 196), (2.9, 131)), 2.9, .55, .5)):
+        k = secs(d)
+        f = np.exp(S.curve([(a, np.log(v)) for a, v in pts], k)) * (1 + .006 * np.sin(S.TAU * 4.6 * S.tt(k)))
+        s.add("whale", (S.sine(f, k) + .35 * S.sine(f * 2, k) + .14 * S.sine(f * 3.01, k)) * np.sin(np.pi * np.linspace(0, 1, k)) ** 1.3, b, g, p)
+    y = s.render(dict(bubbles=-27, whale=-27), {"hall": dict(bubbles=-4, whale=5)}, irs())
+    return bed(x / np.std(x) * .06 + y * .5), s
+
+
+def gears():
+    n = 20 * S.SR
+    t = S.tt(n)
+    s = Song(60, 20)
+    r = S.rng(92)
+    for k in range(40):
+        s.add("clock", S.tick(.8 if k % 2 == 0 else .6, k % 2 == 1), k / 2, .8, -.35)
+    for k in range(100):
+        s.add("small", S.tick(.30 if k % 5 else .5, False), k / 5 + .07, .5, .55, abs(r.normal(0, .003)))
+    for k in range(8):
+        s.add("wheel", S.cog(.7, (310, 275)[k % 2], .11), k * 2.5 + .25, .8, .2)
+        s.add("wheel", S.cog(.4, 420, .06), k * 2.5 + .43, .7, .25)
+    for i in range(14):
+        s.add("ratchet", S.cog(.35, 980 + 14 * i, .025), 8.6 + i * .075, .6, -.6)
+        s.add("ratchet", S.cog(.3, 1240 - 9 * i, .025), 16.1 + i * .095, .6, .65)
+    for b, d, p, sd in ((3.4, 1.7, -.5, 1), (10.4, 2.3, .45, 2), (14.6, 1.3, -.1, 3)):
+        k = secs(d)
+        u = np.linspace(0, 1, k)
+        s.add("steam", S.svf_bp(S.white(k, 930 + sd), S.geom(4200, 1500, k), .7) * np.minimum(u / .12, 1) ** 1.5 * (1 - u) ** 1.6, b, .8, p)
+    y = s.render(dict(clock=-31, small=-37, wheel=-29, ratchet=-35, steam=-29), {"hall": dict(clock=-8, small=-6, wheel=-5, ratchet=-3, steam=-5), "room": dict(clock=-6, small=-6)}, irs())
+    turn = 1 + .22 * np.sin(S.TAU * .4 * t) + .1 * np.sin(S.TAU * .15 * t + 1)
+    hum = sum(a * np.sin(S.TAU * f * t + f) for f, a in ((55, 1), (55.1, .5), (110, .55), (110.15, .3), (164.8, .22), (220.1, .12), (329.6, .05)))
+    x = stereo_bed(n, [(60, 240, .6, -.3, 1), (240, 900, .35, -.5, 1), (900, 3500, .10, -.6, 1)], 940, turn)
+    return bed(x / np.std(x) * .035 + hum * turn * .035 + y * .9), s
+
+
+def void():
+    n = 20 * S.SR
+    t = S.tt(n)
+    gust = .58 + .20 * np.sin(S.TAU * t / 20 + 2) + .12 * np.sin(S.TAU * 2 * t / 20) + .08 * np.sin(S.TAU * 5 * t / 20 + 1)
+    x = stereo_bed(n, [(90, 260, .18, -.3, .5), (500, 1400, .22, -.4, 1), (1400, 3200, .42, -.7, 1.4), (3200, 5600, .20, -1.0, 1.9)], 960, gust)
+    x /= np.std(x)
+    for f0, k, g in ((1245, 2, .22), (1760, 3, .16), (2637, 1, .10)):
+        f = f0 * 2 ** (.7 / 12 * np.sin(S.TAU * k * t / 20 + k))
+        for c in range(2):
+            w = S.periodic_noise(n, 500, 6000, 970 + k * 3 + c)
+            y = S._svf(np.concatenate([w, w]), np.concatenate([f, f]), 60.0, 1)[n:]
+            x[c] += y / np.std(y) * g * gust ** 2
+    s = Song(60, 20)
+    for b, nm, v, p in ((1.4, "B6", .5, -.6), (1.75, "F#7", .3, -.3), (4.9, "E7", .35, .6), (8.2, "C7", .45, .2), (8.42, "B6", .3, .3), (8.9, "E6", .4, 0),
+                        (12.6, "F7", .28, -.7), (15.1, "B6", .45, .5), (15.3, "D#7", .28, .6), (15.9, "F#6", .3, .4), (18.6, "E7", .25, -.2)):
+        m = note(nm)
+        s.add("chimes", S.musicbox(m, v, 1.5), b, .5, p)
+        s.add("chimes", S.celesta(m, v, .5), b, .3, p)
+    y = s.render(dict(chimes=-23), {"hall": dict(chimes=4)}, irs())
+    return bed(x * .05 + y * .3, -24), s
+
+
+CUES = {"music_menu": menu, "music_calm": calm, "music_combat": combat, "music_peak": peak, "music_boss": boss, "music_victory": victory,
+        "music_defeat": defeat, "amb_wind": wind, "music_calm_2": amber_calm, "music_combat_2": amber_combat, "music_peak_2": amber_peak,
+        "music_calm_3": waste_calm, "music_combat_3": waste_combat, "music_peak_3": waste_peak, "amb_tide": tide, "amb_gears": gears, "amb_void": void}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or CUES:
