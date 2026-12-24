@@ -48,6 +48,8 @@ export class Body {
   gliding = false;
   /** Run speed bonus that changes from moment to moment. */
   haste = 1;
+  /** Pull of the island, a share of the ordinary one. */
+  gravity = 1;
   pound: Pound | null = null;
   private lungeDir: V3 = { x: 0, y: 0, z: 0 };
   invuln = 0;
@@ -263,7 +265,7 @@ export class Body {
       }
     }
 
-    let grav = (this.v.y < 0 ? GRAV * 1.18 : GRAV) * stats.grav;
+    let grav = (this.v.y < 0 ? GRAV * 1.18 : GRAV) * stats.grav * this.gravity;
     // The leap hangs for a moment, then drops like a bell.
     if (this.pound?.skill && this.v.y < 3) this.v.y = -46;
     this.gliding = stats.glide > 0 && !this.grounded && !this.hook && !this.pound && this.dashT <= 0 && this.lungeT <= 0 && this.v.y < 0 && !!input?.down("jump");
@@ -397,7 +399,9 @@ export class Body {
     if (this.padCd > 0) return;
     for (const q of w.pads) {
       if (Math.hypot(q.x - this.p.x, q.z - this.p.z) > 1.7 || Math.abs(this.p.y - q.y) > 1) continue;
-      this.v = { x: q.vx, y: q.vy, z: q.vz };
+      // The same arc under any pull.
+      const k = Math.sqrt(this.gravity * stats.grav);
+      this.v = { x: q.vx * k, y: q.vy * k, z: q.vz * k };
       this.p.y += 0.2;
       this.grounded = this.sliding = false;
       this.jumpsLeft = stats.jumps - 1;

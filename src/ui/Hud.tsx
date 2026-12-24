@@ -5,6 +5,7 @@ import { SPELLS } from "@/game/data/spells";
 import { ELEMENT_COLOR, WEAPONS } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
+import { SPEAKERS } from "@/game/story";
 import { Icon, Spark } from "./icons";
 
 const css = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
@@ -44,8 +45,22 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
           <div className="hud-tr">
             <time>{formatTime(h.time)}</time>
             <p>{h.objective}</p>
+            {h.quest && (
+              <div className="errand">
+                <b>{h.quest.name}<time className={h.quest.t <= 10 ? "late" : ""}>{h.quest.t}</time></b>
+                <p>{h.quest.todo}</p>
+                <div><i style={{ transform: `scaleX(${h.quest.k})` }} /></div>
+                {h.quest.count && <small>{h.quest.count}</small>}
+              </div>
+            )}
             {s.link === "stalled" && <p className="link-lost" role="status">Связь прервалась. Переподключаемся</p>}
           </div>
+          {h.power && (
+            <div className={`power power-${h.power.tone}`} role="status">
+              <b>{h.power.name}</b><span>{h.power.text}</span>
+              <div><i style={{ transform: `scaleX(${h.power.k})` }} /></div>
+            </div>
+          )}
           <div className="hud-bl">
             <div className="dashes">{Array.from({ length: h.maxDashes }, (_, i) => <i key={i} style={{ "--p": i < h.dashes ? 1 : i === h.dashes ? h.dashFill : 0 } as React.CSSProperties} />)}</div>
             <div className="hp">
@@ -70,7 +85,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               <div className={h.hook >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.hook, color: "#7cf0dc" } as React.CSSProperties}><Icon name="hook" /><kbd>ПКМ</kbd></div>
             </div>
             <div className="ammo">
-              <div><span style={{ color: css(WEAPONS[h.weapon].color) }}>{WEAPONS[h.weapon].name}</span><small><kbd>X</kbd> {WEAPONS[h.other].name}</small></div>
+              <div><span style={{ color: css(h.seal ? ELEMENT_COLOR[h.seal] : WEAPONS[h.weapon].color) }}>{h.seal && <Icon name="seal" className="seal" />}{WEAPONS[h.weapon].name}</span><small><kbd>X</kbd> {WEAPONS[h.other].name}</small></div>
               <b className={h.ammo <= h.mag * 0.25 ? "low" : ""}>{h.reloading > 0 ? <i style={{ transform: `scaleX(${h.reloading})` }} /> : h.ammo}</b><em>/{h.mag}</em>
             </div>
           </div>
@@ -92,7 +107,12 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
       )}
       {s.banner && s.modal === "none" && <div key={s.banner.id} className={`banner banner-${s.banner.tone}`}><h2>{s.banner.title}</h2><p>{s.banner.sub}</p></div>}
       <ul className="toasts" aria-live="polite">{s.toasts.map((t) => <li key={t.id} className={`toast-${t.tone}`}><b>{t.text}</b>{t.sub && <span>{t.sub}</span>}</li>)}</ul>
+      {s.line && s.modal !== "letter" && <Speech line={s.line} />}
       {!s.locked && s.modal === "none" && <button className="relock" onClick={() => game.input.lock()}>Нажми, чтобы продолжить</button>}
     </>
   );
+}
+
+export function Speech({ line }: { line: NonNullable<UiState["line"]> }) {
+  return <p key={line.id} className={`speech speech-${line.who}`} aria-live="polite"><b>{SPEAKERS[line.who]}</b>{line.text}</p>;
 }

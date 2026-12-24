@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LETTERS } from "@/game/data/story";
 import { DIFFICULTIES, levelFromXp, PLAYER_COLORS, xpForLevel } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
@@ -49,7 +50,7 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
         {tab === "class" && <ClassPanel game={game} back={back} />}
         {tab === "workshop" && <Workshop game={game} back={back} />}
         {tab === "settings" && <Panel title="Настройки" back={back}><SettingsPanel game={game} /></Panel>}
-        {tab === "story" && <Story back={back} />}
+        {tab === "story" && <Story game={game} back={back} />}
         {s.error && <p className="error" role="alert">{s.error}<button onClick={() => game.store.set({ error: "" })}>Понятно</button></p>}
       </div>
     </div>
@@ -121,14 +122,26 @@ function Crew({ game, s, back }: { game: Game; s: UiState; back: () => void }) {
   );
 }
 
-function Story({ back }: { back: () => void }) {
+function Story({ game, back }: { game: Game; back: () => void }) {
+  const known = LETTERS.filter((l) => game.profile.letters.includes(l.id));
   return (
     <Panel title="Почему темно" back={back}>
       <div className="story">
         <p>Вастро светила островам тысячу лет, а потом треснула и погасла. Никто не слышал взрыва. Была только тишина, и из неё вышла Тишь: мотыльки, плакальщицы, пустые звонари. Они пьют любой свет, какой находят.</p>
         <p>Люди ушли. Остались фонарщики, фарфоровые автоматы с тёплым фитилём внутри. Их сделали зажигать лампы на бульварах, и другой работы они не знают.</p>
-        <p>Каждую ночь трамвай уходит с последней станции к парящим островам. На каждом стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
+        <p>Каждую ночь Вера выводит трамвай номер ноль. Рельсы до самого неба проложил её отец, мастер Горн, и однажды он не вернулся. Трамвай уходит с последней станции к парящим островам. На каждом стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
         <p>Девять маяков. Три хозяина островов. Потом рассвет, если повезёт.</p>
+      </div>
+      <h3>Письма мастера Горна: {known.length} из {LETTERS.length}</h3>
+      {known.length === 0 && <p className="muted">На островах остались почтовые ящики. В них письма, которые никто не отправил.</p>}
+      <div className="diary">
+        {known.map((l) => (
+          <details key={l.id}>
+            <summary>{l.title}</summary>
+            <p>{l.text}</p>
+            <button className="secondary" onClick={() => game.voice.read(l)}>Послушать</button>
+          </details>
+        ))}
       </div>
     </Panel>
   );

@@ -161,7 +161,7 @@ input[type="range"] { accent-color: var(--amber); width: 100%; } output { text-a
 .beacons .lit { background: var(--amber); border-color: #ffe3b8; box-shadow: 0 0 1rem rgb(255 180 92 / 0.8); }
 .boss { width: min(38rem, 60vw); display: grid; justify-items: center; } .boss b { font: 400 1.6rem/1.1 var(--display); } .boss span { color: #e2dccf; font-size: 0.92rem; }
 .boss div { width: 100%; height: 0.6rem; margin-top: 0.5rem; background: rgb(11 16 32 / 0.75); } .boss i { display: block; height: 100%; background: #ff5c8c; transform-origin: left; transition: transform 0.15s; }
-.hud-tr { right: 1.8rem; top: 1.5rem; text-align: right; } .hud-tr time { font-size: 1.35rem; font-weight: 600; } .hud-tr p { max-width: 17rem; font-size: 0.98rem; }
+.hud-tr { right: 1.8rem; top: 13.3rem; text-align: right; display: grid; justify-items: end; gap: 0.15rem; } .hud-tr time { font-size: 1.35rem; font-weight: 600; } .hud-tr p { max-width: 17rem; font-size: 0.98rem; }
 .hud-bl { left: 1.8rem; bottom: 1.7rem; display: grid; gap: 0.5rem; }
 .hp { display: flex; align-items: center; gap: 0.8rem; } .hp b { font-size: 2.3rem; line-height: 1; min-width: 2.1em; }
 .bar { position: relative; width: 15rem; height: 0.85rem; background: rgb(11 16 32 / 0.7); } .bar i, .bar u { position: absolute; inset: 0; transform-origin: left; transition: transform 0.12s; }
@@ -189,10 +189,21 @@ input[type="range"] { accent-color: var(--amber); width: 100%; } output { text-a
 .ui > .banner, .ui > .toasts { pointer-events: none; }
 .banner h2 { font-size: clamp(3rem, 6vw, 5.4rem); } .banner p { font-size: 1.2rem; max-width: 38em; margin: 0.7rem auto 0; } .banner-boss h2 { color: #ff9dbb; } .banner-good h2 { color: #ffdca6; }
 @keyframes banner { from { opacity: 0; scale: 1.06; } }
-.toasts { position: absolute; right: 1.8rem; top: 8.5rem; display: grid; gap: 0.5rem; justify-items: end; }
+.toasts { position: absolute; left: 1.8rem; top: 38%; display: grid; gap: 0.5rem; justify-items: start; }
 .toasts li { background: rgb(11 16 32 / 0.84); padding: 0.55rem 0.9rem; border-radius: 0.4rem; max-width: 21rem; display: grid; animation: toast 0.25s; } .toasts span { color: var(--soft); font-size: 0.9rem; }
 .toast-gold b { color: #ffd28a; } .toast-good b { color: var(--mint); } .toast-bad b { color: #ff9cab; }
-@keyframes toast { from { opacity: 0; translate: 1rem 0; } }
+@keyframes toast { from { opacity: 0; translate: -1rem 0; } }
+.errand { margin-top: 0.7rem; width: 17rem; display: grid; gap: 0.2rem; justify-items: end; } .errand b { display: flex; align-items: baseline; gap: 0.7rem; color: #a9f3ff; font-size: 1.1rem; } .errand time { min-width: 1.6em; } .errand .late { color: var(--red); }
+.errand > div, .power > div { width: 100%; height: 0.35rem; background: rgb(11 16 32 / 0.7); } .errand > div i, .power > div i { display: block; height: 100%; background: #8ff0ff; transform-origin: right; transition: transform 0.12s linear; } .errand small { font-size: 0.95rem; font-weight: 600; }
+.power { left: 50%; top: 6.6rem; translate: -50% 0; width: 23rem; display: grid; justify-items: center; gap: 0.15rem; text-align: center; animation: toast-down 0.3s; } .power b { font: 400 1.5rem/1.1 var(--display); } .power span { font-size: 0.98rem; } .power > div i { transform-origin: center; background: var(--teal); }
+.power-warn b { color: #ffd28a; } .power-warn > div i { background: var(--amber); } .power-danger b, .power-danger span { color: #ff9dbb; } .power-danger > div i { background: var(--red); }
+@keyframes toast-down { from { opacity: 0; translate: -50% -0.8rem; } }
+.speech { position: absolute; left: 50%; bottom: 11.5vh; translate: -50% 0; width: min(44rem, 46vw); text-align: center; font-size: 1.15rem; line-height: 1.4; text-shadow: 0 1px 3px rgb(5 8 18 / 0.95), 0 0 14px rgb(5 8 18 / 0.7); pointer-events: none !important; animation: speech 0.3s; text-wrap: balance; } .speech b { color: var(--amber); margin-right: 0.6rem; } .speech-star { font-family: var(--display); font-size: 1.35rem; } .speech-star b { color: #d9b8ff; font-family: var(--text); font-size: 1.1rem; }
+@keyframes speech { from { opacity: 0; } }
+.seal { width: 1em; height: 1em; vertical-align: -0.12em; margin-right: 0.35rem; }
+.letter { max-width: 40rem; padding: 2.6rem 3rem; background: var(--paper); color: #2a2433; rotate: -0.6deg; border-radius: 0.2rem; box-shadow: 0 1.4rem 3.4rem rgb(0 0 0 / 0.5); display: grid; gap: 1.1rem; animation: deal-letter 0.45s cubic-bezier(0.2, 0.9, 0.3, 1); } .letter h2 { font-size: 1.7rem; color: #8a3f2a; } .letter p { font: 400 1.32rem/1.62 var(--display); }
+@keyframes deal-letter { from { opacity: 0; translate: 0 2rem; rotate: 2deg; } }
+.diary { display: grid; border-top: 1px solid var(--line); } .diary details { border-bottom: 1px solid var(--line); padding: 0.7rem 0.2rem; } .diary summary { cursor: pointer; font-weight: 600; } .diary p { font: 400 1.12rem/1.6 var(--display); padding: 0.6rem 0 0.8rem; max-width: 34em; } .diary .secondary { padding: 0.45rem 1rem; }
 .relock { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font: 400 1.9rem/1 var(--display); background: rgb(11 16 32 / 0.45); }
 
 /* modals */

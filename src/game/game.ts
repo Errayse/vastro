@@ -7,30 +7,34 @@ import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed
 import { BIOMES } from "./data/biomes";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
 import { DIFFICULTIES, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, type Profile, type Settings } from "./data/meta";
+import { QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import { UPGRADES } from "./data/tree";
-import { ELEMENT_COLOR, ELEMENTS, type Element } from "./data/weapons";
+import { ELEMENT_COLOR, ELEMENTS, WEAPONS, type Element, type WeaponId } from "./data/weapons";
 import { Body } from "./player/body";
 import { center, Combat, hex, spellScale } from "./player/combat";
 import { Hazards } from "./player/hazards";
 import { Input } from "./player/input";
+import { IslandView } from "./player/island";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
 import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
 import { loadModels } from "./render/assets";
+import { drawChart } from "./render/chart";
 import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
-import { Overlay, type Marker } from "./render/overlay";
+import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
 import { View } from "./render/view";
 import { ViewModel } from "./render/viewmodel";
 import { ClientSession, HostSession, type Me, type Session } from "./session";
 import {
   ES, PF, SF, type ClientMsg, type HostMsg, type HudState, type LobbyPlayer, type PlayerFx, type PlayerSnap, type RunResult, type Snapshot,
 } from "./sim/protocol";
-import { Store, type ShopItem } from "./store";
+import { LETTER_PRIZE, Narrator, nextLetter } from "./story";
+import { Store, type Modal, type ShopItem, type Trophy } from "./store";
 import { World, type Poi } from "./world/world";
 
 const MAX_PAID_KILLS = 2000;
@@ -42,7 +46,13 @@ interface Pick {
   list: PerkDef[] | null;
   /** Offers style cards instead of ordinary ones. */
   style?: boolean;
+  /** Offers sealed weapons. */
+  arms?: Trophy[];
 }
+const SEALS: readonly Element[] = ["fire", "frost", "shock", "void", "light"];
+const QUEST_EMBERS = 25;
+/** How close an ordinary place must be to get onto the map. */
+const FIND = 48;
 interface Zone {
   p: V3;
   r: number;
@@ -51,7 +61,7 @@ interface Zone {
 
 const DOWN_TIME = 40;
 const DENSITY = { low: 0.45, medium: 0.75, high: 1 } as const;
-const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, used: [], ready: [], kills: [] };
+const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, used: [], ready: [], kills: [] };
 
 /** Owns the frame loop and glues session, simulation views, player and UI together. */
 export class Game {
@@ -66,6 +76,8 @@ export class Game {
   readonly shots: Shots;
   readonly hazards: Hazards;
   readonly avatars: Avatars;
+  readonly voice: Narrator;
+  readonly island: IslandView;
   enemies!: Enemies;
   combat: Combat | null = null;
   skills: Skills;
@@ -78,6 +90,12 @@ export class Game {
   inDome = false;
   domes: Zone[] = [];
   private wells: Zone[] = [];
+  private chart: HTMLCanvasElement | null = null;
+  private mapOpen = false;
+  private readonly found = new Set<number>();
+  private readonly fallen = new Set<number>();
+  private lowT = 0;
+  private quests = 0;
   private env: Environment | null = null;
   private session: Session | null = null;
   private hud: HudState = EMPTY_HUD;
@@ -160,6 +178,8 @@ export class Game {
     this.hazards = new Hazards(this);
     this.avatars = new Avatars(this.view.scene, this.profile.settings.quality !== "low");
     this.audio.setVolumes(this.profile.settings);
+    this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, (line) => this.store.set({ line }));
+    this.island = new IslandView(this);
     this.input.onLock = (locked) => {
       this.store.set({ locked });
       if (!locked && this.playing && this.store.state.modal === "none" && !document.hidden) this.setModal("pause");
@@ -287,6 +307,12 @@ export class Game {
     this.domes = [];
     this.wells = [];
     this.env = new Environment(w, this.view.scene, QUALITY[this.profile.settings.quality]);
+    this.chart = null;
+    this.mapOpen = false;
+    this.found.clear();
+    this.fallen.clear();
+    this.body.gravity = w.biome.gravity;
+    this.island.load();
   }
 
   private showMenuScene() {
@@ -496,6 +522,8 @@ export class Game {
     const first = !this.playing;
     this.difficulty = m.difficulty;
     if (first) {
+      this.voice.reset();
+      this.quests = 0;
       this.build = {};
       this.picks = [];
       this.sparks = 25 * (this.profile.upgrades.purse ?? 0);
@@ -541,11 +569,15 @@ export class Game {
     this.banner(b.name, b.lore, "stage", 6.5);
     this.audio.stopLoops();
     this.audio.play("tram_arrive");
-    this.audio.setMusic("run");
+    this.audio.setMusic("run", m.stage);
     this.sendXp();
     this.offerStyle();
     this.later(1.6, () => {
       if (this.store.state.modal === "none" && !this.downed) this.openPicks();
+    });
+    this.later(2.4, () => {
+      if (m.stage === 0) this.voice.say("run");
+      this.voice.say("arrive");
     });
   }
 
@@ -561,6 +593,8 @@ export class Game {
     this.avatars.clear();
     this.shots.clear();
     this.hazards.clear();
+    this.island.clear();
+    this.voice.stop();
     this.audio.stopLoops();
     this.input.unlock();
     this.rope = null;
@@ -575,7 +609,7 @@ export class Game {
     const beacons = r?.beacons ?? this.stage * 3 + this.hud.beacons.filter((b) => b >= 1).length;
     const bosses = r?.bosses ?? this.stage;
     const k = DIFFICULTIES[this.difficulty]?.reward ?? 1;
-    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (win ? 180 : 0)) * k);
+    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (r?.quests ?? this.quests) * QUEST_EMBERS + (win ? 180 : 0)) * k);
     const xp = Math.round(embers * 1.5 + time * 0.15);
     const p = this.profile;
     const before = levelFromXp(p.xp);
@@ -602,6 +636,8 @@ export class Game {
     this.overlay.clear();
     this.vm.root.visible = false;
     this.audio.setMusic(r.win ? "victory" : "defeat");
+    this.voice.say(r.win ? "win" : "lose");
+    if (r.win) this.voice.say("win");
     this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, names } });
     this.refreshKeepers();
   }
@@ -668,6 +704,7 @@ export class Game {
       case "hud": {
         for (const id of m.used) if (!this.hud.used.includes(id)) this.env?.setPoiUsed(id);
         this.hud = m;
+        this.island.hud(m);
         this.env?.setGate(m.phase === "gate");
         break;
       }
@@ -682,7 +719,16 @@ export class Game {
       case "ring":
       case "beams":
       case "pull":
+      case "line":
+      case "snipe":
+      case "zone":
         this.hazards.on(m);
+        break;
+      case "cue":
+        this.island.cue(m.c, m.p);
+        break;
+      case "quest":
+        this.onQuest(m);
         break;
       case "boom":
         fx.element(m.p, m.el === "none" ? "fire" : m.el, m.r);
@@ -767,6 +813,75 @@ export class Game {
     }
   }
 
+  private onQuest(m: Extract<HostMsg, { k: "quest" }>) {
+    // The guest of the circle is the statue that stood in it.
+    if (m.q === "duel") this.env?.showPoi(m.id, m.state === "fail");
+    if (m.state === "start") {
+      this.island.start(m.q, m.id);
+      return;
+    }
+    const win = m.state === "done";
+    this.island.end(m.q, m.id, win);
+    const info = QUEST_INFO[m.q];
+    if (!win) {
+      this.toast("Поручение сорвалось", "bad", "Его можно взять снова");
+      return;
+    }
+    this.quests++;
+    this.toast(info.name, "gold", `Награда: ${info.reward}`);
+    switch (m.q) {
+      case "fireflies":
+      case "valves":
+        this.picks.push({ floor: "rare", title: info.name, list: null });
+        break;
+      case "anchors":
+        this.picks.push({ floor: "epic", title: info.name, list: null });
+        break;
+      case "pearls":
+        this.sparks += 60;
+        this.heal(this.stats.maxHp * 0.6);
+        break;
+      case "forge":
+      case "duel":
+        this.picks.push({ floor: "common", title: info.name, list: null, arms: this.rollArms() });
+        break;
+      default:
+        assertNever(m.q);
+    }
+  }
+
+  /** Three weapons the player does not hold, each with an element of its own. */
+  private rollArms(): Trophy[] {
+    const held = this.combat?.slots.map((s) => s.id) ?? [];
+    const ids = (Object.keys(WEAPONS) as WeaponId[]).filter((id) => !held.includes(id));
+    const seals = [...SEALS];
+    const take = <T>(list: T[]) => list.splice(Math.floor(this.rng() * list.length), 1)[0];
+    return Array.from({ length: Math.min(3, ids.length) }, () => ({ id: take(ids), seal: take(seals) }));
+  }
+
+  private onLetter(by: number) {
+    const l = nextLetter(this.profile.letters, this.stage);
+    if (!l) {
+      this.sparks += 40;
+      this.toast("Ящик пуст", "info", "На дне нашлось 40 искр");
+      return;
+    }
+    const last = this.profile.letters.length === 8;
+    this.profile.letters.push(l.id);
+    if (last) this.profile.embers += LETTER_PRIZE;
+    saveProfile(this.profile);
+    this.audio.play("letter");
+    if (by === this.slot && this.store.state.modal === "none" && !this.downed) this.openLetter(l);
+    else this.toast(l.title, "gold", "Письмо лежит в разделе «История»");
+    if (last) this.toast("Все письма собраны", "gold", `Мастерская получила ${LETTER_PRIZE} углей`);
+  }
+  private openLetter(letter: Letter) {
+    this.store.set({ letter });
+    this.setModal("letter");
+    this.input.unlock();
+    this.voice.read(letter, true);
+  }
+
   private onDeath(m: Extract<HostMsg, { k: "die" }>) {
     const { fx, audio, build, stats } = this;
     const def = ENEMIES[m.t];
@@ -847,7 +962,23 @@ export class Game {
     const { fx, audio } = this;
     const at = this.avatars.muzzle(by);
     switch (f.f) {
+      case "throw": {
+        const def = WEAPONS[f.w];
+        audio.shot(f.w, { at: f.p, vol: 0.5, weight: 0.4 });
+        if (def.kind === "arrow" || def.kind === "disc" || def.kind === "needle") {
+          this.shots.own({ kind: def.kind, p: f.p, v: f.v, grav: def.kind === "arrow" ? 9 : 0, r: 0, dmg: 0, el: "none", life: 2.4, home: 0, pierce: def.pierce }, false);
+        }
+        break;
+      }
       case "shot":
+        if (f.w === "flame") {
+          audio.play("shot_flame", { at: f.a, vol: 0.4, gap: 0.25 });
+          const m = at ?? f.a;
+          const b = f.b[0];
+          const l = b ? Math.hypot(b.x - m.x, b.y - m.y, b.z - m.z) : 0;
+          if (b && l > 0.5) fx.flame(m, { x: (b.x - m.x) / l, y: (b.y - m.y) / l, z: (b.z - m.z) / l }, Math.max(l, 6), { x: 0, y: 0, z: 0 });
+          break;
+        }
         audio.shot(f.w, { at: f.a, vol: 0.5, weight: 0.4 });
         for (const b of f.b) {
           if (f.w === "tesla") fx.lightning(at ?? f.a, b, 0xc08bff, 0.08, 0.1);
@@ -953,6 +1084,11 @@ export class Game {
         this.fx.burst(p, { n: 40, color: 0xffffff, color2: 0x6fffe0, speed: 7, up: 5, size: 0.4, life: 0.9, gravity: 6 });
         if (Math.hypot(this.body.p.x - poi.x, this.body.p.z - poi.z) < 14) this.heal(this.stats.maxHp * 0.75);
         break;
+      case "mailbox":
+        this.fx.burst(p, { n: 14, color: 0xffffff, color2: 0xffd98a, speed: 3, up: 3, size: 0.25, life: 0.8 });
+        this.onLetter(by);
+        break;
+      case "quest":
       case "beacon":
       case "gate":
       case "tram":
@@ -968,6 +1104,7 @@ export class Game {
       this.audio.play("beacon_start");
       this.audio.play("wave_warning", { vol: 0.7 });
       this.toast("Маяк разгорается", "gold", "Держитесь рядом, пока он не вспыхнет");
+      this.voice.say("beacon");
       return;
     }
     const top = { x: poi.x, y: poi.y + 7.5, z: poi.z };
@@ -990,17 +1127,21 @@ export class Game {
         break;
       case "gate":
         this.env?.setGate(true);
+        this.voice.say("beacons");
         break;
       case "boss":
         if (m.boss) this.banner(ENEMIES[m.boss].name, BOSS_TITLES[m.boss] ?? "", "boss", 4.2);
         this.audio.play("boss_intro");
         this.later(1.1, () => this.audio.play("boss_roar"));
         this.audio.setMusic("boss");
+        this.voice.say("boss");
+        this.voice.say("boss");
         this.shake(0.8);
         break;
       case "depart":
         this.picks.push({ floor: "epic", title: "Наследство хозяина острова", list: null });
         this.audio.setMusic("run");
+        this.voice.say("bossDown");
         this.hazards.clear();
         this.shots.clear();
         if (this.stage < BIOMES.length - 1) {
@@ -1063,11 +1204,35 @@ export class Game {
     this.fx.burst({ ...p, y: p.y + 1.1 }, { n: 14, color: 0xffb090, color2: 0xff3b5c, speed: 3.5, up: 1, size: 0.14, life: 0.7, gravity: 6 });
   }
 
+  /** Choosing a card in co-op cannot pause the world, so it shields instead. */
+  private get shielded() {
+    const m = this.store.state.modal;
+    return (m === "perks" || m === "trophy" || m === "letter") && this.pickOpen < 8;
+  }
+
+  /** Small repeated harm: it neither pushes nor gives a moment of safety. */
+  chip(dmg: number) {
+    if (this.downed || this.dead || dmg <= 0 || this.shielded) return;
+    dmg *= (1 - this.stats.armor) * this.skills.taken();
+    this.lastHurt = 0;
+    const absorbed = Math.min(this.shield, dmg);
+    this.shield -= absorbed;
+    this.hp -= dmg - absorbed;
+    this.hurtFx = Math.min(0.8, this.hurtFx + 0.22);
+    this.audio.play("hurt", { vary: 0.15, vol: 0.45, gap: 0.3 });
+    if (this.hp <= 0) this.fallDown();
+    else this.weak();
+  }
+  private weak() {
+    if (this.lowT > 0 || this.hp > this.stats.maxHp * 0.25) return;
+    this.lowT = 75;
+    this.voice.say("lowHp");
+  }
+
   hurt(dmg: number, from: V3, knock = 0) {
     const { body, stats, build } = this;
     if (body.invuln > 0 || this.downed || this.dead || dmg <= 0) return;
-    // Choosing a card in co-op cannot pause the world, so it shields instead.
-    if (this.store.state.modal === "perks" && this.pickOpen < 8) return;
+    if (this.shielded) return;
     dmg *= (1 - stats.armor) * this.skills.taken();
     if (this.inDome) dmg *= 0.7;
     this.lastHurt = 0;
@@ -1090,7 +1255,10 @@ export class Game {
     }
     if (build.thorns) this.boom({ ...body.p, y: body.p.y + 1 }, 5, 80 * build.thorns * stats.dmg * spellScale(this.stage), "none", 10);
     if (this.hp <= 0) this.fallDown();
-    else this.skills.hurt(this.hp / stats.maxHp);
+    else {
+      this.skills.hurt(this.hp / stats.maxHp);
+      this.weak();
+    }
   }
 
   private fallDown() {
@@ -1149,6 +1317,10 @@ export class Game {
   get runTime() {
     return this.hud.time;
   }
+  /** Time of the host as it is shown here. */
+  get simTime() {
+    return this.clock;
+  }
 
   // ---------------------------------------------------------------- frame
 
@@ -1181,6 +1353,8 @@ export class Game {
         this.bodyEvents();
         this.skills.update(dt, control);
       }
+      this.island.update(dt);
+      this.scout(dt);
       combat.update(dt, control);
       this.zones(dt);
       this.orbit(dt);
@@ -1222,8 +1396,8 @@ export class Game {
     });
     this.post(real);
     this.overlay.draw(dt, cam, {
-      crosshair: !this.downed && !this.dead && modal === "none", markers: this.markers(), yaw: body.yaw, charge: combat.charge,
-      spread: combat.weapon.spread * (combat.weapon.kind === "arc" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
+      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen ? [] : this.markers(), chart: modal === "none" ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
+      spread: combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
     });
     this.uiT -= real;
     if (this.uiT <= 0) {
@@ -1572,7 +1746,7 @@ export class Game {
     const beacons = this.world.pois.filter((p) => p.kind === "beacon");
     for (const p of this.world.pois) {
       const d = Math.hypot(p.x - b.x, p.z - b.z);
-      const reach = p.kind === "gate" ? 5 : p.kind === "tram" ? 8 : p.kind === "beacon" ? 4.6 : 3.4;
+      const reach = p.kind === "quest" ? 4.6 : p.kind === "gate" ? 5 : p.kind === "tram" ? 8 : p.kind === "beacon" ? 4.6 : 3.4;
       if (d > reach || Math.abs(p.y - b.y) > 4 || this.hud.used.includes(p.id)) continue;
       const use = () => this.send({ k: "use", id: p.id });
       switch (p.kind) {
@@ -1598,11 +1772,32 @@ export class Game {
         case "tram":
           if (this.hud.phase !== "depart" || this.stage >= BIOMES.length - 1) break;
           return { key: `p${p.id}`, text: "Войти в вагон", hold: 0.2, run: () => this.openShop() };
+        case "quest": {
+          if (!p.quest || p.id === this.island.questId || (this.hud.phase !== "beacons" && this.hud.phase !== "gate")) break;
+          const busy = this.hud.quest !== null;
+          return { key: `p${p.id}`, text: busy ? "Сначала закончите начатое поручение" : `${QUEST_INFO[p.quest].name}: взяться`, hold: 0.45, bad: busy, run: use };
+        }
+        case "mailbox":
+          return { key: `p${p.id}`, text: "Открыть почтовый ящик", hold: 0.3, run: use };
         default:
           assertNever(p.kind);
       }
     }
     return null;
+  }
+
+  /** Notes the places nearby for the map and the friends who fell. */
+  private scout(dt: number) {
+    this.lowT -= dt;
+    const b = this.body.p;
+    for (const p of this.world.pois) if (!this.found.has(p.id) && Math.hypot(p.x - b.x, p.z - b.z) < FIND) this.found.add(p.id);
+    for (const [slot, a] of this.avatars.list) {
+      const down = !!(a.snap.flags & PF.down);
+      if (down && !this.fallen.has(slot)) {
+        this.fallen.add(slot);
+        this.voice.say("mateDown");
+      } else if (!down) this.fallen.delete(slot);
+    }
   }
 
   private prompt: { text: string; hold: number; bad?: boolean } | null = null;
@@ -1631,19 +1826,29 @@ export class Game {
     const { input } = this;
     if (input.hit("perks") && !this.downed && !this.dead) {
       if (modal === "none" && this.picks.length) this.openPicks();
-      else if (modal === "perks") this.resume();
+      else if (modal === "perks" || modal === "trophy") this.resume();
       else if (modal === "none") this.toast("Осколков для выбора пока нет", "info");
     }
-    if (modal === "perks") {
+    if (input.hit("map") && modal === "none") {
+      this.mapOpen = !this.mapOpen;
+      this.audio.play(this.mapOpen ? "map_open" : "map_close");
+    }
+    if (modal === "letter") {
+      this.pickOpen += 1 / 60;
+      if (input.hit("use") || input.hit("perks")) this.resume();
+    }
+    if (modal === "perks" || modal === "trophy") {
       this.pickOpen += 1 / 60;
       (["pick1", "pick2", "pick3"] as const).forEach((a, i) => input.hit(a) && this.choose(i));
-      if (input.hit("reroll")) this.reroll();
+      if (modal === "perks" && input.hit("reroll")) this.reroll();
     }
   }
 
   // ---------------------------------------------------------------- modals
 
-  private setModal(m: "none" | "perks" | "shop" | "pause") {
+  private setModal(m: Modal) {
+    this.mapOpen = false;
+    if (m === "letter") this.pickOpen = 0;
     this.store.set({ modal: m, build: this.buildList() });
   }
   private buildList() {
@@ -1653,7 +1858,7 @@ export class Game {
     });
   }
   private closeModal() {
-    this.store.set({ modal: "none", cards: null });
+    this.store.set({ modal: "none", cards: null, trophy: null, letter: null });
   }
   resume() {
     this.closeModal();
@@ -1673,6 +1878,10 @@ export class Game {
       this.resume();
       return;
     }
+    if (p.arms) {
+      this.store.set({ modal: "trophy", cards: null, trophy: { list: p.arms, left: this.picks.length } });
+      return;
+    }
     p.list ??= p.style ? rollStyles(this.rng, this.build, 3) : rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor, this.profile.cls);
     if (!p.list.length) {
       this.picks.shift();
@@ -1680,16 +1889,37 @@ export class Game {
       this.showPick();
       return;
     }
-    this.store.set({ cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
+    this.store.set({ modal: "perks", trophy: null, cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
   }
   choose(i: number) {
     const p = this.picks[0];
+    if (p?.arms) {
+      this.arm(p.arms[i]);
+      return;
+    }
     const perk = p?.list?.[i];
     if (!perk) return;
     this.gain(perk);
     this.picks.shift();
     this.audio.play(p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
     this.pickOpen = 0;
+    this.showPick();
+  }
+  /** Takes a sealed weapon into the hand in use, or trades the offer for sparks. */
+  private arm(t: Trophy | undefined) {
+    if (!t || !this.combat) return;
+    this.combat.equip(t.id, t.seal);
+    this.audio.play("trophy");
+    this.toast(WEAPONS[t.id].name, "gold", "Печать мастера: урон выше на четверть");
+    this.picks.shift();
+    this.pickOpen = 0;
+    this.showPick();
+  }
+  skipArms() {
+    if (!this.picks[0]?.arms) return;
+    this.picks.shift();
+    this.sparks += 60;
+    this.audio.play("buy");
     this.showPick();
   }
   reroll() {
@@ -1804,10 +2034,17 @@ export class Game {
         case "well":
           if (!used) out.push({ p: at(2.8), label: "", color: "#6fffe0", icon: "well", clampEdge: false, maxDist: 42 });
           break;
+        case "quest":
+          if (!used && p.id !== this.island.questId && (this.hud.phase === "beacons" || this.hud.phase === "gate")) out.push({ p: at(3.4), label: p.quest ? QUEST_INFO[p.quest].name : "", color: "#8ff0ff", icon: "quest", clampEdge: false, maxDist: 75 });
+          break;
+        case "mailbox":
+          if (!used) out.push({ p: at(2.2), label: "", color: "#f4ecde", icon: "mailbox", clampEdge: false, maxDist: 42 });
+          break;
         default:
           assertNever(p.kind);
       }
     }
+    for (const g of this.island.goals()) out.push({ p: { ...g.p, y: g.p.y + 2.4 }, label: "", color: "#8ff0ff", icon: "goal", clampEdge: true, progress: g.k });
     for (const [slot, a] of this.avatars.list) {
       const s = a.snap;
       if (s.flags & PF.dead) continue;
@@ -1815,6 +2052,44 @@ export class Game {
       out.push({ p: { x: s.x, y: s.y + 2.3, z: s.z }, label: down ? this.name(slot) : this.name(slot), color: down ? "#ff4d6d" : hex(this.colorOf(slot)), icon: down ? "down" : "mate", clampEdge: true });
     }
     return out;
+  }
+
+  /** Everything the map knows right now. */
+  private sheet(): Chart {
+    this.chart ??= drawChart(this.world);
+    const marks: ChartMark[] = [];
+    const { phase, active } = this.hud;
+    let beacon = 0;
+    for (const p of this.world.pois) {
+      const used = this.hud.used.includes(p.id);
+      const known = !used && this.found.has(p.id);
+      const add = (color: string, icon: ChartMark["icon"], label: string, major = false) => marks.push({ x: p.x, z: p.z, color, icon, label, major });
+      switch (p.kind) {
+        case "beacon": {
+          const i = beacon++;
+          const lit = (this.hud.beacons[i] ?? 0) >= 1;
+          add(lit ? "#ffd98a" : "#ffb45c", "beacon", lit ? "Маяк горит" : active === i ? "Маяк разгорается" : "Маяк", !lit && phase === "beacons" && (active < 0 || active === i));
+          break;
+        }
+        case "gate": if (phase !== "depart") add("#ff7ad0", "gate", "Печать", phase === "gate"); break;
+        case "tram": add("#ffd98a", "tram", "Трамвай", phase === "depart"); break;
+        case "chest": if (known) add("#ffd98a", "chest", "Сундук"); break;
+        case "nest": if (known) add("#d68bff", "nest", "Гнездо"); break;
+        case "altar": if (known) add("#ff5c7a", "altar", "Алтарь"); break;
+        case "well": if (known) add("#6fffe0", "well", "Источник"); break;
+        case "mailbox": if (known) add("#f4ecde", "mailbox", "Почта"); break;
+        case "quest": if (!used && p.quest && p.id !== this.island.questId) add("#8ff0ff", "quest", QUEST_INFO[p.quest].name); break;
+        default: assertNever(p.kind);
+      }
+    }
+    for (const g of this.island.goals()) marks.push({ x: g.p.x, z: g.p.z, color: "#8ff0ff", icon: "goal", label: "", major: true });
+    for (const [slot, a] of this.avatars.list) {
+      if (a.snap.flags & PF.dead) continue;
+      const down = !!(a.snap.flags & PF.down);
+      marks.push({ x: a.snap.x, z: a.snap.z, color: down ? "#ff4d6d" : hex(this.colorOf(slot)), icon: "mate", label: this.name(slot), major: true });
+    }
+    const foes = [...this.enemies.views.values()].filter((v) => v.type !== "anchor").map((v) => ({ x: v.x, z: v.z, big: ENEMIES[v.type].boss === true || (v.status & SF.elite) !== 0 }));
+    return { img: this.chart, x: this.body.p.x, z: this.body.p.z, yaw: this.body.yaw, marks, foes, title: this.world.biome.name, sub: this.objective(), open: this.mapOpen };
   }
 
   private objective() {
@@ -1844,6 +2119,7 @@ export class Game {
       ["V или колесо мыши: способность класса", () => this.hintT > 6],
       ["Q и E: заклинания. Огонь по льду даёт паровой взрыв", () => this.hintT > 6],
       ["Найди маяк по оранжевой метке и удерживай F", () => this.hintT > 7],
+      ["M: карта острова. Восклицательный знак отмечает поручения с хорошей наградой", () => this.hintT > 7],
     ];
     const s = steps[this.hint - 1];
     if (!s) {
@@ -1876,7 +2152,7 @@ export class Game {
         skill: { cls: this.profile.cls, cd: Math.max(0, this.skills.cd), max: this.skills.max, active: this.skills.active, pips: this.skills.pips },
         down: this.downed || this.dead ? { t: this.dead ? 0 : this.spareT > 0 ? this.spareT : this.downT, spare: this.spareT > 0, dead: this.dead } : null,
         team: [...this.avatars.list].map(([s, a]) => ({ slot: s, name: this.name(s), color: this.colorOf(s), hp: a.snap.hp, down: !!(a.snap.flags & PF.down), dead: !!(a.snap.flags & PF.dead) })),
-        objective: this.objective(), hint: this.hintText(),
+        objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), seal: slot.seal ?? null, hint: this.hintText(),
       },
     });
   }
@@ -1900,6 +2176,8 @@ export class Game {
     window.removeEventListener("pointerup", this.onGesture, true);
     window.removeEventListener("keydown", this.onGesture, true);
     this.leave();
+    this.voice.stop();
+    this.island.dispose();
     this.input.dispose();
     this.shots.dispose();
     this.enemies?.dispose(this.view.scene);

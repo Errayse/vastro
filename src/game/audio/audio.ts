@@ -1,4 +1,6 @@
 import { clamp, type V3 } from "../core/util";
+import { BIOMES } from "../data/biomes";
+import type { Speaker } from "../data/story";
 
 interface Entry {
   file: string;
@@ -81,7 +83,14 @@ export class AudioSys {
   blocked: ((p: V3) => boolean) | null = null;
   private music: { name: string; loop: Loop }[] = [];
   private mode: MusicMode = "none";
-  private vol = { master: 0.8, music: 0.6, sfx: 0.9 };
+  private vol = { master: 0.8, music: 0.6, sfx: 0.9, voice: 1 };
+  private voiceBus!: GainNode;
+  /** Music and effects step back through these while somebody talks. */
+  private talk: GainNode[] = [];
+  private speech: AudioBufferSourceNode | null = null;
+  private readonly lines = new Map<string, Promise<AudioBuffer | null>>();
+  /** Suffix of the island whose layers are playing. */
+  private isle = "";
   private ear: V3 = { x: 0, y: 0, z: 0 };
   private yaw = 0;
   private heat = 0;
@@ -133,9 +142,12 @@ export class AudioSys {
     this.sfxBus = ctx.createGain();
     this.musicTone = lowpass(ctx, OPEN);
     this.duckBus = ctx.createGain();
-    this.musicBus.connect(this.musicTone).connect(this.duckBus).connect(this.master);
+    this.talk = [ctx.createGain(), ctx.createGain()];
+    this.musicBus.connect(this.musicTone).connect(this.duckBus).connect(this.talk[0]).connect(this.master);
+    this.voiceBus = ctx.createGain();
+    this.voiceBus.connect(this.master);
     this.muffle = lowpass(ctx, OPEN);
-    this.sfxBus.connect(this.muffle).connect(this.master);
+    this.sfxBus.connect(this.muffle).connect(this.talk[1]).connect(this.master);
     // One shared room: sounds send into it by distance, so far fights sound far.
     this.echo = ctx.createGain();
     const room = ctx.createConvolver();
@@ -158,14 +170,54 @@ export class AudioSys {
     this.mode = "none";
     this.setMusic(m);
   }
+  private stage = 0;
 
-  setVolumes(v: { master: number; music: number; sfx: number }) {
-    this.vol = { master: v.master, music: v.music, sfx: v.sfx };
+  setVolumes(v: { master: number; music: number; sfx: number; voice: number }) {
+    this.vol = { master: v.master, music: v.music, sfx: v.sfx, voice: v.voice };
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(v.master, t, 0.05);
     this.musicBus.gain.setTargetAtTime(v.music * 1.4, t, 0.05);
     this.sfxBus.gain.setTargetAtTime(v.sfx, t, 0.05);
+    this.voiceBus.gain.setTargetAtTime(v.voice, t, 0.05);
+  }
+
+  /** Plays a recorded line and answers with its length; zero when there is no recording or no sound yet. */
+  async voice(id: string, who: Speaker): Promise<number> {
+    const { ctx } = this;
+    if (!ctx) return 0;
+    let got = this.lines.get(id);
+    if (!got) {
+      got = fetch(`/audio/voice/${id}.mp3`).then(async (r) => (r.ok ? ctx.decodeAudioData(await r.arrayBuffer()) : null)).catch(() => null);
+      this.lines.set(id, got);
+    }
+    const buf = await got;
+    if (!buf) return 0;
+    this.hush();
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.voiceBus);
+    if (who === "star") {
+      const e = ctx.createGain();
+      e.gain.value = 0.8;
+      src.connect(e).connect(this.echo);
+    }
+    const t = ctx.currentTime;
+    this.talk[0]?.gain.setTargetAtTime(0.5, t, 0.12);
+    this.talk[1]?.gain.setTargetAtTime(0.72, t, 0.12);
+    src.onended = () => {
+      if (this.speech === src) this.hush();
+    };
+    src.start();
+    this.speech = src;
+    return buf.duration;
+  }
+  hush() {
+    const was = this.speech;
+    this.speech = null;
+    if (!this.ctx || !was) return;
+    was.stop();
+    for (const g of this.talk) g.gain.setTargetAtTime(1, this.ctx.currentTime, 0.35);
   }
 
   listener(p: V3, yaw: number) {
@@ -306,9 +358,11 @@ export class AudioSys {
     for (const n of [...this.loops.keys()]) this.loop(n, 0);
   }
 
-  setMusic(mode: MusicMode) {
-    if (mode === this.mode) return;
+  /** Every island has its own layers and its own air; the last master of the islands has his own theme. */
+  setMusic(mode: MusicMode, stage = this.stage) {
+    if (mode === this.mode && stage === this.stage) return;
     this.mode = mode;
+    this.stage = stage;
     const ctx = this.ctx;
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -329,13 +383,16 @@ export class AudioSys {
       case "run": {
         // Both layers start on the same sample so the crossfade stays in time.
         const at = t + 0.06;
-        add("music_calm", 1, at);
-        add("music_combat", 0, at);
-        add("music_peak", 0, at);
-        add("amb_wind", 0.45);
+        const s = stage > 0 && this.buffers.has(`music_calm_${stage + 1}`) ? `_${stage + 1}` : "";
+        this.isle = s;
+        add(`music_calm${s}`, 1, at);
+        add(`music_combat${s}`, 0, at);
+        add(`music_peak${s}`, 0, at);
+        add("amb_wind", 0.3);
+        add(BIOMES[stage % BIOMES.length].ambience, 0.7);
         break;
       }
-      case "boss": add("music_boss", 1); break;
+      case "boss": add(stage === 2 && this.buffers.has("music_boss_3") ? "music_boss_3" : "music_boss", 1); break;
       case "victory": add("music_victory", 1); break;
       case "defeat": add("music_defeat", 1); break;
       case "none": break;
@@ -354,9 +411,9 @@ export class AudioSys {
     const t = this.ctx.currentTime;
     for (const m of this.music) {
       const g = this.manifest[m.name]?.gain ?? 1;
-      if (m.name === "music_calm") m.loop.gain.gain.setTargetAtTime(g * Math.cos(this.heat * 1.35), t, 0.15);
-      if (m.name === "music_combat") m.loop.gain.gain.setTargetAtTime(g * Math.sin(this.heat * 1.57), t, 0.15);
-      if (m.name === "music_peak") m.loop.gain.gain.setTargetAtTime(g * this.peak * this.heat, t, 0.2);
+      if (m.name === `music_calm${this.isle}`) m.loop.gain.gain.setTargetAtTime(g * Math.cos(this.heat * 1.35), t, 0.15);
+      if (m.name === `music_combat${this.isle}`) m.loop.gain.gain.setTargetAtTime(g * Math.sin(this.heat * 1.57), t, 0.15);
+      if (m.name === `music_peak${this.isle}`) m.loop.gain.gain.setTargetAtTime(g * this.peak * this.heat, t, 0.2);
     }
   }
 }

@@ -1,11 +1,11 @@
 export type Action =
-  | "fire" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "skill" | "use" | "swap" | "w1" | "w2" | "perks"
+  | "fire" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "skill" | "use" | "swap" | "w1" | "w2" | "perks" | "map"
   | "up" | "down" | "left" | "right" | "pick1" | "pick2" | "pick3" | "reroll";
 
 const KEYS: Record<string, Action[]> = {
   KeyW: ["up"], ArrowUp: ["up"], KeyS: ["down"], ArrowDown: ["down"], KeyA: ["left"], ArrowLeft: ["left"], KeyD: ["right"], ArrowRight: ["right"],
   Space: ["jump"], ShiftLeft: ["dash"], ShiftRight: ["dash"], KeyC: ["slide"], KeyR: ["reload", "reroll"], KeyQ: ["spell1"], KeyE: ["spell2"],
-  KeyV: ["skill"], KeyF: ["use"], KeyX: ["swap"], Digit1: ["w1", "pick1"], Digit2: ["w2", "pick2"], Digit3: ["pick3"], Tab: ["perks"],
+  KeyV: ["skill"], KeyF: ["use"], KeyX: ["swap"], Digit1: ["w1", "pick1"], Digit2: ["w2", "pick2"], Digit3: ["pick3"], Tab: ["perks"], KeyM: ["map"],
 };
 
 /** Keyboard and mouse state with edge detection; mouse deltas accumulate between frames. */

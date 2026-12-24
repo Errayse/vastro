@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Game } from "@/game/game";
 import { pc } from "@/lib/platform";
 
-type NumKey = "sensitivity" | "fov" | "master" | "music" | "sfx" | "shake";
+type NumKey = "sensitivity" | "fov" | "master" | "music" | "sfx" | "voice" | "shake";
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const SLIDERS: { k: NumKey; name: string; min: number; max: number; step: number; show: (v: number) => string }[] = [
   { k: "sensitivity", name: "Чувствительность мыши", min: 0.2, max: 3, step: 0.05, show: (v) => v.toFixed(2).replace(".", ",") },
@@ -11,6 +11,7 @@ const SLIDERS: { k: NumKey; name: string; min: number; max: number; step: number
   { k: "master", name: "Общая громкость", min: 0, max: 1, step: 0.05, show: pct },
   { k: "music", name: "Музыка", min: 0, max: 1, step: 0.05, show: pct },
   { k: "sfx", name: "Звуки", min: 0, max: 1, step: 0.05, show: pct },
+  { k: "voice", name: "Голоса", min: 0, max: 1, step: 0.05, show: pct },
   { k: "shake", name: "Тряска камеры", min: 0, max: 1.5, step: 0.1, show: pct },
 ];
 const QUALITY: { id: Settings["quality"]; name: string }[] = [{ id: "low", name: "Низкая" }, { id: "medium", name: "Средняя" }, { id: "high", name: "Высокая" }];
