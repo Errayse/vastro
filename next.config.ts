@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: false,
   // Keeps the dev server from writing an AGENTS.md into the repository.
   agentRules: false,
+  devIndicators: false,
   experimental: { agentUpgrade: false },
   serverExternalPackages: ["@electric-sql/pglite"],
 };

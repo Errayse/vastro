@@ -195,10 +195,11 @@ export class Game {
   };
 
   private step(now: number, render: boolean) {
-    const real = clamp((now - this.lastT) / 1000, 0.0001, render ? 0.1 : 0.5);
+    const wall = (now - this.lastT) / 1000;
+    const real = clamp(wall, 0.0001, render ? 0.1 : 0.5);
     this.lastT = now;
     this.frames++;
-    this.fpsT += real;
+    this.fpsT += wall;
     if (this.fpsT > 0.5) {
       this.fps = Math.round(this.frames / this.fpsT);
       this.frames = this.fpsT = 0;
@@ -249,7 +250,9 @@ export class Game {
     for (const k of this.keepers) this.view.scene.remove(k.root);
     this.keepers = [];
     if (this.playing) return;
-    const list: { color: number }[] = this.store.state.screen === "lobby" && this.lobbyPlayers.length ? this.lobbyPlayers : [{ color: this.profile.color }];
+    const crew = this.store.state.screen !== "menu" && this.lobbyPlayers.length > 0;
+    const won = this.store.state.end?.win === true;
+    const list: { color: number }[] = crew ? this.lobbyPlayers : [{ color: this.profile.color }];
     const t = this.world.spawn;
     const a = this.world.tramYaw;
     list.forEach((p, i) => {
@@ -259,7 +262,7 @@ export class Game {
       const z = t.z + Math.cos(a) * side - Math.sin(a) * 1.5;
       k.root.position.set(x, this.world.ground(x, z, t.y + 2, 1), z);
       k.root.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)) + 0.25;
-      k.play(i % 2 ? "idle" : "idle");
+      k.play(won ? "cheer" : "idle");
       this.view.scene.add(k.root);
       this.keepers.push(k);
     });
@@ -281,7 +284,7 @@ export class Game {
     cam.lookAt(t.x - Math.cos(a) * 1.5 + right.x * off, t.y + 1.75, t.z - Math.sin(a) * 1.5 + right.z * off);
     this.view.setFov(84);
     for (const k of this.keepers) k.update(dt);
-    this.env.sky.ignite = 0.12;
+    this.env.sky.ignite = damp(this.env.sky.ignite, this.store.state.end?.win ? 1 : 0.12, 0.8, dt);
     this.env.update(cam.position, new THREE.Vector3(t.x, t.y, t.z), dt);
     this.fx.update(dt);
     this.audio.listener(cam.position, 0);
@@ -393,7 +396,7 @@ export class Game {
   private onClosed(reason: string) {
     const was = this.playing;
     this.toMenu();
-    this.store.set({ error: was ? `${reason}. Угли за рейс сохранены.` : reason });
+    this.store.set({ error: was ? `${reason.replace(/\.$/, "")}. Угли за рейс сохранены.` : reason });
   }
 
   updateProfile(f: (p: Profile) => void) {
@@ -513,6 +516,7 @@ export class Game {
     this.vm.root.visible = false;
     this.audio.setMusic(r.win ? "victory" : "defeat");
     this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, names } });
+    this.refreshKeepers();
   }
 
   // ---------------------------------------------------------------- messages
