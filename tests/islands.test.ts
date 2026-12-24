@@ -171,3 +171,15 @@ describe("story", () => {
     }
   });
 });
+
+describe("landing", () => {
+  // The first four are islands whose shore used to swallow the platform.
+  it.each([[158385, 1], [261332, 2], [332603, 0], [1884727, 0], [538497, 1], [991, 0]])("the tram of island %i/%i stands on level ground", (seed, stage) => {
+    const w = new World(seed, stage);
+    const { x, y, z } = w.spawn;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      expect(Math.abs(w.height(x + Math.cos(a) * 5, z + Math.sin(a) * 5) - y)).toBeLessThan(0.8);
+    }
+  });
+});

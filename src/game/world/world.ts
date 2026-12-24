@@ -112,7 +112,9 @@ export class World {
     this.noise = makeNoise(Math.floor(rng() * 2 ** 31));
 
     const tramA = rng() * TAU;
-    const tram = { x: Math.cos(tramA) * 94, z: Math.sin(tramA) * 94, r: 14, h: 0 };
+    // Where the shore cuts in, the tram stops closer to the middle: its platform must not hang over the edge.
+    const tramD = Math.min(94, this.shore(Math.cos(tramA), Math.sin(tramA)) * 0.95 - 10);
+    const tram = { x: Math.cos(tramA) * tramD, z: Math.sin(tramA) * tramD, r: 14, h: 0 };
     const flats = [{ x: 0, z: 0, r: ARENA_R, h: 0 }, tram];
     const beacons: { x: number; z: number; r: number; h: number }[] = [];
     for (let i = 0; i < 3; i++) {
@@ -156,7 +158,11 @@ export class World {
 
   edge(x: number, z: number) {
     const d = Math.hypot(x, z) || 1;
-    return d / (114 + this.noise.fbm((x / d) * 1.4 + 5, (z / d) * 1.4 - 3, 3) * 26);
+    return d / this.shore(x / d, z / d);
+  }
+  /** Distance from the middle to the shore in the direction of a unit vector. */
+  private shore(dx: number, dz: number) {
+    return 114 + this.noise.fbm(dx * 1.4 + 5, dz * 1.4 - 3, 3) * 26;
   }
 
   private rawHeight(x: number, z: number) {
