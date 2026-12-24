@@ -90,6 +90,8 @@ export const xpNeed = (level: number) => Math.round(55 * 1.19 ** (level - 1) + 2
 
 const STEP = 1 / 30;
 const ENEMY_CAP = 58;
+/** Fastest a leap can carry an enemy, m/s. */
+const LEAP_SPEED = 45;
 
 export class HostSim {
   world!: World;
@@ -886,10 +888,13 @@ export class HostSim {
     }
   }
 
-  /** Ballistic arc toward a point. */
+  /** Ballistic arc toward a point. A target that got far away in the meantime is not reached. */
   leapTo(e: Enemy, p: V3, time: number) {
-    e.vx = (p.x - e.x) / time;
-    e.vz = (p.z - e.z) / time;
+    const dx = p.x - e.x;
+    const dz = p.z - e.z;
+    const k = Math.min(1 / time, LEAP_SPEED / (Math.hypot(dx, dz) || 1));
+    e.vx = dx * k;
+    e.vz = dz * k;
     e.vy = (p.y - e.y) / time + 13 * time;
     e.yaw = Math.atan2(e.vx, e.vz);
     this.set(e, ES.leap, time);
