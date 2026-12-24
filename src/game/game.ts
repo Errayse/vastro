@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { pc, type CrewState } from "../lib/platform";
+import { codePlace, DEFAULT_PLACE, setHostPlace, type HostPlace } from "../net/crew";
 import { listRooms } from "../net/room";
 import type { LinkState } from "../net/types";
 import { AudioSys } from "./audio/audio";
@@ -6,7 +8,7 @@ import { SnapClock } from "./core/clock";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
 import { BIOMES } from "./data/biomes";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { DIFFICULTIES, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, type Profile, type Settings } from "./data/meta";
+import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, type Profile, type Settings } from "./data/meta";
 import { QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
@@ -51,6 +53,10 @@ interface Pick {
 }
 const SEALS: readonly Element[] = ["fire", "frost", "shock", "void", "light"];
 const QUEST_EMBERS = 25;
+/** Seconds of silence before the crew starts to chat. */
+const CHAT_AFTER = 28;
+/** How far the menu camera stands to the side of the tram door, radians. */
+const MENU_TURN = 0.38;
 /** How close an ordinary place must be to get onto the map. */
 const FIND = 48;
 interface Zone {
@@ -98,6 +104,9 @@ export class Game {
   private quests = 0;
   private env: Environment | null = null;
   private session: Session | null = null;
+  private place: HostPlace = DEFAULT_PLACE;
+  /** The code this guest came with. */
+  private invite = "";
   private hud: HudState = EMPTY_HUD;
   private lobbyPlayers: LobbyPlayer[] = [];
   private snaps: Snapshot[] = [];
@@ -154,6 +163,7 @@ export class Game {
   private raf = 0;
   private lastT = 0;
   private worker: Worker | null = null;
+  private stopCrew = () => {};
   private warnedPicks = false;
   private rng = makeRng(randomSeed());
   private disposed = false;
@@ -178,7 +188,7 @@ export class Game {
     this.hazards = new Hazards(this);
     this.avatars = new Avatars(this.view.scene, this.profile.settings.quality !== "low");
     this.audio.setVolumes(this.profile.settings);
-    this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, (line) => this.store.set({ line }));
+    this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, () => this.crewClasses(), (line) => this.store.set({ line }));
     this.island = new IslandView(this);
     this.input.onLock = (locked) => {
       this.store.set({ locked });
@@ -195,6 +205,7 @@ export class Game {
     window.addEventListener("beforeunload", this.onUnload);
     window.addEventListener("pointerup", this.onGesture, true);
     window.addEventListener("keydown", this.onGesture, true);
+    this.stopCrew = pc?.crew.onChange((crew) => this.onCrew(crew)) ?? this.stopCrew;
     this.startTicker();
   }
 
@@ -323,10 +334,7 @@ export class Game {
   }
 
   private refreshKeepers() {
-    for (const k of this.keepers) {
-      this.view.scene.remove(k.root);
-      k.dispose();
-    }
+    for (const k of this.keepers) this.view.scene.remove(k.root, k.gun);
     this.keepers = [];
     if (this.playing) return;
     const crew = this.store.state.screen !== "menu" && this.lobbyPlayers.length > 0;
@@ -335,14 +343,16 @@ export class Game {
     const t = this.world.spawn;
     const a = this.world.tramYaw;
     list.forEach((p, i) => {
-      const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], true, p.cls ?? CLASS_IDS[0]);
-      const side = (i - (list.length - 1) / 2) * 1.7;
-      const x = t.x - Math.sin(a) * side - Math.cos(a) * 1.5;
-      const z = t.z + Math.cos(a) * side - Math.sin(a) * 1.5;
+      const cls = p.cls ?? CLASS_IDS[0];
+      const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], true, cls, crew ? CLASSES[cls].kit.w[0] : kitOf(this.profile).w[0]);
+      // In a row across the view, so nobody hides behind a wide neighbour.
+      const side = ((list.length - 1) / 2 - i) * 1.05;
+      const x = t.x + Math.sin(a - MENU_TURN) * side - Math.cos(a) * 1.5;
+      const z = t.z - Math.cos(a - MENU_TURN) * side - Math.sin(a) * 1.5;
       k.root.position.set(x, this.world.ground(x, z, t.y + 2, 1), z);
       k.root.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)) + 0.25;
       k.play(won ? "cheer" : "idle");
-      this.view.scene.add(k.root);
+      this.view.scene.add(k.root, k.gun);
       this.keepers.push(k);
     });
   }
@@ -354,12 +364,12 @@ export class Game {
     const a = this.world.tramYaw;
     const cam = this.view.camera;
     const sway = Math.sin(this.menuT * 0.14) * 0.16;
-    const wide = this.store.state.screen === "lobby" ? 6.4 : 5.2;
-    const ang = a + Math.PI + sway - 0.38;
+    const wide = this.store.state.screen === "lobby" ? 7.2 : 5.2;
+    const ang = a + Math.PI + sway - MENU_TURN;
     cam.position.set(t.x + Math.cos(ang) * wide, t.y + 1.75 + Math.sin(this.menuT * 0.2) * 0.12, t.z + Math.sin(ang) * wide);
     // Look past the figure so it stands on the right third, clear of the menu column.
     const right = { x: -Math.sin(ang), z: Math.cos(ang) };
-    const off = (this.store.state.screen === "lobby" ? 1.7 : 1.45) * Math.min(1, this.view.camera.aspect - 0.6);
+    const off = (this.store.state.screen === "lobby" ? 2.75 : 1.45) * Math.min(1, this.view.camera.aspect - 0.6);
     cam.lookAt(t.x - Math.cos(a) * 1.5 + right.x * off, t.y + 1.75, t.z - Math.sin(a) * 1.5 + right.z * off);
     this.view.setFov(84);
     for (const k of this.keepers) k.update(dt);
@@ -382,7 +392,11 @@ export class Game {
 
   private me(): Me {
     const p = this.profile;
-    return { name: p.name, color: p.color, level: levelFromXp(p.xp), weapons: p.loadout.w, cls: p.cls };
+    return { name: p.name, color: p.color, level: levelFromXp(p.xp), weapons: kitOf(p).w, cls: p.cls };
+  }
+  /** The player's own class first. */
+  private crewClasses(): readonly ClassId[] {
+    return [this.profile.cls, ...(this.playing ? this.lobbyPlayers.filter((p) => p.slot !== this.slot).map((p) => p.cls ?? CLASS_IDS[0]) : [])];
   }
   private readonly events = {
     onMsg: (m: HostMsg) => this.onMsg(m),
@@ -400,10 +414,13 @@ export class Game {
     this.input.lock();
   }
 
-  async createRoom(isPublic: boolean) {
+  /** `place` says who keeps the room: this PC, the default in the Windows app, or the site. */
+  async createRoom(isPublic: boolean, place = DEFAULT_PLACE) {
     this.store.set({ busy: "Готовим вагон", error: "" });
     try {
       this.leave();
+      this.place = place;
+      setHostPlace(place);
       this.session = await HostSession.open(this.me(), isPublic, this.events);
       this.store.set({ screen: "lobby", busy: "" });
       this.refreshLobby();
@@ -416,7 +433,9 @@ export class Game {
     this.store.set({ busy: "Ищем вагон", error: "" });
     try {
       this.leave();
-      this.session = await ClientSession.open(code.trim().toUpperCase(), this.me(), this.events);
+      this.invite = code.trim().toUpperCase();
+      this.place = codePlace(code);
+      this.session = await ClientSession.open(this.invite, this.me(), this.events);
       this.store.set({ screen: "lobby", busy: "" });
       this.refreshLobby();
     } catch (e) {
@@ -425,11 +444,24 @@ export class Game {
   }
 
   async refreshRooms() {
-    try {
-      this.store.set({ rooms: await listRooms() });
-    } catch {
-      this.store.set({ rooms: [] });
-    }
+    await Promise.all([
+      listRooms().then((rooms) => this.store.set({ rooms }), () => this.store.set({ rooms: [] })),
+      pc?.crew.nearby().then((nearby) => this.store.set({ nearby }), () => this.store.set({ nearby: [] })),
+    ]);
+  }
+
+  private onCrew(crew: CrewState | null) {
+    this.store.set({ crew });
+    const { lobby } = this.store.state;
+    if (lobby) this.store.set({ lobby: { ...lobby, code: this.inviteCode() } });
+  }
+  /** A room on a player's PC has only a placeholder for a code, so its invite is shown instead. */
+  private inviteCode(): string {
+    const own = this.session?.code ?? "";
+    if (this.place === "site") return own;
+    if (!this.session?.isHost) return this.invite;
+    const codes = this.store.state.crew?.codes;
+    return codes?.internet ?? codes?.lan ?? own;
   }
 
   setDifficulty(d: number) {
@@ -443,7 +475,7 @@ export class Game {
   private refreshLobby() {
     if (!this.session) return;
     this.store.set({
-      lobby: { players: this.lobbyPlayers, difficulty: this.difficulty, code: this.session.code, isHost: this.session.isHost, mySlot: this.session.slot, inRun: this.playing },
+      lobby: { players: this.lobbyPlayers, difficulty: this.difficulty, code: this.inviteCode(), place: this.place, isHost: this.session.isHost, mySlot: this.session.slot, inRun: this.playing },
     });
     if (!this.playing) this.refreshKeepers();
   }
@@ -535,7 +567,8 @@ export class Game {
       this.vm.root.visible = true;
       this.skills = new Skills(this);
       this.overCap = 0;
-      this.combat = new Combat(this, this.profile.loadout.w, this.profile.loadout.s);
+      const kit = kitOf(this.profile);
+      this.combat = new Combat(this, kit.w, kit.s);
       // Joining late: catch up on the levels the crew already earned.
       for (let i = 1; i < m.level; i++) this.picks.push({ floor: "common", title: "Новый уровень", list: null });
       if (this.profile.upgrades.kit) this.picks.push({ floor: "rare", title: "Дорожный сундучок", list: null });
@@ -545,10 +578,7 @@ export class Game {
     }
     this.hud = { ...EMPTY_HUD, level: m.level, time: first ? 0 : this.hud.time };
     this.playing = true;
-    for (const k of this.keepers) {
-      this.view.scene.remove(k.root);
-      k.dispose();
-    }
+    for (const k of this.keepers) this.view.scene.remove(k.root, k.gun);
     this.keepers = [];
     this.loadWorld(new World(m.seed, m.stage));
     this.snaps = [];
@@ -637,7 +667,6 @@ export class Game {
     this.vm.root.visible = false;
     this.audio.setMusic(r.win ? "victory" : "defeat");
     this.voice.say(r.win ? "win" : "lose");
-    if (r.win) this.voice.say("win");
     this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, names } });
     this.refreshKeepers();
   }
@@ -1135,7 +1164,6 @@ export class Game {
         this.later(1.1, () => this.audio.play("boss_roar"));
         this.audio.setMusic("boss");
         this.voice.say("boss");
-        this.voice.say("boss");
         this.shake(0.8);
         break;
       case "depart":
@@ -1222,6 +1250,11 @@ export class Game {
     this.audio.play("hurt", { vary: 0.15, vol: 0.45, gap: 0.3 });
     if (this.hp <= 0) this.fallDown();
     else this.weak();
+  }
+  /** Talk on the road, when nothing has happened and nobody has spoken for a while. */
+  private chat() {
+    if (this.voice.quiet < CHAT_AFTER || this.downed || this.hud.phase !== "beacons" || this.enemies.views.size > 3 || this.store.state.modal !== "none") return;
+    this.voice.say("calm");
   }
   private weak() {
     if (this.lowT > 0 || this.hp > this.stats.maxHp * 0.25) return;
@@ -1789,6 +1822,7 @@ export class Game {
   /** Notes the places nearby for the map and the friends who fell. */
   private scout(dt: number) {
     this.lowT -= dt;
+    this.chat();
     const b = this.body.p;
     for (const p of this.world.pois) if (!this.found.has(p.id) && Math.hypot(p.x - b.x, p.z - b.z) < FIND) this.found.add(p.id);
     for (const [slot, a] of this.avatars.list) {
@@ -2182,6 +2216,7 @@ export class Game {
     window.removeEventListener("pointerup", this.onGesture, true);
     window.removeEventListener("keydown", this.onGesture, true);
     this.leave();
+    this.stopCrew();
     this.voice.stop();
     this.island.dispose();
     this.input.dispose();

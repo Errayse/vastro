@@ -29,7 +29,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("relay pace", () => {
   it("slows down when the hosting refuses requests, and keeps talking", async () => {
     const seen = hosting(5, 6);
-    const relay = new Relay({ code: "ABCDE", token: "t" }, { onFrame: () => {}, onGone: () => {} });
+    const relay = new Relay({ api: "/api/rooms", code: "ABCDE", token: "t" }, { onFrame: () => {}, onGone: () => {} });
     const port = relay.port("PEER");
     port.start();
     const feed = setInterval(() => port.send(new Uint8Array([1, 2, 3]).buffer, false), 30);

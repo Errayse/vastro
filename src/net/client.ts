@@ -1,18 +1,19 @@
 import type { ClientNet, JoinRoom, LinkState, NetEvents, Payload } from "./types";
+import { findRoom } from "./crew";
 import { PeerLink, type LinkEvents, type LossReason } from "./link";
 import { Relay } from "./relay";
-import { api, ApiError, NET_VERSION, packSignals, parseSignals, SignalOutbox, type PeerKey, type SignalItem } from "./signaling";
+import { api, ApiError, NET_VERSION, packSignals, parseSignals, SignalOutbox, SITE_API, type PeerKey, type SignalItem } from "./signaling";
 import { after } from "./timers";
 
 const POLL_INTERVAL = 400;
 const ANSWER_LIMIT = 12_000;
 /** Most direct connections open within two seconds; after this the relay is tried as well. */
 const RELAY_AFTER = 3000;
+/** On a player's PC the relay is as near as the player and costs nothing. */
+const CREW_RELAY_AFTER = 700;
 /** Time for both ways once the host has answered. */
 const CONNECT_LIMIT = 22_000;
-const CODE_FORMAT = /^[A-Z2-9]{5}$/;
 
-const NOT_FOUND = "Комната не найдена. Проверьте код.";
 const FULL = "Комната заполнена.";
 const NO_ANSWER = "Хост не отвечает. Возможно, он закрыл игру или потерял связь.";
 const NO_ROUTE = "Не удалось связаться с хостом ни напрямую, ни через сервер. Проверьте интернет и попробуйте ещё раз.";
@@ -56,7 +57,7 @@ class Client implements ClientNet {
     private readonly settle: (error: Error | null) => void,
   ) {
     this.outbox = new SignalOutbox((body) => api.sendToHost(key, body));
-    this.relay = new Relay({ code: key.code, token: key.peerToken, peerId: key.peerId }, {
+    this.relay = new Relay({ api: key.api, code: key.code, token: key.peerToken, peerId: key.peerId }, {
       onFrame: (_from, raw) => this.peer.fromRelay(raw),
       onGone: (what) => this.gone(what),
     });
@@ -185,7 +186,7 @@ class Client implements ClientNet {
         this.peer.signal(item);
         this.cancelLimit();
         this.cancelLimit = after(CONNECT_LIMIT, () => this.fail(NO_ROUTE));
-        this.cancelRelay = after(RELAY_AFTER, () => this.peer.useRelay());
+        this.cancelRelay = after(this.key.api === SITE_API ? RELAY_AFTER : CREW_RELAY_AFTER, () => this.peer.useRelay());
         return;
       case "ice":
         this.peer.signal(item);
@@ -213,9 +214,8 @@ class Client implements ClientNet {
 
 export const joinRoom: JoinRoom = async (rawCode, events) => {
   if (typeof RTCPeerConnection === "undefined") throw new Error("Браузер не поддерживает WebRTC.");
-  const code = rawCode.trim().toUpperCase();
-  if (!CODE_FORMAT.test(code)) throw new Error(NOT_FOUND);
-  const key = await api.join(code);
+  const room = await findRoom(rawCode);
+  const key = await api.join(room.api, room.code);
   return new Promise<ClientNet>((resolve, reject) => {
     const client: Client = new Client(key, events, (error) => (error ? reject(error) : resolve(client)));
   });

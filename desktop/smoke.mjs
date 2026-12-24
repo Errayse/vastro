@@ -35,6 +35,29 @@ async function listRooms(page) {
   }
 }
 
+/** Hosts a crew on this computer and joins it by its code over the network address. */
+function tryCrew(page) {
+  return page.evaluate(async () => {
+    const { crew } = window.vastroPc;
+    let state = null;
+    const stop = crew.onChange((next) => (state = next));
+    const { id } = await crew.host();
+    const made = await fetch(`/crew/${id}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ meta: { name: "Smoke", isPublic: true, players: 1, stage: 0, inRun: false } }),
+    });
+    const { codes } = state;
+    const joined = codes.lan ? await crew.join(codes.lan) : null;
+    const nearby = await crew.nearby();
+    for (let i = 0; i < 150 && state.internet === "checking"; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const { internet } = state;
+    await crew.close();
+    stop();
+    return { created: made.status, joined, nearby: Array.isArray(nearby), networks: codes.other.map(({ network }) => network), internet, closed: state === null };
+  });
+}
+
 async function play(app) {
   const page = await app.firstWindow({ timeout: LOAD_TIMEOUT });
   page.on("pageerror", (error) => pageErrors.push(error.stack ?? String(error)));
@@ -55,7 +78,7 @@ async function play(app) {
       fullscreen: await window.vastroPc?.isFullscreen(),
       node: typeof window.require !== "undefined" || typeof window.process !== "undefined",
     }));
-    const expected = ["isFullscreen", "onFullscreen", "quit", "setFullscreen", "site", "version"];
+    const expected = ["crew", "isFullscreen", "onFullscreen", "quit", "setFullscreen", "site", "version"];
     check(bridge.keys.join() === expected.join(), "window.vastroPc has every member");
     check(/^\d+\.\d+\.\d+/.test(bridge.version) && URL.canParse(bridge.site), `version ${bridge.version}, site ${bridge.site}`);
     check(bridge.fullscreen === true, "the first launch is fullscreen");
@@ -71,6 +94,12 @@ async function play(app) {
     const rooms = await listRooms(page);
     if (rooms.status === 200) check(Array.isArray(rooms.body.rooms), "GET /api/rooms returns a list of rooms");
     else console.warn(`warn  rooms are not reachable: ${rooms.status} ${JSON.stringify(rooms.body)}`);
+
+    const crew = await tryCrew(page);
+    console.log(`crew  ${JSON.stringify(crew)}`);
+    check(crew.created === 200 && crew.nearby && crew.closed, "a crew opens and closes on this computer");
+    check(crew.joined === null || crew.joined.ok, "the crew answers to its invite code");
+    check(["open", "cgnat", "no-upnp"].includes(crew.internet), `the router was asked: ${crew.internet}`);
 
     // Software rendering starves the page, so clicks skip Playwright's wait for a still element.
     await start.click({ force: true, timeout: STEP_TIMEOUT });

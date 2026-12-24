@@ -14,6 +14,8 @@ const SITE_TIMEOUT = 30_000;
 /** Above the largest body the site accepts (160 KB), so that the site decides. */
 const MAX_BODY = 256 * 1024;
 const ROOMS_PATH = /^\/api\/rooms(?:\/[\w-]+)*$/;
+/** The same API of a crew on a player's computer, which the page knows only by an opaque id. */
+const CREW_PATH = /^\/crew\/([0-9a-f]{16})(\/api\/rooms(?:\/[\w-]+)*)$/;
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -112,6 +114,20 @@ function endWithPage(body, stop) {
   });
 }
 
+async function forwardToCrew(door, request, path) {
+  if (request.method !== "GET" && request.method !== "POST") return json(405, "method_not_allowed");
+  if (!door) return json(404, "room_not_found");
+  try {
+    const body = request.method === "POST" ? Buffer.from(await request.arrayBuffer()) : undefined;
+    if (body && body.byteLength > MAX_BODY) return json(413, "too_large");
+    return await door.request(request.method, path, body);
+  } catch (error) {
+    // The message would name another player's address.
+    console.warn("crew request failed:", error?.code ?? "no answer");
+    return json(502, "network");
+  }
+}
+
 async function forward(site, fetchSite, timeout, request, url) {
   if (request.method !== "GET" && request.method !== "POST") return json(405, "method_not_allowed");
   const post = request.method === "POST";
@@ -129,9 +145,14 @@ async function forward(site, fetchSite, timeout, request, url) {
       signal: stop.signal,
     });
     // The relay answers line by line for as long as it lasts, so the body is never collected here.
+    const retryAfter = answer.headers.get("retry-after");
     return new Response(endWithPage(answer.body, stop), {
       status: answer.status,
-      headers: { ...HEADERS, "Content-Type": answer.headers.get("content-type") ?? MIME[".json"] },
+      headers: {
+        ...HEADERS,
+        "Content-Type": answer.headers.get("content-type") ?? MIME[".json"],
+        ...(retryAfter ? { "Retry-After": retryAfter } : {}),
+      },
     });
   } catch (error) {
     console.warn("rooms request failed:", error instanceof Error ? error.message : error);
@@ -142,18 +163,19 @@ async function forward(site, fetchSite, timeout, request, url) {
 }
 
 /**
- * Serves the bundled client and passes room requests on to the site.
- * `fetchSite` is a parameter because Electron's `net.fetch` (system proxy, system certificates)
- * exists only inside Electron.
+ * Serves the bundled client and passes room requests on to the site or, through the door that
+ * `crewDoor` finds by id, to a crew. `fetchSite` is a parameter because Electron's `net.fetch`
+ * (system proxy, system certificates) exists only inside Electron.
  */
-export function createProtocol({ root, site, fetchSite, timeout = SITE_TIMEOUT }) {
+export function createProtocol({ root, site, fetchSite, crewDoor = () => undefined, timeout = SITE_TIMEOUT }) {
   const inFlight = new Set();
   return {
     async handle(request) {
       const url = new URL(request.url);
       if (url.host !== APP_HOST) return plain(404, "Not found");
-      if (!ROOMS_PATH.test(url.pathname)) return serveFile(root, request, url);
-      const answer = forward(site, fetchSite, timeout, request, url);
+      const [, crew, path] = CREW_PATH.exec(url.pathname) ?? [];
+      if (!crew && !ROOMS_PATH.test(url.pathname)) return serveFile(root, request, url);
+      const answer = crew ? forwardToCrew(crewDoor(crew), request, path) : forward(site, fetchSite, timeout, request, url);
       inFlight.add(answer);
       try {
         return await answer;

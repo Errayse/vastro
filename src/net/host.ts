@@ -1,4 +1,5 @@
 import type { HostNet, HostRoom, NetEvents, Payload, RoomMeta } from "./types";
+import { openHost } from "./crew";
 import { PeerLink, type LinkEvents } from "./link";
 import { Relay } from "./relay";
 import {
@@ -105,7 +106,7 @@ class Host implements HostNet {
   }
 
   private createRelay(key: HostKey): Relay {
-    return new Relay({ code: key.code, token: key.hostToken }, {
+    return new Relay({ api: key.api, code: key.code, token: key.hostToken }, {
       onFrame: (from, raw) => this.peers.get(from)?.link?.fromRelay(raw),
       // The next poll revives the room, or makes a new one if the server has forgotten it.
       onGone: () => this.schedulePoll(0),
@@ -146,7 +147,7 @@ class Host implements HostNet {
   private async recreate(): Promise<number> {
     if (this.closed) return 0;
     try {
-      const key = await api.create(this.meta);
+      const key = await api.create(this.key.api, this.meta);
       if (this.closed) {
         void api.close(key).catch(() => undefined);
         return 0;
@@ -261,5 +262,11 @@ class Host implements HostNet {
 export const hostRoom: HostRoom = async (meta, events) => {
   if (typeof RTCPeerConnection === "undefined") throw new Error("Браузер не поддерживает WebRTC.");
   const clean = cleanMeta(meta);
-  return new Host(await api.create(clean), clean, events);
+  const place = await openHost();
+  try {
+    return new Host(await api.create(place.api, clean), clean, events);
+  } catch (error) {
+    place.abandon();
+    throw error;
+  }
 };
