@@ -2,6 +2,7 @@ import { clamp, type V3 } from "../core/util";
 import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
 import type { ReactionId, SpellId } from "../data/spells";
+import type { Quest } from "../data/story";
 import { WEAPON_IDS, type Element, type WeaponId } from "../data/weapons";
 
 export const MAX_PLAYERS = 4;
@@ -9,12 +10,12 @@ export const SNAP_HZ = 20;
 
 /** Enemy animation/behaviour states shared by the simulation and the renderer. */
 export const ES = {
-  idle: 0, move: 1, wind: 2, leap: 3, attack: 4, fuse: 5, frozen: 6, spawn: 7, slam: 8, swing: 9, roar: 10, cast: 11,
+  idle: 0, move: 1, wind: 2, leap: 3, attack: 4, fuse: 5, frozen: 6, spawn: 7, slam: 8, swing: 9, roar: 10, cast: 11, roll: 12, stun: 13,
 } as const;
 export type EnemyState = (typeof ES)[keyof typeof ES];
 
 export const PF = { ground: 1, slide: 2, down: 4, dead: 8, fire: 16, spare: 32, shield: 64, busy: 128 } as const;
-export const SF = { burn: 1, chill: 2, shock: 4, elite: 8, void: 16 } as const;
+export const SF = { burn: 1, chill: 2, shock: 4, elite: 8, void: 16, ward: 32, blaze: 64, haste: 128 } as const;
 
 export interface PlayerState {
   x: number;
@@ -69,9 +70,23 @@ export interface HudState {
   beacons: number[];
   active: number;
   boss: { type: EnemyId; hp: number } | null;
+  /** The island's own power: tide, or the gaze. 0 rests, 1 warns, 2 acts; `t` is what is left of it. */
+  power: { on: 0 | 1 | 2; t: number };
+  quest: QuestState | null;
   used: number[];
   ready: number[];
   kills: number[];
+}
+export interface QuestState {
+  q: Quest;
+  /** The place on the island where it was taken. */
+  id: number;
+  n: number;
+  max: number;
+  /** Seconds left. */
+  t: number;
+  /** Things to reach: position and progress from 0 to 1. */
+  pts: [x: number, y: number, z: number, done: number][];
 }
 export interface RunResult {
   win: boolean;
@@ -80,10 +95,14 @@ export interface RunResult {
   kills: number[];
   beacons: number;
   bosses: number;
+  quests: number;
   difficulty: number;
 }
 
-export type ProjKind = "orb" | "spit" | "queen" | "eclipse";
+export type ProjKind = "orb" | "spit" | "queen" | "eclipse" | "spark" | "rock" | "blade";
+export type ZoneKind = "fire" | "shock" | "void";
+/** Short events that only need a sound and a puff on every screen. */
+export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
@@ -94,6 +113,13 @@ export type HostMsg =
   | { k: "proj"; kind: ProjKind; list: [number, number, number, number, number, number][]; dmg: number; home: number }
   | { k: "tele"; p: V3; r: number; delay: number; dmg: number; color: number; big: boolean }
   | { k: "ring"; p: V3; speed: number; max: number; dmg: number; color: number }
+  /** A strip on the ground from `a` to `b`: after `delay` it bursts, its front running the length in `run` seconds. */
+  | { k: "line"; a: V3; b: V3; w: number; delay: number; run: number; dmg: number; color: number }
+  /** An aimed shot, locked on its line before it leaves. */
+  | { k: "snipe"; id: number; a: V3; b: V3; delay: number; dmg: number }
+  | { k: "zone"; kind: ZoneKind; p: V3; r: number; dur: number; dmg: number }
+  | { k: "cue"; c: Cue; p: V3 }
+  | { k: "quest"; q: Quest; state: "start" | "done" | "fail"; id: number }
   | { k: "beams"; id: number; n: number; a0: number; w: number; wind: number; dur: number; len: number; dmg: number }
   | { k: "pull"; id: number; dur: number; force: number }
   | { k: "boom"; p: V3; r: number; el: Element; by: number }
@@ -115,6 +141,7 @@ export type HostMsg =
 export type PlayerFx =
   | { f: "shot"; w: WeaponId; a: V3; b: V3[] }
   | { f: "nade"; p: V3; v: V3 }
+  | { f: "throw"; w: WeaponId; p: V3; v: V3 }
   | { f: "dash"; p: V3 }
   | { f: "hook"; p: V3 | null }
   | { f: "swarm"; p: V3; ids: number[] }

@@ -1,5 +1,6 @@
 import { clamp, clamp01, lerp, makeNoise, makeRng, range, smoothstep, TAU, type Rng, type V3 } from "../core/util";
 import { BIOMES, type Biome } from "../data/biomes";
+import { ISLAND_QUESTS, type Quest } from "../data/story";
 
 export const GRID = 161;
 export const CELL = 1.75;
@@ -48,12 +49,21 @@ export interface Pad extends V3 {
   vy: number;
   vz: number;
 }
-export type PoiKind = "beacon" | "chest" | "altar" | "well" | "gate" | "tram" | "nest";
+export type PoiKind = "beacon" | "chest" | "altar" | "well" | "gate" | "tram" | "nest" | "quest" | "mailbox";
 export interface Poi extends V3 {
   id: number;
   kind: PoiKind;
   yaw: number;
+  quest?: Quest;
 }
+/** A steam grate: it erupts on the run's clock, so every screen sees the same eruption without a message. */
+export interface Vent extends V3 {
+  shift: number;
+}
+export const VENT_R = 1.7;
+const VENT_PERIOD = 9;
+const VENT_WARN = 1.3;
+const VENT_BLOW = 1.1;
 export interface RayHit {
   t: number;
   nx: number;
@@ -66,8 +76,13 @@ const SOLID: Record<string, { r: number; h: number } | undefined> = {
   tree_a: { r: 0.55, h: 6 }, tree_b: { r: 0.5, h: 5.5 }, tree_c: { r: 0.45, h: 6 }, mushroom: { r: 0.9, h: 3.4 },
   rock_a: { r: 1.7, h: 2.5 }, rock_b: { r: 1.4, h: 5 }, pillar: { r: 0.8, h: 4.6 }, crystal: { r: 1, h: 2.3 },
   lamp: { r: 0.2, h: 4 }, gear: { r: 1.8, h: 4 }, statue: { r: 1.25, h: 4 }, beacon: { r: 1.45, h: 9 },
+  boat: { r: 1.7, h: 2.4 }, shellbig: { r: 0.95, h: 3 }, boiler: { r: 1.5, h: 4.4 }, clock: { r: 1, h: 6.2 }, face: { r: 2.1, h: 3.4 }, hand: { r: 1.1, h: 4 },
+  valve: { r: 0.45, h: 1.4 }, forge: { r: 0.8, h: 1.4 }, mailbox: { r: 0.3, h: 1.4 },
   chest: { r: 0.7, h: 0.9 }, altar: { r: 0.9, h: 1.1 }, well: { r: 0.95, h: 0.7 },
 };
+
+/** Flat room an errand needs around its place. */
+const QUEST_ROOM: Record<Quest, number> = { fireflies: 5, pearls: 5, valves: 5, forge: 8, anchors: 5, duel: 12 };
 
 const BUCKET = 10;
 
@@ -79,6 +94,9 @@ export class World {
   readonly islets: Islet[] = [];
   readonly pads: Pad[] = [];
   readonly pois: Poi[] = [];
+  readonly vents: Vent[] = [];
+  /** Water surface at high tide; about a third of the island goes under. */
+  readonly tideY: number;
   readonly spawn: V3;
   readonly arena: V3;
   readonly tramYaw: number;
@@ -86,6 +104,7 @@ export class World {
   readonly clearings: { x: number; z: number; r: number }[] = [];
   private readonly buckets = new Map<number, Collider[]>();
   private readonly noise: ReturnType<typeof makeNoise>;
+  private readonly craters: { x: number; z: number; r: number }[] = [];
 
   constructor(readonly seed: number, readonly stage: number) {
     this.biome = BIOMES[stage % BIOMES.length];
@@ -103,7 +122,13 @@ export class World {
     }
     flats.push(...beacons);
     for (const f of flats) f.h = Math.max(1.5, this.rawHeight(f.x, f.z));
+    for (let i = 0; i < this.biome.land.craters; i++) {
+      const a = rng() * TAU;
+      const d = range(rng, 30, 100);
+      this.craters.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, r: range(rng, 8, 17) });
+    }
     this.fillHeights(flats);
+    this.tideY = this.level(0.34) + 0.5;
     for (const f of flats) this.clearings.push({ x: f.x, z: f.z, r: f.r * 0.9 });
 
     this.arena = { x: 0, y: this.height(0, 0), z: 0 };
@@ -123,22 +148,47 @@ export class World {
     this.spawn = { x: tram.x - Math.cos(tramA) * 3, y: ty, z: tram.z - Math.sin(tramA) * 3 };
 
     this.scatterPois(rng);
+    if (this.stage === 1) this.scatterVents(rng);
     this.scatterIslets(rng);
     this.scatterProps(rng);
     this.scatterPads(rng);
   }
 
-  private edge(x: number, z: number) {
+  edge(x: number, z: number) {
     const d = Math.hypot(x, z) || 1;
     return d / (114 + this.noise.fbm((x / d) * 1.4 + 5, (z / d) * 1.4 - 3, 3) * 26);
   }
 
   private rawHeight(x: number, z: number) {
-    const v = clamp01(this.noise.fbm(x * 0.0125 + 3, z * 0.0125 - 7, 4) * 0.95 + 0.42) * 26;
-    const step = 6.5;
-    const q = Math.floor(v / step);
-    const terrace = (q + smoothstep(0.62, 0.98, v / step - q)) * step;
-    return terrace + this.noise.fbm(x * 0.05, z * 0.05, 3) * 2.2;
+    const { amp, step, freq, bump } = this.biome.land;
+    const v = clamp01(this.noise.fbm(x * freq + 3, z * freq - 7, 4) * 0.95 + 0.42) * amp;
+    let h = v;
+    if (step > 0) {
+      const q = Math.floor(v / step);
+      h = (q + smoothstep(0.62, 0.98, v / step - q)) * step;
+    }
+    for (const c of this.craters) {
+      const d = Math.hypot(x - c.x, z - c.z) / c.r;
+      if (d < 1.5) h += (d < 1 ? (d * d - 0.62) * 0.36 : 0.137 * (1 - smoothstep(1, 1.5, d))) * c.r;
+    }
+    return h + this.noise.fbm(x * 0.05, z * 0.05, 3) * bump;
+  }
+
+  /** Height that the given share of the land lies below. */
+  private level(share: number) {
+    const land = Array.from(this.heights).filter((h) => h > -3).sort((a, b) => a - b);
+    return land[Math.floor(land.length * share)] ?? 0;
+  }
+
+  /** 0 rests, 1 hisses, 2 blows; `k` runs from 0 to 1 within the state. */
+  vent(v: Vent, time: number): { on: 0 | 1 | 2; k: number; n: number } {
+    const t = time + v.shift;
+    const n = Math.floor(t / VENT_PERIOD);
+    const at = t - n * VENT_PERIOD;
+    const rest = VENT_PERIOD - VENT_WARN - VENT_BLOW;
+    if (at < rest) return { on: 0, k: at / rest, n };
+    if (at < rest + VENT_WARN) return { on: 1, k: (at - rest) / VENT_WARN, n };
+    return { on: 2, k: (at - rest - VENT_WARN) / VENT_BLOW, n };
   }
 
   private fillHeights(flats: { x: number; z: number; r: number; h: number }[]) {
@@ -181,8 +231,8 @@ export class World {
     return { x: nx / l, y: (2 * e) / l, z: nz / l };
   }
 
-  private addPoi(kind: PoiKind, x: number, z: number, yaw: number) {
-    this.pois.push({ id: this.pois.length, kind, x, y: this.height(x, z), z, yaw });
+  private addPoi(kind: PoiKind, x: number, z: number, yaw: number, quest?: Quest) {
+    this.pois.push({ id: this.pois.length, kind, x, y: this.height(x, z), z, yaw, ...(quest && { quest }) });
   }
 
   addCollider(c: Collider) {
@@ -219,20 +269,40 @@ export class World {
   }
 
   private scatterPois(rng: Rng) {
-    const kinds: PoiKind[] = ["chest", "chest", "chest", "chest", "nest", "altar", "well", "well"];
+    const kinds: PoiKind[] = ["quest", "quest", "nest", "mailbox", "chest", "chest", "chest", "chest", "altar", "well", "well"];
+    const errands = [...ISLAND_QUESTS[this.stage % ISLAND_QUESTS.length]];
     for (const kind of kinds) {
-      for (let tries = 0; tries < 200; tries++) {
+      const quest = kind === "quest" ? errands.shift() : undefined;
+      for (let tries = 0; tries < 260; tries++) {
         const a = rng() * TAU;
         const d = range(rng, 36, 100);
         const x = Math.cos(a) * d;
         const z = Math.sin(a) * d;
-        const r = kind === "nest" ? 9 : 4;
+        const r = kind === "nest" ? 9 : quest ? QUEST_ROOM[quest] : 4;
         if (!this.free(x, z, r + 5) || this.normal(x, z).y < 0.93) continue;
-        this.addPoi(kind, x, z, Math.atan2(-x, -z));
+        // Errands lie apart from each other.
+        if (quest && tries < 200 && this.pois.some((p) => p.quest && Math.hypot(p.x - x, p.z - z) < 70)) continue;
+        this.addPoi(kind, x, z, Math.atan2(-x, -z), quest);
         this.clearings.push({ x, z, r });
-        this.solid(kind === "nest" ? "chest" : kind, x, z, 1);
+        this.solid(kind === "nest" ? "chest" : quest === "forge" ? "forge" : kind, x, z, 1);
         break;
       }
+    }
+  }
+
+  private scatterVents(rng: Rng) {
+    for (let n = 0, tries = 0; n < 16 && tries < 500; tries++) {
+      const a = rng() * TAU;
+      const d = range(rng, 20, 100);
+      const x = Math.cos(a) * d;
+      const z = Math.sin(a) * d;
+      const near = this.pois.some((p) => p.kind === "beacon" && Math.hypot(p.x - x, p.z - z) < 13);
+      if (this.edge(x, z) > 0.86 || this.normal(x, z).y < 0.96) continue;
+      if (!near && !this.free(x, z, 2.5)) continue;
+      if (this.pois.some((p) => Math.hypot(p.x - x, p.z - z) < 5) || this.vents.some((v) => Math.hypot(v.x - x, v.z - z) < 16)) continue;
+      this.vents.push({ x, y: this.height(x, z), z, shift: rng() * VENT_PERIOD });
+      this.clearings.push({ x, z, r: 2 });
+      n++;
     }
   }
 
@@ -281,6 +351,7 @@ export class World {
         n++;
       }
     };
+    place(this.biome.landmarks, 11, 26, 0.95, 1.6);
     place(this.biome.trees, 120, 5, 0.75, 1.45);
     place(this.biome.props, 62, 11, 0.8, 1.7);
     for (const p of this.pois) {

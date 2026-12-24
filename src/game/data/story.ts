@@ -1,6 +1,17 @@
 /** Everything said aloud. Each line's voice is `voice/<id>.mp3`. */
 export type Speaker = "vera" | "star" | "horn";
 export type Quest = "fireflies" | "pearls" | "valves" | "forge" | "anchors" | "duel";
+export const QUESTS: readonly Quest[] = ["fireflies", "pearls", "valves", "forge", "anchors", "duel"];
+/** Two side errands on every island. */
+export const ISLAND_QUESTS: readonly (readonly [Quest, Quest])[] = [["fireflies", "pearls"], ["valves", "forge"], ["anchors", "duel"]];
+export const QUEST_INFO: Record<Quest, { name: string; todo: string; reward: string }> = {
+  fireflies: { name: "Проводы светлячков", todo: "Идите рядом с роем и не подпускайте к нему Тишь", reward: "Осколок редкости Пламя" },
+  pearls: { name: "Дары отлива", todo: "Соберите жемчужины, пока они не погасли", reward: "Искры и здоровье" },
+  valves: { name: "Давление", todo: "Постойте у каждого вентиля, пока он не закроется", reward: "Осколок редкости Пламя" },
+  forge: { name: "Голодная кузница", todo: "Гасите Тишь рядом с кузницей", reward: "Оружие с печатью мастера" },
+  anchors: { name: "Якоря Затмения", todo: "Разбейте все четыре якоря", reward: "Осколок редкости Звезда" },
+  duel: { name: "Гость в круге", todo: "Победите того, кто ждёт в круге", reward: "Оружие с печатью мастера" },
+};
 export type Moment =
   | "run" | "arrive" | "power" | "beacon" | "beacons" | "boss" | "bossDown" | "mateDown" | "lowHp"
   | "quest" | "questDone" | "questFail" | "letter" | "win" | "lose";

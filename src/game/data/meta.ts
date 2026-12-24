@@ -9,6 +9,8 @@ export interface Settings {
   master: number;
   music: number;
   sfx: number;
+  /** The radio and the letters. */
+  voice: number;
   quality: "low" | "medium" | "high";
   /** Quality follows the measured frame rate until the player picks a level by hand. */
   autoQuality: boolean;
@@ -31,6 +33,9 @@ export interface Profile {
   maxDifficulty: number;
   stats: { runs: number; wins: number; kills: number; bosses: number; bestTime: number };
   settings: Settings;
+  /** Lines of the story already heard and letters already found. */
+  heard: string[];
+  letters: string[];
 }
 
 export const PLAYER_COLORS = [0xffb14a, 0x5fe3d0, 0xff7aa8, 0x9db4ff, 0xb8f069, 0xf4f0e6] as const;
@@ -42,7 +47,8 @@ export const defaultProfile = (): Profile => ({
   v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, weapons: ["revolver", "smg"], spells: ["fire", "frost"],
   loadout: { w: ["revolver", "smg"], s: ["fire", "frost"] }, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
-  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, quality: "high", autoQuality: true, shake: 1, invertY: false },
+  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
+  heard: [], letters: [],
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;
