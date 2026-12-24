@@ -146,12 +146,17 @@ export class Game {
     };
     window.addEventListener("resize", this.onResize);
     window.addEventListener("beforeunload", this.onUnload);
+    window.addEventListener("pointerup", this.onGesture, true);
+    window.addEventListener("keydown", this.onGesture, true);
     this.startTicker();
   }
 
   private readonly onResize = () => {
     this.view.resize();
     this.overlay.resize();
+  };
+  private readonly onGesture = () => {
+    void this.audio.unlock();
   };
   private readonly onUnload = (e: BeforeUnloadEvent) => {
     if (this.playing) e.preventDefault();
@@ -1694,6 +1699,8 @@ export class Game {
     this.worker?.terminate();
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("beforeunload", this.onUnload);
+    window.removeEventListener("pointerup", this.onGesture, true);
+    window.removeEventListener("keydown", this.onGesture, true);
     this.leave();
     this.input.dispose();
     this.shots.dispose();

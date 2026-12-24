@@ -33,7 +33,14 @@ export class AudioSys {
   private yaw = 0;
   private heat = 0;
 
-  async preload(onProgress: (f: number) => void) {
+  private loaded: Promise<void> = Promise.resolve();
+
+  preload(onProgress: (f: number) => void) {
+    this.loaded = this.fetchAll(onProgress);
+    return this.loaded;
+  }
+
+  private async fetchAll(onProgress: (f: number) => void) {
     try {
       this.manifest = (await (await fetch("/audio/manifest.json")).json()) as Record<string, Entry>;
     } catch {
@@ -74,6 +81,8 @@ export class AudioSys {
     this.musicBus.connect(this.master);
     this.sfxBus.connect(this.master);
     this.setVolumes(this.vol);
+    // The first click can land while the files are still downloading.
+    await this.loaded;
     await Promise.all([...this.raw].map(async ([n, b]) => {
       try {
         this.buffers.set(n, await ctx.decodeAudioData(b));
@@ -92,7 +101,7 @@ export class AudioSys {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(v.master, t, 0.05);
-    this.musicBus.gain.setTargetAtTime(v.music * 0.75, t, 0.05);
+    this.musicBus.gain.setTargetAtTime(v.music * 1.4, t, 0.05);
     this.sfxBus.gain.setTargetAtTime(v.sfx, t, 0.05);
   }
 
