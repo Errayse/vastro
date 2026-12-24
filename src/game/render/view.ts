@@ -4,7 +4,6 @@ import type { Quality } from "./env";
 
 const GRADE = `
 uniform float uHurt, uFocus, uDead, uFlash, uSpeed;
-void mainUv(inout vec2 uv) { vec2 c = uv - 0.5; uv = 0.5 + c * (1.0 - uSpeed * 0.02 * dot(c, c)); }
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec2 c = uv - 0.5;
   float r = dot(c * vec2(1.15, 1.0), c * vec2(1.15, 1.0));
@@ -16,6 +15,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   col = mix(col, vec3(0.85, 0.1, 0.22), uHurt * smoothstep(0.08, 0.5, r) * 0.7);
   col += vec3(1.0, 0.78, 0.45) * uFlash * 0.55;
   col += vec3(0.3, 0.75, 0.8) * uFocus * smoothstep(0.12, 0.5, r) * 0.35;
+  col += vec3(0.55, 0.62, 0.8) * uSpeed * smoothstep(0.2, 0.6, r) * 0.12;
   outputColor = vec4(col, inputColor.a);
 }`;
 
@@ -71,8 +71,9 @@ export class View {
     const fx: Effect[] = [];
     if (q.bloom) fx.push(new BloomEffect({ intensity: 1.15, luminanceThreshold: 0.72, luminanceSmoothing: 0.3, mipmapBlur: true, radius: 0.72 }));
     fx.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.grade);
-    if (q.smaa) fx.push(new SMAAEffect());
     c.addPass(new EffectPass(this.camera, ...fx));
+    // SMAA samples its input buffer directly, so it needs the finished image of the previous pass.
+    if (q.smaa) c.addPass(new EffectPass(this.camera, new SMAAEffect()));
     return c;
   }
 

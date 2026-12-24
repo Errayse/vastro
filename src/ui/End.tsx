@@ -1,0 +1,32 @@
+import { formatTime } from "@/game/core/util";
+import { DIFFICULTIES, levelFromXp, PLAYER_COLORS } from "@/game/data/meta";
+import type { Game } from "@/game/game";
+import type { UiState } from "@/game/store";
+import { Ember } from "./icons";
+
+export function End({ game, s }: { game: Game; s: UiState }) {
+  const e = s.end;
+  if (!e) return null;
+  const co = !!s.lobby?.code;
+  return (
+    <div className={`end ${e.win ? "end-win" : "end-lose"}`}>
+      <section>
+        <h1>{e.win ? "Рассвет" : "Фонари погасли"}</h1>
+        <p className="lead">{e.win ? "Вастро снова светит. На островах скрипят ставни: кто-то возвращается домой." : "Тишь сомкнулась, но маяки помнят тепло. Трамвай уйдёт снова."}</p>
+        <div className="gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}</em>}</div>
+        <dl className="stats">
+          <div><dt>Время</dt><dd>{formatTime(e.time)}</dd></div>
+          <div><dt>Маяки</dt><dd>{e.beacons}</dd></div>
+          <div><dt>Хозяева</dt><dd>{e.bosses}</dd></div>
+          <div><dt>Острова</dt><dd>{Math.min(e.stage + 1, 3)} из 3</dd></div>
+        </dl>
+        <ul className="crew">{e.names.map((n) => <li key={n.slot}><i style={{ background: `#${(PLAYER_COLORS[n.color] ?? PLAYER_COLORS[0]).toString(16).padStart(6, "0")}` }} /><b>{n.name}</b><span>Погашено: {n.kills}</span></li>)}</ul>
+        <div className="actions">
+          {!co && <button className="primary" onClick={() => game.startSolo(Math.min(game.difficulty, DIFFICULTIES.length - 1))}>Ещё рейс</button>}
+          {co && <button className="primary" onClick={() => game.toLobby()}>На станцию</button>}
+          <button className="secondary" onClick={() => game.toMenu()}>В меню</button>
+        </div>
+      </section>
+    </div>
+  );
+}

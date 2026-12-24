@@ -1,0 +1,92 @@
+import { formatTime } from "@/game/core/util";
+import { BOSS_TITLES, ENEMIES } from "@/game/data/enemies";
+import { SPELLS } from "@/game/data/spells";
+import { ELEMENT_COLOR, WEAPONS } from "@/game/data/weapons";
+import type { Game } from "@/game/game";
+import type { UiState } from "@/game/store";
+import { Icon, Spark } from "./icons";
+
+const css = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
+
+export function Hud({ game, s }: { game: Game; s: UiState }) {
+  const h = s.hud;
+  return (
+    <>
+      {h && (
+        <div className={`hud ${s.modal !== "none" ? "hud-dim" : ""}`}>
+          <div className="hud-tl">
+            <div className="lvl"><b>{h.level}</b><div><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
+            <div className="sparks"><Spark />{h.sparks}</div>
+            {h.picks > 0 && <div className="picks"><kbd>Tab</kbd> Осколки: {h.picks}</div>}
+            <ul className="team">
+              {h.team.map((t) => (
+                <li key={t.slot} className={t.down || t.dead ? "down" : ""}>
+                  <span style={{ color: css(t.color) }}>{t.name}</span>
+                  <div><i style={{ transform: `scaleX(${t.hp})`, background: css(t.color) }} /></div>
+                  {(t.down || t.dead) && <em>{t.dead ? "Погас" : "Гаснет"}</em>}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="hud-top">
+            {h.boss ? (
+              <div className="boss">
+                <b>{ENEMIES[h.boss.type].name}</b><span>{BOSS_TITLES[h.boss.type]}</span>
+                <div><i style={{ transform: `scaleX(${h.boss.hp})` }} /></div>
+              </div>
+            ) : (
+              <div className="beacons" aria-label="Маяки">
+                {h.beacons.map((b, i) => <i key={i} className={b >= 1 ? "lit" : h.active === i ? "hot" : ""} style={{ "--p": b } as React.CSSProperties} />)}
+              </div>
+            )}
+          </div>
+          <div className="hud-tr">
+            <time>{formatTime(h.time)}</time>
+            <p>{h.objective}</p>
+          </div>
+          <div className="hud-bl">
+            <div className="dashes">{Array.from({ length: h.maxDashes }, (_, i) => <i key={i} style={{ "--p": i < h.dashes ? 1 : i === h.dashes ? h.dashFill : 0 } as React.CSSProperties} />)}</div>
+            <div className="hp">
+              <b>{Math.ceil(h.hp)}</b>
+              <div className={h.hp / h.maxHp < 0.3 ? "bar low" : "bar"}>
+                <i style={{ transform: `scaleX(${Math.max(0, h.hp / h.maxHp)})` }} />
+                {h.maxShield > 0 && <u style={{ transform: `scaleX(${h.shield / h.maxShield})` }} />}
+              </div>
+            </div>
+          </div>
+          <div className="hud-br">
+            <div className="spells">
+              {h.spells.map((sp, i) => (
+                <div key={sp.id} className={sp.cd > 0 ? "spell" : "spell ready"} style={{ "--p": sp.cd / Math.max(sp.max, 0.01), color: css(ELEMENT_COLOR[SPELLS[sp.id].element]) } as React.CSSProperties}>
+                  <Icon name={SPELLS[sp.id].glyph} /><kbd>{i ? "E" : "Q"}</kbd>{sp.cd > 0 && <span>{Math.ceil(sp.cd)}</span>}
+                </div>
+              ))}
+              <div className={h.hook >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.hook, color: "#7cf0dc" } as React.CSSProperties}><Icon name="hook" /><kbd>ПКМ</kbd></div>
+            </div>
+            <div className="ammo">
+              <div><span style={{ color: css(WEAPONS[h.weapon].color) }}>{WEAPONS[h.weapon].name}</span><small><kbd>X</kbd> {WEAPONS[h.other].name}</small></div>
+              <b className={h.ammo <= h.mag * 0.25 ? "low" : ""}>{h.reloading > 0 ? <i style={{ transform: `scaleX(${h.reloading})` }} /> : h.ammo}</b><em>/{h.mag}</em>
+            </div>
+          </div>
+          <div className="hud-bottom">
+            {h.prompt && (
+              <div className={h.prompt.bad ? "prompt bad" : "prompt"}>
+                <kbd style={{ "--p": h.prompt.hold } as React.CSSProperties}>F</kbd>{h.prompt.text}
+              </div>
+            )}
+            {h.hint && !h.prompt && <p className="hint">{h.hint}</p>}
+          </div>
+          {h.down && (
+            <div className="downed" role="status">
+              <b>{h.down.dead ? "Фитиль погас" : "Ты гаснешь"}</b>
+              <span>{h.down.dead ? "Вернёшься, когда вспыхнет следующий маяк" : h.down.spare ? `Запасной фитиль загорится через ${Math.ceil(h.down.t)}` : h.team.length ? `Товарищ может вернуть тебе огонь. ${Math.ceil(h.down.t)}` : "Огонь уходит"}</span>
+            </div>
+          )}
+        </div>
+      )}
+      {s.banner && s.modal === "none" && <div key={s.banner.id} className={`banner banner-${s.banner.tone}`}><h2>{s.banner.title}</h2><p>{s.banner.sub}</p></div>}
+      <ul className="toasts" aria-live="polite">{s.toasts.map((t) => <li key={t.id} className={`toast-${t.tone}`}><b>{t.text}</b>{t.sub && <span>{t.sub}</span>}</li>)}</ul>
+      {!s.locked && s.modal === "none" && <button className="relock" onClick={() => game.input.lock()}>Нажми, чтобы продолжить</button>}
+    </>
+  );
+}

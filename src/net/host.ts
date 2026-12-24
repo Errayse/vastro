@@ -1,0 +1,235 @@
+import type { HostNet, HostRoom, NetEvents, Payload, RoomMeta } from "./types";
+import { PeerLink } from "./link";
+import {
+  api,
+  ApiError,
+  parseSignals,
+  SignalOutbox,
+  type HostKey,
+  type SignalItem,
+  type SignalMessage,
+} from "./signaling";
+import { after } from "./timers";
+
+const MAX_PEERS = 3;
+const POLL_NEGOTIATING = 700;
+const POLL_ACCEPTING = 2000;
+/** A full room still needs its heartbeat, but nobody is waiting for an answer. */
+const POLL_FULL = 5000;
+const RECREATE_DELAY = 5000;
+/** Longer than a joiner's own limits, so the joiner gives up first and says why. */
+const NEGOTIATION_LIMIT = 30_000;
+/** Long enough for a refused joiner to read the refusal before its mailbox is deleted. */
+const REFUSAL_LINGER = 5000;
+const NAME_LIMIT = 24;
+
+interface Peer {
+  link: PeerLink | null;
+  outbox: SignalOutbox;
+  joined: boolean;
+  cancelLimit: () => void;
+}
+
+function cleanMeta(meta: RoomMeta): RoomMeta {
+  const name = [...meta.name.replace(/\p{C}/gu, "").trim()].slice(0, NAME_LIMIT).join("").trim();
+  return { ...meta, name: name || "VASTRO", players: Math.min(Math.max(meta.players, 1), MAX_PEERS + 1) };
+}
+
+class Host implements HostNet {
+  private readonly peers = new Map<string, Peer>();
+  private readonly drops = new Set<string>();
+  private pendingMeta: Partial<RoomMeta> = {};
+  private cursor = 0;
+  private closed = false;
+  private polling = false;
+  private cancelPoll = () => {};
+  private readonly onPageHide = () => this.close();
+
+  constructor(
+    private key: HostKey,
+    private meta: RoomMeta,
+    private readonly events: NetEvents,
+  ) {
+    window.addEventListener("pagehide", this.onPageHide);
+    this.schedulePoll(POLL_NEGOTIATING);
+  }
+
+  /** Changes if the server lost the room (long network outage) and it had to be made again. */
+  get code(): string {
+    return this.key.code;
+  }
+
+  send(peerId: string, data: Payload, reliable: boolean): void {
+    const peer = this.peers.get(peerId);
+    if (peer?.joined) peer.link?.send(data, reliable);
+  }
+
+  broadcast(data: Payload, reliable: boolean, except?: string): void {
+    for (const [peerId, peer] of this.peers) {
+      if (peer.joined && peerId !== except) peer.link?.send(data, reliable);
+    }
+  }
+
+  setMeta(meta: Partial<RoomMeta>): void {
+    const next = cleanMeta({ ...this.meta, ...meta });
+    if (next.name !== this.meta.name) this.pendingMeta.name = next.name;
+    if (next.isPublic !== this.meta.isPublic) this.pendingMeta.isPublic = next.isPublic;
+    if (next.players !== this.meta.players) this.pendingMeta.players = next.players;
+    if (next.stage !== this.meta.stage) this.pendingMeta.stage = next.stage;
+    if (next.inRun !== this.meta.inRun) this.pendingMeta.inRun = next.inRun;
+    this.meta = next;
+  }
+
+  kick(peerId: string): void {
+    this.peers.get(peerId)?.link?.close("kicked");
+    this.remove(peerId);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.cancelPoll();
+    window.removeEventListener("pagehide", this.onPageHide);
+    for (const peer of this.peers.values()) {
+      peer.cancelLimit();
+      peer.outbox.stop();
+      peer.link?.close("closed");
+    }
+    this.peers.clear();
+    void api.close(this.key).catch(() => undefined);
+  }
+
+  private schedulePoll(ms: number): void {
+    this.cancelPoll();
+    this.cancelPoll = after(ms, () => void this.poll());
+  }
+
+  private pollDelay(): number {
+    if ([...this.peers.values()].some((peer) => !peer.joined)) return POLL_NEGOTIATING;
+    return this.peers.size >= MAX_PEERS ? POLL_FULL : POLL_ACCEPTING;
+  }
+
+  private async poll(): Promise<void> {
+    if (this.closed || this.polling) return;
+    this.polling = true;
+    const meta = this.pendingMeta;
+    const drop = [...this.drops].slice(0, 16);
+    this.pendingMeta = {};
+    let delay: number | null = null;
+    try {
+      const messages = await api.pollHost(this.key, this.cursor, meta, drop);
+      for (const peerId of drop) this.drops.delete(peerId);
+      for (const message of messages) this.receive(message);
+    } catch (error) {
+      this.pendingMeta = { ...meta, ...this.pendingMeta };
+      if (error instanceof ApiError && error.failure === "gone") delay = await this.recreate();
+    }
+    this.polling = false;
+    if (!this.closed) this.schedulePoll(delay ?? (this.drops.size > 0 ? POLL_NEGOTIATING : this.pollDelay()));
+  }
+
+  /** Connected players do not need the server, so the session goes on under a new code. */
+  private async recreate(): Promise<number> {
+    if (this.closed) return 0;
+    try {
+      const key = await api.create(this.meta);
+      if (this.closed) {
+        void api.close(key).catch(() => undefined);
+        return 0;
+      }
+      this.key = key;
+      this.cursor = 0;
+      this.pendingMeta = {};
+      this.drops.clear();
+      return POLL_NEGOTIATING;
+    } catch {
+      return RECREATE_DELAY;
+    }
+  }
+
+  private receive(message: SignalMessage): void {
+    if (this.closed) return;
+    this.cursor = Math.max(this.cursor, message.id);
+    for (const item of parseSignals(message.body)) this.handle(message.from, item);
+  }
+
+  private handle(peerId: string, item: SignalItem): void {
+    const peer = this.peers.get(peerId);
+    switch (item.t) {
+      case "join":
+        if (!peer) this.admit(peerId);
+        return;
+      case "offer":
+        if (peer && !peer.link) {
+          peer.link = this.createLink(peerId, peer);
+          peer.link.acceptOffer(item.sdp);
+        }
+        return;
+      case "ice":
+        peer?.link?.addCandidate(item.c);
+        return;
+      case "bye":
+        peer?.link?.close("closed");
+        this.remove(peerId);
+        return;
+      case "answer":
+      case "full":
+        return;
+      default: {
+        const unhandled: never = item;
+        return unhandled;
+      }
+    }
+  }
+
+  private admit(peerId: string): void {
+    // Bound to the key of this moment: a recreated room has a different mailbox.
+    const key = this.key;
+    const outbox = new SignalOutbox((body) => api.sendToPeer(key, peerId, body));
+    if (this.peers.size >= MAX_PEERS) {
+      outbox.push({ t: "full" });
+      after(REFUSAL_LINGER, () => this.drops.add(peerId));
+      return;
+    }
+    this.peers.set(peerId, {
+      link: null,
+      outbox,
+      joined: false,
+      cancelLimit: after(NEGOTIATION_LIMIT, () => {
+        this.peers.get(peerId)?.link?.close("closed");
+        this.remove(peerId);
+      }),
+    });
+  }
+
+  private createLink(peerId: string, peer: Peer): PeerLink {
+    return new PeerLink({
+      onSignal: (item) => peer.outbox.push(item),
+      onOpen: () => {
+        peer.joined = true;
+        peer.cancelLimit();
+        this.events.onPeerJoin?.(peerId);
+      },
+      onMessage: (data) => this.events.onMessage(peerId, data),
+      onLost: () => this.remove(peerId),
+    });
+  }
+
+  private remove(peerId: string): void {
+    const peer = this.peers.get(peerId);
+    if (!peer) return;
+    this.peers.delete(peerId);
+    peer.cancelLimit();
+    peer.outbox.stop();
+    this.drops.add(peerId);
+    // Frees the seat on the server now rather than at the next slow poll.
+    if (!this.polling && !this.closed) this.schedulePoll(0);
+    if (peer.joined) this.events.onPeerLeave?.(peerId);
+  }
+}
+
+export const hostRoom: HostRoom = async (meta, events) => {
+  if (typeof RTCPeerConnection === "undefined") throw new Error("Браузер не поддерживает WebRTC.");
+  const clean = cleanMeta(meta);
+  return new Host(await api.create(clean), clean, events);
+};
