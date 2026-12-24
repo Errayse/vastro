@@ -103,7 +103,7 @@ export class Shots {
     };
     for (const f of this.foes) put(f.p, f.r, FOE[f.kind].color);
     for (const s of this.own_) put(s.p, OWN[s.kind].r, OWN[s.kind].color);
-    for (const o of this.g.orbiters()) put(o, 0.3, 0xff8a3c);
+    for (const o of this.g.orbiters()) put(o, 0.14, 0xff8a3c);
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;

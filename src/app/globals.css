@@ -191,3 +191,6 @@ input[type="range"] { accent-color: var(--amber); width: 100%; } output { text-a
   .cards { gap: 0.6rem; } .card { min-height: 0; padding: 1rem 0.7rem; } .card-art { width: 5rem; height: 5rem; } .wares { grid-template-columns: 1fr 1fr; } .modal { overflow: auto; } .modal-pause { flex-direction: column; gap: 1.5rem; } .diff button { grid-template-columns: 1fr auto; } .diff span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .picks, .card, .banner, .toasts li { animation: none; } }
+/* Short windows: the start button stays reachable without scrolling. */
+.menu-lobby .actions { position: sticky; bottom: 0; padding: 0.6rem 0; background: rgb(11 16 32 / 0.92); }
+@media (max-height: 640px) { .menu-col { padding-top: 1.2rem; padding-bottom: 1rem; } .panel { gap: 0.8rem; } .diff button { padding-block: 0.35rem; } .crew li { padding-block: 0.3rem; } }
