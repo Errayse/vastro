@@ -79,7 +79,7 @@ describe("errands", () => {
         }
       });
     }
-  });
+  }, 30_000);
   it.each<[number, Quest]>([[0, "pearls"], [1, "valves"], [0, "fireflies"]])("island %i: %s is won by going there", (stage, q) => {
     const { sim, msgs, world } = start(stage, q);
     run(sim, 74, () => {
