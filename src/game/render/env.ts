@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
+import type { Quest } from "../data/story";
 import { CELL, GRID, HALF, type Islet, type World } from "../world/world";
 import { staticMesh } from "./assets";
 import { shared, stylize } from "./materials";
@@ -18,6 +19,13 @@ export const QUALITY: Record<"low" | "medium" | "high", Quality> = {
   medium: { grass: 0.65, grassDist: 48, shadow: 1024, pixelRatio: 1, bloom: true, smaa: false },
   high: { grass: 1, grassDist: 64, shadow: 2048, pixelRatio: 1.5, bloom: true, smaa: true },
 };
+
+/** What marks the place of an errand before anybody takes it. */
+const QUEST_MODEL: Record<Quest, { model: string; s: number }> = {
+  fireflies: { model: "mushroom", s: 0.8 }, pearls: { model: "shellbig", s: 0.55 }, valves: { model: "valve", s: 1.2 },
+  forge: { model: "forge", s: 1 }, anchors: { model: "anchor", s: 0.5 }, duel: { model: "statue", s: 0.8 },
+};
+const GLOW: Record<string, number> = { lamp: 1.5, tram: 1.5, crystal: 1.5, mushroom: 1.5, boiler: 1.2, clock: 1.2, forge: 1.7, mailbox: 1.3, anchor: 1.6, vent: 1.1, boat: 1, shellbig: 1 };
 
 const TERRAIN_FRAG = `
   float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -258,13 +266,13 @@ export class Environment {
   private propMaterial(name: string, map: THREE.Texture | null) {
     const tree = name.startsWith("tree");
     const m = this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.82, side: tree ? THREE.DoubleSide : THREE.FrontSide }));
-    const glow = name === "lamp" || name === "tram" || name === "crystal" || name === "mushroom" ? 1.5 : tree ? 0.75 : 0.7;
+    const glow = GLOW[name] ?? (tree ? 0.75 : 0.7);
     return stylize(m, { glow, rim: 0.3, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
   }
 
   private buildProps() {
     const groups = new Map<string, typeof this.world.props>();
-    for (const p of this.world.props) groups.set(p.model, [...(groups.get(p.model) ?? []), p]);
+    for (const p of [...this.world.props, ...this.world.vents.map((v) => ({ model: "vent", x: v.x, y: v.y, z: v.z, yaw: v.shift, s: 1.35 }))]) groups.set(p.model, [...(groups.get(p.model) ?? []), p]);
     const M = new THREE.Matrix4();
     const Q = new THREE.Quaternion();
     const E = new THREE.Euler();
@@ -347,7 +355,16 @@ export class Environment {
           this.poiMeshes.set(p.id, make("chest", p.x, p.y, p.z, p.yaw));
           if (p.kind === "nest") this.poiMeshes.get(p.id)?.scale.setScalar(1.45);
           break;
+        case "quest": {
+          if (!p.quest) break;
+          const q = QUEST_MODEL[p.quest];
+          const m = make(q.model, p.x, p.y - 0.05, p.z, p.yaw);
+          m.scale.setScalar(q.s);
+          this.poiMeshes.set(p.id, m);
+          break;
+        }
         case "altar":
+        case "mailbox":
         case "well":
           this.poiMeshes.set(p.id, make(p.kind, p.x, p.y, p.z, p.yaw));
           break;
@@ -386,22 +403,24 @@ export class Environment {
   }
 
   private buildMotes() {
-    const n = 420;
+    const air = this.world.biome.air;
+    const n = Math.round(air.density * (0.4 + 0.6 * this.q.grass));
     const p = new Float32Array(n * 3);
     for (let i = 0; i < p.length; i++) p[i] = Math.random();
     const g = this.track(new THREE.BufferGeometry());
     g.setAttribute("position", new THREE.BufferAttribute(p, 3));
     const m = this.track(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: shared.uTime, uCam: shared.uViewer, uC: { value: new THREE.Color(this.world.biome.mote) } },
-      vertexShader: `uniform float uTime; uniform vec3 uCam; varying float vA;
+      uniforms: { uTime: shared.uTime, uCam: shared.uViewer, uC: { value: new THREE.Color(this.world.biome.mote) }, uAir: { value: new THREE.Vector3(air.x, air.y, air.size) } },
+      vertexShader: `uniform float uTime; uniform vec3 uCam, uAir; varying float vA;
         void main(){ vec3 box = vec3(56.0, 22.0, 56.0);
-          vec3 q = position * box + vec3(sin(uTime * 0.3 + position.y * 40.0), uTime * (0.3 + position.x * 0.4), cos(uTime * 0.25 + position.x * 40.0)) * 1.4;
+          vec3 q = position * box + vec3(sin(uTime * 0.3 + position.y * 40.0), 0.0, cos(uTime * 0.25 + position.x * 40.0)) * 1.4
+            + vec3(uAir.x, uAir.y, uAir.x * 0.4) * uTime * (0.55 + 0.9 * fract(position.x * 7.3 + position.z * 3.1));
           vec3 w = uCam + mod(q - uCam, box) - box * 0.5;
           vec4 mv = viewMatrix * vec4(w, 1.0);
           float tw = 0.5 + 0.5 * sin(uTime * (1.0 + position.z * 2.0) + position.x * 60.0);
           vA = tw * smoothstep(28.0, 12.0, length(mv.xyz)) * smoothstep(0.8, 3.0, -mv.z);
-          gl_PointSize = (26.0 + 34.0 * position.y) / max(-mv.z, 0.5) * 2.0;
+          gl_PointSize = (26.0 + 34.0 * position.y) * uAir.z / max(-mv.z, 0.5) * 2.0;
           gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `uniform vec3 uC; varying float vA;
         void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float a = pow(max(1.0 - d, 0.0), 2.5) * vA; gl_FragColor = vec4(uC * a, a); }`,
@@ -431,6 +450,11 @@ export class Environment {
     if (!m || kind === "beacon") return;
     (m.material as THREE.MeshStandardMaterial).color.setScalar(0.35);
     if (kind === "chest" || kind === "nest") m.rotation.x = -0.12;
+  }
+
+  showPoi(id: number, on: boolean) {
+    const m = this.poiMeshes.get(id);
+    if (m) m.visible = on;
   }
 
   setGate(open: boolean) {

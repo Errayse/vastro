@@ -9,10 +9,11 @@ export interface Model {
 export const PROP_MODELS = [
   "tram", "beacon", "chest", "altar", "well", "tree_a", "tree_b", "tree_c", "mushroom", "rock_a", "rock_b", "arch", "pillar",
   "crystal", "lamp", "gear", "statue", "jumppad",
+  "boat", "shellbig", "boiler", "clock", "face", "hand", "valve", "forge", "vent", "mailbox",
 ] as const;
 export const CHAR_MODELS = [
-  "keeper", "brute", "ringer", "shade", "moth", "mourner", "wick", "mothqueen", "eclipse",
-  "w_revolver", "w_smg", "w_shotgun", "w_rail", "w_launcher", "w_tesla",
+  "keeper", "brute", "ringer", "shade", "moth", "mourner", "wick", "mothqueen", "eclipse", "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor",
+  "w_revolver", "w_smg", "w_shotgun", "w_rail", "w_launcher", "w_tesla", "w_bow", "w_flame", "w_disc", "w_needle",
 ] as const;
 
 const cache = new Map<string, Model>();

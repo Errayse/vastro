@@ -67,7 +67,7 @@ export class Fx {
   private readonly bGeo: THREE.InstancedBufferGeometry;
   private readonly bMat: THREE.ShaderMaterial;
   private readonly shells: { mesh: THREE.Mesh; t: number; dur: number; r0: number; r1: number; hold: boolean }[] = [];
-  private readonly teles: { mesh: THREE.Mesh; t: number; delay: number }[] = [];
+  private readonly teles: { mesh: THREE.Mesh; t: number; delay: number; last: number }[] = [];
   private readonly rings: { mesh: THREE.Mesh; p: V3; r: number; speed: number; max: number }[] = [];
   private readonly lights: { l: THREE.PointLight; t: number; dur: number; i: number }[] = [];
   private readonly shellGeo = new THREE.IcosahedronGeometry(1, 4);
@@ -292,34 +292,61 @@ export class Fx {
     this.shells.push({ mesh, t: 0, dur, r0, r1, hold });
   }
 
-  /** Danger circle that hugs the ground and fills until the hit lands. */
-  telegraph(p: V3, r: number, delay: number, color: number) {
-    const g = new THREE.CircleGeometry(r, 40, 0, TAU);
-    const rings = new THREE.RingGeometry(0.01, r, 32, 6);
-    g.dispose();
-    rings.rotateX(-Math.PI / 2);
-    const a = rings.getAttribute("position");
+  /** Lays a flat shape over the terrain, near the height it was made for. */
+  private drape(g: THREE.BufferGeometry, y0: number) {
+    const a = g.getAttribute("position");
     for (let i = 0; i < a.count; i++) {
-      const x = p.x + a.getX(i);
-      const z = p.z + a.getZ(i);
-      const y = this.world ? this.world.height(x, z) : p.y;
-      a.setXYZ(i, x, (Math.abs(y - p.y) < 4 ? y : p.y) + 0.12, z);
+      const y = this.world ? this.world.height(a.getX(i), a.getZ(i)) : y0;
+      a.setY(i, (Math.abs(y - y0) < 5 ? y : y0) + 0.12);
     }
+    return g;
+  }
+  private danger(g: THREE.BufferGeometry, uniforms: Record<string, THREE.IUniform>, body: string, time: number, last: number) {
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-      side: THREE.DoubleSide,
-      uniforms: { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(p.x, r, p.z) }, uK: { value: 0 } },
-      vertexShader: "varying vec3 vW; void main(){ vW = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: `varying vec3 vW; uniform vec3 uC, uP; uniform float uK;
-        void main(){ float r = length(vW.xz - uP.xz) / uP.y;
-          float edge = smoothstep(0.88, 0.97, r); float fill = smoothstep(uK, uK - 0.06, r) * 0.42; float line = smoothstep(0.05, 0.0, abs(r - uK));
-          float a = edge + fill + line * 0.8 + 0.1; gl_FragColor = vec4(uC * a * 1.2, a); }`,
+      side: THREE.DoubleSide, uniforms: { ...uniforms, uTime: shared.uTime, uK: { value: 0 }, uR: { value: 0 } },
+      vertexShader: "varying vec3 vW; varying vec2 vU; void main(){ vW = position; vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: `varying vec3 vW; varying vec2 vU; uniform vec3 uC, uP; uniform float uK, uR, uTime; ${body}`,
     });
-    const mesh = new THREE.Mesh(rings, m);
+    const mesh = new THREE.Mesh(g, m);
     mesh.renderOrder = 5;
     mesh.frustumCulled = false;
     this.group.add(mesh);
-    this.teles.push({ mesh, t: 0, delay: Math.max(delay, 0.05) });
+    this.teles.push({ mesh, t: 0, delay: Math.max(time, 0.05), last });
+  }
+
+  /** Danger circle that hugs the ground and fills until the hit lands. */
+  telegraph(p: V3, r: number, delay: number, color: number) {
+    const g = this.drape(new THREE.RingGeometry(0.01, r, 32, 6).rotateX(-Math.PI / 2).translate(p.x, 0, p.z), p.y);
+    this.danger(g, { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(p.x, r, p.z) } }, `
+      void main(){ float r = length(vW.xz - uP.xz) / uP.y;
+        float edge = smoothstep(0.88, 0.97, r); float fill = smoothstep(uK, uK - 0.06, r) * 0.42; float line = smoothstep(0.05, 0.0, abs(r - uK));
+        float a = edge + fill + line * 0.8 + 0.1; gl_FragColor = vec4(uC * a * 1.2, a); }`, delay, 0);
+  }
+
+  /** Danger strip: it brightens while it charges, then its front runs from `a` to `b`. */
+  strip(a: V3, b: V3, w: number, delay: number, run: number, color: number) {
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+    const g = new THREE.PlaneGeometry(w * 2, len, 2, Math.max(2, Math.ceil(len / 1.6))).rotateX(Math.PI / 2).rotateY(yaw).translate((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    this.danger(this.drape(g, (a.y + b.y) / 2), { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(len, w, run) } }, `
+      void main(){ float x = abs(vU.x - 0.5) * 2.0; float edge = smoothstep(0.8, 0.95, x);
+        float ch = smoothstep(0.12, 0.0, abs(fract(vU.y * uP.x * 0.28 - uTime * 2.2 + x * 0.35) - 0.5)) * 0.4;
+        float fill = smoothstep(uK, uK - 0.3, x) * 0.32;
+        float gone = uP.z > 0.0 ? smoothstep(uR - 0.02, uR, vU.y) : 1.0 - uR;
+        float front = uP.z > 0.0 ? smoothstep(0.07, 0.0, abs(vU.y - uR)) * step(0.001, uR) * 2.0 : 0.0;
+        float a = (edge * 0.9 + ch + fill + 0.08) * gone + front; gl_FragColor = vec4(uC * a * 1.2, a); }`, delay, Math.max(run, 0.2));
+  }
+
+  /** Burning ground that stays for a while. */
+  pool(p: V3, r: number, dur: number, color: number) {
+    const g = this.drape(new THREE.RingGeometry(0.01, r, 26, 4).rotateX(-Math.PI / 2).translate(p.x, 0, p.z), p.y);
+    this.danger(g, { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(p.x, r, p.z) } }, `
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
+      void main(){ float r = length(vW.xz - uP.xz) / uP.y; float v = n(vW.xz * 1.6 + uTime * vec2(0.7, -0.5)) * n(vW.xz * 3.1 - uTime * vec2(0.4, 0.9)) * 2.2;
+        float a = smoothstep(1.0, 0.55, r + v * 0.25) * (0.25 + v) + smoothstep(0.86, 0.93, r) * smoothstep(1.0, 0.95, r) * 0.5;
+        a *= smoothstep(0.0, 0.08, uK) * smoothstep(1.0, 0.82, uK); gl_FragColor = vec4(mix(uC, vec3(1.0, 0.9, 0.7), v * 0.3) * a * 1.3, a); }`, dur, 0);
   }
 
   ring(p: V3, speed: number, max: number, color: number) {
@@ -425,6 +452,20 @@ export class Fx {
     }
   }
 
+  /** One breath of a flamethrower: puffs that swell and cool on their way. */
+  flame(p: V3, d: V3, reach: number, v: V3) {
+    const s = reach * 2.5;
+    for (let i = 0; i < 3; i++) {
+      const w = 0.13 * s;
+      this.burst(p, {
+        n: 1, color: 0xffe6a0, color2: 0xff6a1e, speed: w, size: 0.22, grow: 5.2, life: 0.46, drag: 0.9, shape: SHAPE.puff,
+        dir: { x: d.x * s * (0.8 + Math.random() * 0.4) + v.x, y: d.y * s + v.y * 0.5 + 0.6, z: d.z * s * (0.8 + Math.random() * 0.4) + v.z },
+      });
+    }
+    this.burst(p, { n: 2, color: 0xffffff, color2: 0xffa040, speed: 3, size: 0.07, life: 0.6, gravity: -3, dir: { x: d.x * s * 0.8, y: d.y * s * 0.8, z: d.z * s * 0.8 } });
+    this.light({ x: p.x + d.x * 4, y: p.y + d.y * 4 + 0.5, z: p.z + d.z * 4 }, 0xff8a3c, 34, 0.12);
+  }
+
   /** Expanding dust and light at the feet: landings and ground slams. */
   slam(p: V3, r: number, color: number) {
     this.explosion({ x: p.x, y: p.y + 0.4, z: p.z }, r, color, 0xfff2c8, "fire");
@@ -494,8 +535,10 @@ export class Fx {
     });
     this.sweep(this.teles, (s) => {
       s.t += dt;
-      (s.mesh.material as THREE.ShaderMaterial).uniforms.uK.value = Math.min(1, s.t / s.delay);
-      if (s.t < s.delay) return true;
+      const u = (s.mesh.material as THREE.ShaderMaterial).uniforms;
+      u.uK.value = Math.min(1, s.t / s.delay);
+      u.uR.value = s.last ? Math.max(0, (s.t - s.delay) / s.last) : 0;
+      if (s.t < s.delay + s.last) return true;
       s.mesh.geometry.dispose();
       return false;
     });
@@ -523,7 +566,10 @@ export class Fx {
     this.life.fill(0);
     for (let k = 0; k < MAX; k++) this.dat[k * 4] = 0;
     this.sweep(this.shells, () => false);
-    this.sweep(this.teles, () => false);
+    this.sweep(this.teles, (s) => {
+      s.mesh.geometry.dispose();
+      return false;
+    });
     this.sweep(this.rings, () => false);
     this.ripples.length = 0;
     this.decals.clear();

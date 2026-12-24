@@ -6,9 +6,9 @@ import { ENEMIES, ENEMY_IDS, type EnemyId } from "../data/enemies";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
 import { model, staticMesh } from "./assets";
-import { stylize } from "./materials";
+import { shared, stylize } from "./materials";
 
-const SKINNED: readonly EnemyId[] = ["brute", "ringer"];
+const SKINNED: readonly EnemyId[] = ["brute", "ringer", "duelist"];
 const CAP = 64;
 
 /** An enemy as this client sees it: interpolated between snapshots. */
@@ -21,6 +21,8 @@ export interface EnemyView extends EnemySnap {
   stateT: number;
   prevState: number;
   hop: number;
+  /** Turns made by a rolling wheel. */
+  spin: number;
 }
 
 export function weakPoint(e: EnemyView): V3 & { r: number } {
@@ -43,7 +45,7 @@ interface Rig {
   uFx: { value: THREE.Vector4 };
 }
 
-function makeRig(name: string, glow: number, scale: number, shadow: boolean): Rig {
+function makeRig(name: string, glow: number, scale: number, shadow: boolean, tint = 0xffffff): Rig {
   const src = model(name);
   const root = new THREE.Group();
   const inner = cloneSkinned(src.scene);
@@ -53,7 +55,7 @@ function makeRig(name: string, glow: number, scale: number, shadow: boolean): Ri
   inner.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const base = o.material as THREE.MeshStandardMaterial;
-    o.material = stylize(new THREE.MeshStandardMaterial({ map: base.map, roughness: 0.7 }), { glow, rim: 0.7, fx: { uFx } });
+    o.material = stylize(new THREE.MeshStandardMaterial({ map: base.map, roughness: 0.7, color: tint }), { glow, rim: 0.7, fx: { uFx } });
     o.castShadow = shadow;
     o.frustumCulled = false;
   });
@@ -82,6 +84,8 @@ export class Enemies {
   private readonly swarms = new Map<EnemyId, Swarm>();
   private readonly rigs = new Map<number, Rig>();
   private readonly pool = new Map<EnemyId, Rig[]>();
+  /** Veils around those a weaver or their own rank protects. */
+  private readonly veils: THREE.InstancedMesh;
   private readonly corpses: { rig: Rig; type: EnemyId; t: number }[] = [];
   private readonly M = new THREE.Matrix4();
   private readonly P = new THREE.Vector3();
@@ -90,6 +94,17 @@ export class Enemies {
   private readonly E = new THREE.Euler(0, 0, 0, "YXZ");
 
   constructor(scene: THREE.Scene, private readonly shadow: boolean) {
+    this.veils = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 3), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: shared.uTime },
+      vertexShader: `varying float vF; varying vec3 vP; void main(){ vP = position; vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vF = 1.0 - abs(dot(normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * normal), normalize(mv.xyz))); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying float vF; varying vec3 vP; uniform float uTime;
+        void main(){ float w = smoothstep(0.86, 1.0, sin(vP.y * 11.0 + vP.x * 5.0 + uTime * 1.6)) + smoothstep(0.86, 1.0, sin(vP.x * 9.0 - vP.z * 8.0 - uTime * 1.2));
+          float a = pow(vF, 2.6) * 0.9 + w * 0.16; gl_FragColor = vec4(vec3(0.72, 0.52, 1.0) * a, a); }`,
+    }), CAP);
+    this.veils.frustumCulled = false;
+    this.veils.count = 0;
+    this.group.add(this.veils);
     for (const id of ENEMY_IDS) {
       if (SKINNED.includes(id)) continue;
       const { geometry, map } = staticMesh(id);
@@ -103,7 +118,7 @@ export class Enemies {
       geometry.setAttribute("iMove", move);
       const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.7, side: THREE.DoubleSide }), {
         instanced: true, glow: ENEMIES[id].boss ? 1.6 : 1.9, rim: 0.9,
-        flap: id === "moth" || id === "mothqueen" ? size.x / 2 : undefined, legs: id === "shade" ? size.y * 0.45 : undefined,
+        flap: id === "moth" || id === "mothqueen" ? size.x / 2 : undefined, legs: id === "shade" ? size.y * 0.45 : id === "crab" ? size.y * 0.42 : id === "gunner" ? size.y * 0.5 : undefined,
       });
       const mesh = new THREE.InstancedMesh(geometry, mat, cap);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -121,7 +136,7 @@ export class Enemies {
     for (const s of list) {
       const v = this.views.get(s.id);
       if (!v || v.type !== s.type) {
-        this.views.set(s.id, { ...s, flash: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6 });
+        this.views.set(s.id, { ...s, flash: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0 });
         continue;
       }
       if (v.state !== s.state) v.stateT = 0;
@@ -155,7 +170,7 @@ export class Enemies {
   private rigFor(v: EnemyView): Rig {
     let r = this.rigs.get(v.id);
     if (r) return r;
-    r = this.pool.get(v.type)?.pop() ?? makeRig(v.type, 1.6, 1, this.shadow);
+    r = this.pool.get(v.type)?.pop() ?? (v.type === "duelist" ? makeRig("keeper", 1.1, 1, this.shadow, 0x54459a) : makeRig(v.type, 1.6, 1, this.shadow));
     r.root.visible = true;
     r.root.rotation.set(0, 0, 0);
     this.group.add(r.root);
@@ -165,6 +180,7 @@ export class Enemies {
 
   update(dt: number) {
     for (const s of this.swarms.values()) s.n = 0;
+    let veils = 0;
     for (const v of this.views.values()) {
       v.age += dt;
       v.stateT += dt;
@@ -174,7 +190,13 @@ export class Enemies {
       const grow = 1 - (1 - born) ** 3;
       const moving = clamp01(v.speed * 12);
       const frozen = v.state === ES.frozen ? 1 : v.status & SF.chill ? 0.4 : 0;
-      const burn = v.status & SF.burn ? 1 : 0;
+      const burn = v.status & (SF.burn | SF.blaze) ? 1 : 0;
+      if (v.status & SF.ward && veils < CAP) {
+        const d = ENEMIES[v.type];
+        const r = Math.max(d.r, d.h * 0.5) * elite * 1.25 * grow;
+        this.M.makeScale(r, r, r).setPosition(v.x, d.flying ? v.y : v.y + d.h * 0.5 * elite, v.z);
+        this.veils.setMatrixAt(veils++, this.M);
+      }
       if (SKINNED.includes(v.type)) {
         const r = this.rigFor(v);
         r.root.position.set(v.x, v.y - (1 - grow) * 3, v.z);
@@ -195,6 +217,8 @@ export class Enemies {
       s.fx.setXYZW(i, v.flash, frozen, burn + (v.status & SF.elite ? 0.5 : 0), (v.id * 0.37) % 1);
       s.move.setX(i, v.state === ES.frozen ? 0 : moving);
     }
+    this.veils.count = veils;
+    this.veils.instanceMatrix.needsUpdate = true;
     for (const s of this.swarms.values()) {
       s.mesh.count = s.n;
       s.mesh.instanceMatrix.needsUpdate = s.fx.needsUpdate = s.move.needsUpdate = true;
@@ -269,6 +293,67 @@ export class Enemies {
         roll = t * (v.state === ES.slam ? 1.6 : 0.15);
         sx = sy = v.state === ES.roar ? 1 + Math.sin(v.stateT * 16) * 0.035 : 1;
         break;
+      case "crab":
+        if (v.state === ES.wind) {
+          pitch = -0.16;
+          sy = 0.9;
+          roll = Math.sin(v.stateT * 55) * 0.05;
+        } else if (v.state === ES.roll) {
+          pitch = 0.24;
+          y += Math.abs(Math.sin(t * 26)) * 0.1;
+        } else if (v.state === ES.stun) {
+          pitch = -0.32;
+          roll = Math.sin(t * 7) * 0.14;
+        } else if (v.state === ES.attack) pitch = lerp(-0.4, 0.3, clamp01((v.stateT - 0.3) * 6));
+        else {
+          y += Math.abs(Math.sin(t * 11)) * 0.07 * moving;
+          roll = Math.sin(t * 11) * 0.07 * moving;
+        }
+        break;
+      case "jelly": {
+        const b = Math.sin(t * 2.6);
+        sy = 1 + 0.13 * b;
+        sx = 1 - 0.09 * b;
+        roll = Math.sin(t * 0.9) * 0.12;
+        if (v.state === ES.cast) v.flash = Math.max(v.flash, 0.55 * clamp01(v.stateT * 1.6));
+        break;
+      }
+      case "cog": {
+        const fast = v.state === ES.roll ? 25 : v.state === ES.wind ? 34 * clamp01(v.stateT * 1.6) : v.state === ES.stun ? 3 : 7 * moving;
+        v.spin += (v.state === ES.wind ? -fast : fast) * dt;
+        y += 0.95 * (v.status & SF.elite ? 1.3 : 1);
+        roll = v.state === ES.stun ? 0.5 + Math.sin(t * 9) * 0.1 : Math.sin(t * 3) * 0.08;
+        if (v.state === ES.wind) roll += Math.sin(v.stateT * 70) * 0.04;
+        break;
+      }
+      case "gunner":
+        if (v.state === ES.wind) sy = 0.94;
+        else if (v.state === ES.attack) pitch = v.stateT > 0.42 ? -0.3 * clamp01(1 - (v.stateT - 0.42) * 3) : 0;
+        else {
+          y += Math.abs(Math.sin(t * 8)) * 0.18 * moving;
+          pitch = 0.14 * moving;
+        }
+        break;
+      case "doll":
+        // No idle motion at all: a statue until it is not.
+        roll = Math.sin(v.id * 3.7) * 0.09;
+        pitch = Math.sin(v.id * 1.9) * 0.07;
+        if (v.state === ES.wind) {
+          roll += Math.sin(v.stateT * 80) * 0.14;
+          sy = 1.08;
+        } else if (v.state === ES.leap) pitch = 0.6;
+        else if (v.state === ES.move) roll += Math.round(Math.sin(t * 17)) * 0.16;
+        break;
+      case "weaver":
+        y += Math.sin(t * 1.9) * 0.22;
+        roll = Math.sin(t * 1.3) * 0.16;
+        pitch = v.state === ES.cast ? -0.35 * clamp01(v.stateT * 3) : 0.12;
+        if (v.state === ES.cast) v.flash = Math.max(v.flash, 0.4 * clamp01(v.stateT * 1.5));
+        break;
+      case "anchor":
+        roll = Math.sin(t * 0.8) * 0.04 + v.flash * 0.05;
+        break;
+      case "duelist":
       case "brute":
       case "ringer":
         break;
@@ -279,7 +364,7 @@ export class Enemies {
     }
     v.lean = damp(v.lean, pitch, 14, dt);
     this.P.set(v.x, y, v.z);
-    this.Q.setFromEuler(this.E.set(v.lean, v.yaw, roll));
+    this.Q.setFromEuler(this.E.set(v.type === "cog" ? v.spin : v.lean, v.yaw, roll));
     this.S.set(sx, sy, sx);
   }
 
@@ -291,6 +376,14 @@ export class Enemies {
       else if (v.state === ES.leap) once("attack", dur("attack") / 2.2);
       else if (v.state === ES.idle || v.state === ES.spawn) play(r, "idle");
       else play(r, v.speed > 0.12 ? "run" : "walk", { speed: 1.15 });
+      return;
+    }
+    if (v.type === "duelist") {
+      if (v.state === ES.roar || v.state === ES.spawn) once("cheer", 1);
+      else if (v.state === ES.cast) play(r, "shoot", { speed: 1.4 });
+      else if (v.state === ES.leap) once("jump", 1.2);
+      else if (v.state === ES.wind || v.state === ES.stun) play(r, "idle");
+      else play(r, v.speed > 0.03 || v.state === ES.roll ? "run" : "idle", { speed: v.state === ES.roll ? 2.4 : 1.25 });
       return;
     }
     switch (v.state) {
@@ -317,6 +410,9 @@ export class Enemies {
   dispose(scene: THREE.Scene) {
     this.clear();
     scene.remove(this.group);
+    this.veils.geometry.dispose();
+    (this.veils.material as THREE.Material).dispose();
+    this.veils.dispose();
     for (const s of this.swarms.values()) {
       s.mesh.geometry.dispose();
       (s.mesh.material as THREE.Material).dispose();
