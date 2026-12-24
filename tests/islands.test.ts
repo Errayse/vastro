@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ENEMIES, type EnemyId } from "../src/game/data/enemies";
-import { ISLAND_QUESTS, LETTERS, LINES, type Quest } from "../src/game/data/story";
+import { ISLAND_QUESTS, LETTERS, QUESTS, SCENES, type Moment, type Quest } from "../src/game/data/story";
+import { fitting } from "../src/game/story";
+import { CLASS_IDS } from "../src/game/data/classes";
 import { HostSim } from "../src/game/sim/host";
 import { parseHostMsg } from "../src/game/sim/parse";
 import { ES, PF, type HostMsg, type PlayerState } from "../src/game/sim/protocol";
@@ -147,7 +149,25 @@ describe("island powers", () => {
 describe("story", () => {
   it("has three letters for every island and unique names for all recordings", () => {
     for (const i of [0, 1, 2]) expect(LETTERS.filter((l) => l.island === i)).toHaveLength(3);
-    const ids = [...LINES, ...LETTERS].map((l) => l.id);
+    const ids = [...SCENES.flatMap((s) => s.lines.map((_, i) => `${s.id}_${i}`)), ...LETTERS.map((l) => l.id)];
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("has something to say at every moment for every class on every island", () => {
+    const moments: Moment[] = ["run", "arrive", "power", "beacon", "beacons", "boss", "mateDown", "lowHp", "ack", "questDone", "questFail", "letter", "calm", "pick", "win", "lose"];
+    for (const cls of CLASS_IDS) {
+      for (const island of [0, 1, 2]) {
+        for (const on of moments) expect(fitting(on, { island, crew: [cls] }).length, `${on} ${cls} ${island}`).toBeGreaterThan(0);
+        for (const quest of QUESTS) expect(fitting("quest", { island, quest, crew: [cls] })).toHaveLength(1);
+      }
+    }
+  });
+
+  it("lets a hero speak only when he is in the crew", () => {
+    const heroes: readonly string[] = CLASS_IDS;
+    for (const s of SCENES) {
+      const present: readonly string[] = s.duo ?? (s.cls ? [s.cls] : []);
+      for (const [who] of s.lines) if (heroes.includes(who)) expect(present, s.id).toContain(who);
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { CLASS_IDS, isClass, type ClassId } from "./classes";
+import { CLASS_IDS, CLASSES, isClass, type ClassId, type Kit } from "./classes";
 import type { SpellId } from "./spells";
 import type { Upgrades } from "./tree";
 import type { WeaponId } from "./weapons";
@@ -28,7 +28,8 @@ export interface Profile {
   upgrades: Upgrades;
   weapons: WeaponId[];
   spells: SpellId[];
-  loadout: { w: [WeaponId, WeaponId]; s: [SpellId, SpellId] };
+  /** What each class takes along; a missing one starts with its own kit. */
+  kits: Partial<Record<ClassId, Kit>>;
   mastery: Partial<Record<WeaponId, number>>;
   maxDifficulty: number;
   stats: { runs: number; wins: number; kills: number; bosses: number; bestTime: number };
@@ -44,8 +45,8 @@ const NAMES = ["Фитиль", "Искра", "Копоть", "Заря", "Луч
 const any = (n: number) => Math.floor(Math.random() * n);
 /** A random name and flame, so a fresh crew can tell each other apart without any setup. */
 export const defaultProfile = (): Profile => ({
-  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, weapons: ["revolver", "smg"], spells: ["fire", "frost"],
-  loadout: { w: ["revolver", "smg"], s: ["fire", "frost"] }, mastery: {}, maxDifficulty: 1,
+  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, weapons: [], spells: ["fire", "frost"],
+  kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
   settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
   heard: [], letters: [],
@@ -56,6 +57,21 @@ export const xpForLevel = (lvl: number) => 60 * (lvl - 1) ** 2;
 /** Kills with a weapon raise its mastery, up to +20% damage at level 10. */
 export const masteryLevel = (kills: number) => Math.min(10, Math.floor(Math.sqrt(kills / 15)));
 
+export const kitOf = (p: Profile): Kit => p.kits[p.cls] ?? CLASSES[p.cls].kit;
+export const isNative = (cls: ClassId, id: WeaponId) => CLASSES[cls].kit.w.includes(id);
+export const ownsWeapon = (p: Profile, id: WeaponId) => p.weapons.includes(id) || isNative(p.cls, id);
+export const ownsSpell = (p: Profile, id: SpellId) => p.spells.includes(id) || CLASSES[p.cls].kit.s.includes(id);
+
+/** Until 1.2 all classes shared one loadout. What the player had chosen himself stays with the class he played. */
+function inherited(cls: ClassId, old?: Kit): Profile["kits"] {
+  if (!old?.w || !old.s) return {};
+  const own = CLASSES[cls].kit;
+  return { [cls]: {
+    w: old.w.includes("revolver") && old.w.includes("smg") ? own.w : old.w,
+    s: old.s.includes("fire") && old.s.includes("frost") ? own.s : old.s,
+  } };
+}
+
 const KEY = "vastro.profile";
 export function loadProfile(): Profile {
   const base = defaultProfile();
@@ -65,14 +81,14 @@ export function loadProfile(): Profile {
       saveProfile(base);
       return base;
     }
-    const p = JSON.parse(raw) as Partial<Profile>;
+    const { loadout, ...p } = JSON.parse(raw) as Partial<Profile> & { loadout?: Kit };
     if (p.v !== 1) return base;
+    const cls = isClass(p.cls) ? p.cls : base.cls;
     return {
-      ...base, ...p,
-      cls: isClass(p.cls) ? p.cls : base.cls,
+      ...base, ...p, cls,
+      kits: p.kits ?? inherited(cls, loadout),
       stats: { ...base.stats, ...p.stats },
       settings: { ...base.settings, ...p.settings },
-      loadout: { ...base.loadout, ...p.loadout },
     };
   } catch {
     return base;

@@ -3,6 +3,7 @@ import { DIFFICULTIES, levelFromXp, PLAYER_COLORS } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Speech } from "./Hud";
+import { Face, hex } from "./art";
 import { Ember } from "./icons";
 
 export function End({ game, s }: { game: Game; s: UiState }) {
@@ -14,7 +15,7 @@ export function End({ game, s }: { game: Game; s: UiState }) {
       <section>
         <h1>{e.win ? "Рассвет" : "Фонари погасли"}</h1>
         <p className="lead">{e.win ? "Крышка сорвана, и Вастро проснулась. Она проживёт недолго для звезды, зато светит по-настоящему. На островах скрипят ставни: кто-то возвращается домой." : "Тишь сомкнулась, но маяки помнят тепло. Трамвай уйдёт снова."}</p>
-        <div className="gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}</em>}</div>
+        <div className="plate gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}</em>}</div>
         <dl className="stats">
           <div><dt>Время</dt><dd>{formatTime(e.time)}</dd></div>
           <div><dt>Маяки</dt><dd>{e.beacons}</dd></div>
@@ -22,7 +23,7 @@ export function End({ game, s }: { game: Game; s: UiState }) {
           <div><dt>Поручения</dt><dd>{e.quests}</dd></div>
           <div><dt>Острова</dt><dd>{Math.min(e.stage + 1, 3)} из 3</dd></div>
         </dl>
-        <ul className="crew">{e.names.map((n) => <li key={n.slot}><i style={{ background: `#${(PLAYER_COLORS[n.color] ?? PLAYER_COLORS[0]).toString(16).padStart(6, "0")}` }} /><b>{n.name}</b><span>Погашено: {n.kills}</span></li>)}</ul>
+        <ul className="crew">{e.names.map((n) => <li key={n.slot}><Face who={s.lobby?.players.find((p) => p.slot === n.slot)?.cls ?? game.profile.cls} /><b style={{ color: hex(PLAYER_COLORS[n.color] ?? PLAYER_COLORS[0]) }}>{n.name}</b><span>Погашено: {n.kills}</span></li>)}</ul>
         <div className="actions">
           {!co && <button className="primary" onClick={() => game.startSolo(Math.min(game.difficulty, DIFFICULTIES.length - 1))}>Ещё рейс</button>}
           {co && <button className="primary" onClick={() => game.toLobby()}>На станцию</button>}

@@ -108,5 +108,57 @@
     "tris": 2918,
     "kb": 162,
     "notes": "0.8 m, prongs -Z, grip -Y, origin at centre"
+  },
+  "c_gunner": {
+    "clips": {
+      "idle": 1.87,
+      "run": 0.7,
+      "shoot": 1.25,
+      "jump": 1.87,
+      "down": 2.97,
+      "cheer": 2.97
+    },
+    "tris": 7182,
+    "kb": 664,
+    "notes": "player class gunner, 1.85 m to the hat crown (match flame to 1.99 m); shoot aims both hands along +Z; faces +Z, origin at feet; mixamorig skeleton (28 joints); clip set as keeper, height is baked in (use scale 1)"
+  },
+  "c_runner": {
+    "clips": {
+      "idle": 1.83,
+      "run": 0.47,
+      "shoot": 1.25,
+      "jump": 1.87,
+      "down": 2.97,
+      "cheer": 2.97
+    },
+    "tris": 7279,
+    "kb": 669,
+    "notes": "player class runner, 1.6 m, brass sprint blades instead of feet; scarf tails are rigid to the chest; faces +Z, origin at feet; mixamorig skeleton (28 joints); clip set as keeper, height is baked in (use scale 1)"
+  },
+  "c_stoker": {
+    "clips": {
+      "idle": 1.87,
+      "run": 0.8,
+      "shoot": 1.25,
+      "jump": 1.87,
+      "down": 2.97,
+      "cheer": 2.97
+    },
+    "tris": 7403,
+    "kb": 644,
+    "notes": "player class stoker, 2.05 m with the pipes, 2.1 m wide in bind pose; apron dips 0.2 m below y=0 in down; faces +Z, origin at feet; mixamorig skeleton (28 joints); clip set as keeper, height is baked in (use scale 1)"
+  },
+  "c_stargazer": {
+    "clips": {
+      "idle": 2,
+      "run": 0.7,
+      "shoot": 1.25,
+      "jump": 1.87,
+      "down": 2.97,
+      "cheer": 2.97
+    },
+    "tris": 6828,
+    "kb": 618,
+    "notes": "player class stargazer, 1.95 m with the astrolabe ring; split robe follows the legs; faces +Z, origin at feet; mixamorig skeleton (28 joints); clip set as keeper, height is baked in (use scale 1)"
   }
 }

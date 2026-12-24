@@ -182,16 +182,22 @@ export class AudioSys {
     this.voiceBus.gain.setTargetAtTime(v.voice, t, 0.05);
   }
 
-  /** Plays a recorded line and answers with its length; zero when there is no recording or no sound yet. */
-  async voice(id: string, who: Speaker): Promise<number> {
+  loadVoice(id: string): Promise<AudioBuffer | null> {
     const { ctx } = this;
-    if (!ctx) return 0;
+    if (!ctx) return Promise.resolve(null);
     let got = this.lines.get(id);
     if (!got) {
       got = fetch(`/audio/voice/${id}.mp3`).then(async (r) => (r.ok ? ctx.decodeAudioData(await r.arrayBuffer()) : null)).catch(() => null);
       this.lines.set(id, got);
     }
-    const buf = await got;
+    return got;
+  }
+
+  /** Plays a recorded line and answers with its length; zero when there is no recording or no sound yet. */
+  async voice(id: string, who: Speaker): Promise<number> {
+    const { ctx } = this;
+    if (!ctx) return 0;
+    const buf = await this.loadVoice(id);
     if (!buf) return 0;
     this.hush();
     const src = ctx.createBufferSource();

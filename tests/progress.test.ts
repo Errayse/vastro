@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { makeRng } from "../src/game/core/util";
-import { CLASS_IDS } from "../src/game/data/classes";
-import { loadProfile } from "../src/game/data/meta";
+import { CLASS_IDS, CLASSES } from "../src/game/data/classes";
+import { kitOf, loadProfile, ownsSpell, ownsWeapon } from "../src/game/data/meta";
 import { baseStats, PERKS, rollPerks, rollStyles, STYLES, type Build, type Stats } from "../src/game/data/perks";
 import { isOpen, NEED, spentOn, UPGRADE_BY_ID, UPGRADES, type Upgrades } from "../src/game/data/tree";
 
@@ -26,7 +26,10 @@ describe("saved progress", () => {
     };
     disk["vastro.profile"] = JSON.stringify(old);
     const p = loadProfile();
-    expect(p).toMatchObject(old);
+    const { loadout, ...rest } = old;
+    expect(p).toMatchObject(rest);
+    // The pair he had put together stays with him; spells he never touched give way to those of the class.
+    expect(kitOf(p)).toEqual({ w: loadout.w, s: CLASSES[p.cls].kit.s });
     expect(CLASS_IDS).toContain(p.cls);
     expect(p.settings.voice).toBe(1);
     expect(p.letters).toEqual([]);
@@ -34,6 +37,17 @@ describe("saved progress", () => {
     // Bought deep in the tree without its new parent: still owned, still growing.
     expect(isOpen(UPGRADE_BY_ID.get("spare")!, p.upgrades)).toBe(true);
     expect(isOpen(UPGRADE_BY_ID.get("dash")!, p.upgrades)).toBe(true);
+  });
+
+  it("gives every class weapons no other class starts with", () => {
+    const p = loadProfile();
+    const all = CLASS_IDS.flatMap((cls) => {
+      p.cls = cls;
+      const kit = kitOf(p);
+      expect(kit.w.every((id) => ownsWeapon(p, id)) && kit.s.every((id) => ownsSpell(p, id))).toBe(true);
+      return kit.w;
+    });
+    expect(new Set(all).size).toBe(all.length);
   });
 
   it("survives a broken save and an unknown class", () => {
