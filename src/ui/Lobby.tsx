@@ -78,12 +78,14 @@ function Invites({ s, lobby }: { s: UiState; lobby: NonNullable<UiState["lobby"]
   }
   if (!lobby.isHost || !s.crew) return <div className="invites"><Invite label="Код отряда" code={lobby.code} /></div>;
   const { codes, internet } = s.crew;
+  const offline = !codes.lan && !codes.internet && codes.other.length === 0;
   return (
     <div className="invites">
       {codes.internet && <Invite label="Для друзей из интернета" code={codes.internet} />}
       {codes.lan && <Invite label="Для твоей сети" code={codes.lan} />}
       {codes.other.map((o) => <Invite key={o.code} label={`Через ${o.network}`} code={o.code} />)}
-      {INTERNET[internet] && <p className="muted" role="status">{INTERNET[internet]}</p>}
+      {offline && <p className="muted" role="status">Компьютер не подключён к сети, позвать друзей пока нельзя.</p>}
+      {!offline && INTERNET[internet] && <p className="muted" role="status">{INTERNET[internet]}</p>}
     </div>
   );
 }

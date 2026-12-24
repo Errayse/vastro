@@ -29,7 +29,7 @@ export function Crew({ game, s, back }: { game: Game; s: UiState; back: () => vo
               <button role="radio" aria-checked={site} onClick={() => setSite(true)}>Через сайт</button>
             </div>
           )}
-          <p className="muted">{site ? "Друзья войдут по короткому коду или по ссылке из браузера." : "Отряд живёт на этом компьютере. Друзья в одной сети увидят его в списке, остальным отправь код."}</p>
+          <p className="muted">{site ? "Друзья войдут по короткому коду или по ссылке из браузера." : "Отряд живёт на этом компьютере. Друзья в одной сети увидят его в списке, остальным отправь код. Если Windows спросит про доступ к сети, разреши, иначе никто не войдёт."}</p>
           <label className="check"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Показывать в списке отрядов</label>
           <button className="primary" disabled={busy} onClick={() => void game.createRoom(open, site ? "site" : "pc")}>{s.busy || "Создать отряд"}</button>
         </section>

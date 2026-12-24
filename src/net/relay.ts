@@ -1,4 +1,4 @@
-import { relayApi, ApiError, type RelayKey } from "./signaling";
+import { relayApi, ApiError, SITE_API, type RelayKey } from "./signaling";
 import { after } from "./timers";
 import type { Payload } from "./types";
 
@@ -25,6 +25,8 @@ interface Outgoing {
 
 /** The hosting allows about 1000 requests a minute from one address, which two players at home share. */
 const SEND_EVERY = 115;
+/** A crew's own PC has no such limit, so every snapshot (20 a second) goes out on time. */
+const CREW_SEND_EVERY = 40;
 const SLOWEST = 420;
 const GATHER = 15;
 const MAX_IN_FLIGHT = 4;
@@ -95,7 +97,7 @@ export class Relay {
   private cursor = 0;
   private inFlight = 0;
   private lastSend = 0;
-  private pace = SEND_EVERY;
+  private pace: number;
   private pausedUntil = 0;
   private armed = false;
   private stream = true;
@@ -106,7 +108,9 @@ export class Relay {
   private abort: AbortController | null = null;
   private cancelRotate = () => {};
 
-  constructor(private readonly key: RelayKey, private readonly events: RelayEvents) {}
+  constructor(private readonly key: RelayKey, private readonly events: RelayEvents) {
+    this.pace = key.api === SITE_API ? SEND_EVERY : CREW_SEND_EVERY;
+  }
 
   port(peer: string): RelayPort {
     return {
