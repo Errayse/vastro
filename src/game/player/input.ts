@@ -17,6 +17,7 @@ export class Input {
   locked = false;
   onLock: (locked: boolean) => void = () => {};
   onEscape: () => void = () => {};
+  onLockFailed: () => void = () => {};
   private readonly off: (() => void)[] = [];
 
   constructor(private readonly el: HTMLElement) {
@@ -90,7 +91,7 @@ export class Input {
     if (this.locked) return;
     // Raw input when the browser has it, normal lock otherwise.
     const p = this.el.requestPointerLock({ unadjustedMovement: true }) as Promise<void> | undefined;
-    p?.catch(() => (this.el.requestPointerLock() as Promise<void> | undefined)?.catch(() => {}));
+    p?.catch(() => (this.el.requestPointerLock() as Promise<void> | undefined)?.catch(() => this.onLockFailed()));
   }
   unlock() {
     if (document.pointerLockElement) document.exitPointerLock();

@@ -144,6 +144,10 @@ export class Game {
       this.store.set({ locked });
       if (!locked && this.playing && this.store.state.modal === "none" && !document.hidden) this.setModal("pause");
     };
+    this.input.onLockFailed = () => {
+      // On its own page a refusal is only the short pause browsers impose after Esc.
+      if (window.self !== window.top) this.toast("Это окно не отдаёт мышь игре", "info", "Открой игру в отдельной вкладке");
+    };
     this.input.onEscape = () => {
       if (this.playing && this.store.state.modal !== "none") this.resume();
     };
