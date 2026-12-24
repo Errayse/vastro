@@ -20,6 +20,8 @@ const CODE_LENGTH = 5;
 const PEER_ID_LENGTH = 10;
 export const HOST = "host";
 export const ALIVE = "heartbeat_at > now() - interval '20 seconds'";
+/** A host that was offline for longer than `ALIVE` gets its room back with the same seats and keys. */
+const KEPT = "heartbeat_at > now() - interval '10 minutes'";
 const FRESH = "created_at > now() - interval '60 seconds'";
 
 export type RoomErrorCode =
@@ -204,7 +206,7 @@ export async function purgeExpired(): Promise<void> {
   await sql(
     `with dead as (
        delete from rooms where code in (
-         select code from rooms where not (${ALIVE}) limit 200 for update skip locked)
+         select code from rooms where not (${KEPT}) limit 200 for update skip locked)
      ), hits as (
        delete from rate_hits where (bucket, window_start) in (
          select bucket, window_start from rate_hits
@@ -352,7 +354,7 @@ export async function pollAsHost({ code, token, cursor, meta, drop }: HostPoll):
          name = coalesce($4::text, name), is_public = coalesce($5::boolean, is_public),
          players = coalesce($6::smallint, players), stage = coalesce($7::int, stage),
          in_run = coalesce($8::boolean, in_run)
-       where code = $1 and host_token_hash = $2 and ${ALIVE}
+       where code = $1 and host_token_hash = $2 and ${KEPT}
        returning code),
      dropped as (
        delete from room_peers where room_code in (select code from room) and peer_id = any($9::text[])),

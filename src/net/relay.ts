@@ -97,6 +97,8 @@ export class Relay {
   private armed = false;
   private stream = true;
   private failures = 0;
+  /** The server refused the reader because the room had no heartbeat. */
+  private refused = false;
   private run = 0;
   private abort: AbortController | null = null;
   private cancelRotate = () => {};
@@ -117,6 +119,11 @@ export class Relay {
       send: (frame, reliable) => this.queue(peer, frame, reliable),
       flush: () => this.deliver(true),
     };
+  }
+
+  /** The room is back after its host was offline. */
+  resume(): void {
+    if (this.refused && this.users.size > 0) this.read();
   }
 
   close(): void {
@@ -184,6 +191,7 @@ export class Relay {
   /** Starts a reader; the server ends the previous one. */
   private read(): void {
     const run = ++this.run;
+    this.refused = false;
     const abort = new AbortController();
     const previous = this.abort;
     this.abort = abort;
@@ -219,6 +227,7 @@ export class Relay {
     if (run !== this.run) return;
     this.failures = failed && this.stream === stream ? this.failures + 1 : 0;
     if (failed instanceof ApiError && failed.failure === "gone") {
+      this.refused = true;
       this.events.onGone("room");
       return;
     }

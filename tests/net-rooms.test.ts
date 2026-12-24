@@ -143,7 +143,7 @@ describe("rooms", () => {
     ).rejects.toMatchObject({ code: "queue_full" });
   });
 
-  it("expires rooms after 20 s and messages after 60 s", async () => {
+  it("hides rooms after 20 s, forgets them after 10 min and messages after 60 s", async () => {
     const { code, hostToken } = await createRoom(META);
     const peer = await joinRoom(code);
     await age(code, 19);
@@ -156,10 +156,21 @@ describe("rooms", () => {
     await age(code, 21);
     expect(await listPublicRooms()).toEqual([]);
     await expect(joinRoom(code)).rejects.toMatchObject({ code: "room_not_found" });
-    await expect(hostPoll(code, hostToken)).rejects.toMatchObject({ code: "room_not_found" });
     await expect(sendFromPeer(code, peer.peerId, peer.peerToken, "x")).rejects.toThrow();
+    await age(code, 601);
+    await expect(hostPoll(code, hostToken)).rejects.toMatchObject({ code: "room_not_found" });
     await purgeExpired();
     expect([await count("rooms"), await count("room_peers"), await count("room_signals")]).toEqual([0, 0, 0]);
+  });
+
+  it("gives a host that was offline its room back with the same players", async () => {
+    const { code, hostToken } = await createRoom(META);
+    const peer = await joinRoom(code);
+    await age(code, 90);
+    await purgeExpired();
+    await hostPoll(code, hostToken);
+    expect(await listPublicRooms()).toHaveLength(1);
+    await expect(sendFromPeer(code, peer.peerId, peer.peerToken, "x")).resolves.toBeUndefined();
   });
 
   it("closing removes the room with everything in it", async () => {

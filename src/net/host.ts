@@ -107,7 +107,7 @@ class Host implements HostNet {
   private createRelay(key: HostKey): Relay {
     return new Relay({ code: key.code, token: key.hostToken }, {
       onFrame: (from, raw) => this.peers.get(from)?.link?.fromRelay(raw),
-      // A lost room is made again by the next poll; players on the relay can only join anew.
+      // The next poll revives the room, or makes a new one if the server has forgotten it.
       onGone: () => this.schedulePoll(0),
     });
   }
@@ -131,6 +131,7 @@ class Host implements HostNet {
     let delay: number | null = null;
     try {
       const messages = await api.pollHost(this.key, this.cursor, meta, drop);
+      this.relay.resume();
       for (const peerId of drop) this.drops.delete(peerId);
       for (const message of messages) this.receive(message);
     } catch (error) {
