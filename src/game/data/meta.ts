@@ -36,6 +36,8 @@ export interface Settings {
   music: number;
   sfx: number;
   quality: "low" | "medium" | "high";
+  /** Quality follows the measured frame rate until the player picks a level by hand. */
+  autoQuality: boolean;
   shake: number;
   invertY: boolean;
 }
@@ -58,11 +60,14 @@ export interface Profile {
 
 export const PLAYER_COLORS = [0xffb14a, 0x5fe3d0, 0xff7aa8, 0x9db4ff, 0xb8f069, 0xf4f0e6] as const;
 
+const NAMES = ["Фитиль", "Искра", "Копоть", "Заря", "Лучина", "Огарок", "Уголёк", "Свечка", "Маячок", "Зарница"];
+const any = (n: number) => Math.floor(Math.random() * n);
+/** A random name and flame, so a fresh crew can tell each other apart without any setup. */
 export const defaultProfile = (): Profile => ({
-  v: 1, name: "Фонарщик", color: 0, embers: 0, xp: 0, upgrades: {}, weapons: ["revolver", "smg"], spells: ["fire", "frost"],
+  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), embers: 0, xp: 0, upgrades: {}, weapons: ["revolver", "smg"], spells: ["fire", "frost"],
   loadout: { w: ["revolver", "smg"], s: ["fire", "frost"] }, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
-  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, quality: "high", shake: 1, invertY: false },
+  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, quality: "high", autoQuality: true, shake: 1, invertY: false },
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;
@@ -75,7 +80,10 @@ export function loadProfile(): Profile {
   const base = defaultProfile();
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return base;
+    if (!raw) {
+      saveProfile(base);
+      return base;
+    }
     const p = JSON.parse(raw) as Partial<Profile>;
     if (p.v !== 1) return base;
     return {

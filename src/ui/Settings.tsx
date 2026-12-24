@@ -27,7 +27,7 @@ export function SettingsPanel({ game }: { game: Game }) {
       <div className="row">
         <span>Графика</span>
         <div className="seg" role="radiogroup" aria-label="Графика">
-          {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={v.quality === q.id} onClick={() => game.setSettings({ quality: q.id })}>{q.name}</button>)}
+          {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={v.quality === q.id} onClick={() => game.setSettings({ quality: q.id, autoQuality: false })}>{q.name}</button>)}
         </div>
       </div>
       <label className="check"><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /> Перевернуть ось Y</label>

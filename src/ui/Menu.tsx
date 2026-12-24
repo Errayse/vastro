@@ -66,7 +66,7 @@ function Solo({ game, back }: { game: Game; back: () => void }) {
   const [d, setD] = useState(Math.min(game.profile.maxDifficulty, DIFFICULTIES.length) - 1);
   return (
     <Panel title="Рейс в одиночку" back={back}>
-      <p className="lead">Три острова, девять маяков, три хозяина. Около двадцати минут.</p>
+      <p className="lead">Три острова, девять маяков, три хозяина. Минут пятнадцать, если не гаснуть.</p>
       <Difficulty value={d} max={game.profile.maxDifficulty} onChange={setD} />
       <button className="primary" onClick={() => game.startSolo(d)}>Отправиться</button>
     </Panel>

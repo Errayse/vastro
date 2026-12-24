@@ -28,9 +28,9 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   moth: { id: "moth", name: "Моль", hp: 38, speed: 8.5, dmg: 10, r: 0.75, h: 0.9, weak: { y: 0.1, z: 0.35, r: 0.32 }, flying: true, boss: false, xp: 6, sparks: 1, cost: 1.5, minThreat: 0.5, color: 0xff6fe0 },
   mourner: { id: "mourner", name: "Плакальщик", hp: 95, speed: 4.6, dmg: 15, r: 0.7, h: 2.3, weak: { y: 1.95, z: 0.15, r: 0.34 }, flying: false, boss: false, xp: 12, sparks: 2, cost: 3, minThreat: 0.9, color: 0x6fd8ff },
   brute: { id: "brute", name: "Глыба", hp: 480, speed: 5.4, dmg: 34, r: 1.25, h: 3.3, weak: { y: 2.3, z: 0.8, r: 0.6 }, flying: false, boss: false, xp: 34, sparks: 6, cost: 9, minThreat: 1.8, color: 0x58f0ff },
-  mothqueen: { id: "mothqueen", name: "Мать Моли", hp: 5200, speed: 13, dmg: 28, r: 2.6, h: 4, weak: { y: 0.6, z: 2.6, r: 1.1 }, flying: true, boss: true, xp: 260, sparks: 60, cost: 0, minThreat: 0, color: 0xff6fe0 },
-  ringer: { id: "ringer", name: "Звонарь", hp: 7600, speed: 6.2, dmg: 38, r: 2.2, h: 9, weak: { y: 7.6, z: 0.5, r: 1.35 }, flying: false, boss: true, xp: 340, sparks: 80, cost: 0, minThreat: 0, color: 0xff7ad0 },
-  eclipse: { id: "eclipse", name: "Затмение", hp: 10500, speed: 7, dmg: 34, r: 4, h: 8, weak: { y: 0, z: 3.2, r: 1.7 }, flying: true, boss: true, xp: 500, sparks: 120, cost: 0, minThreat: 0, color: 0xffb03c },
+  mothqueen: { id: "mothqueen", name: "Мать Моли", hp: 3700, speed: 13, dmg: 28, r: 2.6, h: 4, weak: { y: 0.6, z: 2.6, r: 1.1 }, flying: true, boss: true, xp: 260, sparks: 60, cost: 0, minThreat: 0, color: 0xff6fe0 },
+  ringer: { id: "ringer", name: "Звонарь", hp: 9200, speed: 6.2, dmg: 38, r: 2.2, h: 9, weak: { y: 7.6, z: 0.5, r: 1.35 }, flying: false, boss: true, xp: 340, sparks: 80, cost: 0, minThreat: 0, color: 0xff7ad0 },
+  eclipse: { id: "eclipse", name: "Затмение", hp: 17500, speed: 7, dmg: 34, r: 4, h: 8, weak: { y: 0, z: 3.2, r: 1.7 }, flying: true, boss: true, xp: 500, sparks: 120, cost: 0, minThreat: 0, color: 0xffb03c },
 };
 
 export const STAGE_BOSS: readonly EnemyId[] = ["mothqueen", "ringer", "eclipse"];

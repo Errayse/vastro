@@ -121,6 +121,7 @@ export class Game {
   private rng = makeRng(randomSeed());
   private disposed = false;
   private frames = 0;
+  private slowT = -4;
   private fpsT = 0;
   fps = 0;
 
@@ -203,6 +204,7 @@ export class Game {
     if (this.fpsT > 0.5) {
       this.fps = Math.round(this.frames / this.fpsT);
       this.frames = this.fpsT = 0;
+      if (render) this.tuneQuality();
     }
     const paused = this.isPaused();
     if (this.session instanceof HostSession) this.session.paused = paused;
@@ -215,6 +217,20 @@ export class Game {
     else this.menu(real);
     if (render) this.view.render(real);
     this.input.endFrame();
+  }
+
+  /** Steps quality down after five slow seconds in a row, ignoring the first moments of an island. */
+  private tuneQuality() {
+    const { autoQuality, quality } = this.profile.settings;
+    if (!autoQuality || !this.playing || quality === "low" || this.isPaused() || document.hidden) {
+      this.slowT = -4;
+      return;
+    }
+    this.slowT = this.fps < 45 ? this.slowT + 0.5 : Math.min(this.slowT, 0);
+    if (this.slowT < 5) return;
+    this.slowT = -4;
+    this.setSettings({ quality: quality === "high" ? "medium" : "low" });
+    this.toast("Графика упрощена ради плавности", "info", "Вернуть можно в настройках");
   }
 
   private isPaused() {
@@ -280,7 +296,7 @@ export class Game {
     cam.position.set(t.x + Math.cos(ang) * wide, t.y + 1.75 + Math.sin(this.menuT * 0.2) * 0.12, t.z + Math.sin(ang) * wide);
     // Look past the figure so it stands on the right third, clear of the menu column.
     const right = { x: -Math.sin(ang), z: Math.cos(ang) };
-    const off = this.store.state.screen === "lobby" ? 0 : 1.45 * Math.min(1, this.view.camera.aspect - 0.6);
+    const off = (this.store.state.screen === "lobby" ? 1.7 : 1.45) * Math.min(1, this.view.camera.aspect - 0.6);
     cam.lookAt(t.x - Math.cos(a) * 1.5 + right.x * off, t.y + 1.75, t.z - Math.sin(a) * 1.5 + right.z * off);
     this.view.setFov(84);
     for (const k of this.keepers) k.update(dt);
@@ -920,7 +936,7 @@ export class Game {
     this.shield -= absorbed;
     if (absorbed > 0 && this.shield <= 0) this.audio.play("shield_break");
     this.hp -= dmg - absorbed;
-    body.invuln = 0.3;
+    body.invuln = 0.45;
     this.hurtFx = Math.min(1, this.hurtFx + 0.35 + dmg / stats.maxHp);
     this.shake(clamp(dmg / 40, 0.25, 0.8));
     this.audio.play("hurt", { vary: 0.1 });
@@ -1189,7 +1205,7 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 6 ? 2 : 0)) * dt);
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 ? 5 : 0)) * dt);
     if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * dt);
     this.shield = Math.min(this.shield, s.shield);
   }
