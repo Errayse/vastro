@@ -498,7 +498,7 @@ export class Avatars {
       const back = speed > 1 && Math.abs(wrapAngle(Math.atan2(s.vx, s.vz) - s.yaw)) > 1.9;
       a.rig.root.rotation.y = s.yaw;
       a.rig.root.rotation.x = s.flags & PF.slide ? -0.55 : 0;
-      a.rig.uFx.value.set(s.flags & PF.busy ? 0.25 : 0, 0, 0, 0);
+      a.rig.uFx.value.set(s.flags & PF.busy ? 0.08 : 0, 0, 0, 0);
       const down = !!(s.flags & PF.down);
       if (down) play(a.rig, "down", { once: true });
       else if (!(s.flags & PF.ground) && !(s.flags & PF.slide)) play(a.rig, "jump", { speed: 1, once: true });

@@ -29,7 +29,7 @@ export function Lobby({ game, s }: { game: Game; s: UiState }) {
         {view === "crew" && (
           <Panel title="На станции" back={() => game.toMenu()}>
             <Invites s={s} lobby={l} />
-            {s.link === "relay" && <p className="muted">Прямой путь к хосту закрыт, играем через сервер.</p>}
+            {s.link === "relay" && <p className="muted">{l.place === "pc" ? "Прямой канал не открылся, данные идут через компьютер хоста." : "Прямой путь к хосту закрыт, играем через сервер."}</p>}
             {s.link === "stalled" && <p className="link-lost" role="status">Связь прервалась. Переподключаемся</p>}
             <ul className="seats">
               {Array.from({ length: 4 }, (_, i) => {
