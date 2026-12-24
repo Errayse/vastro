@@ -30,7 +30,11 @@ kbd { font: 600 0.72rem/1 var(--text); display: inline-grid; place-items: center
 .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1.6rem; background: var(--ink); text-align: center; padding: 2rem; }
 .boot-bar { width: 18rem; height: 3px; background: var(--ink-3); overflow: hidden; }
 .boot-bar i { display: block; height: 100%; background: var(--amber); transform-origin: left; transition: transform 0.25s; }
-.boot p { color: var(--soft); } .boot-error { max-width: 32em; }
+.boot p { color: var(--soft); }
+/* Plain CSS, so the hint appears even when the scripts never start. */
+.boot .boot-late { max-width: 32em; animation: boot-late 0.4s 12s both; }
+@keyframes boot-late { from { opacity: 0; } }
+ .boot-error { max-width: 32em; }
 
 /* menu */
 .menu { position: absolute; inset: 0; display: flex; }

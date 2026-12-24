@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
   // Keeps the dev server from writing an AGENTS.md into the repository.
   agentRules: false,
   devIndicators: false,
+  allowedDevOrigins: ["127.0.0.1"],
   experimental: { agentUpgrade: false },
   serverExternalPackages: ["@electric-sql/pglite"],
 };
