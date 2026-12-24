@@ -28,6 +28,9 @@ import {
 import { Store, type ShopItem } from "./store";
 import { World, type Poi } from "./world/world";
 
+const MAX_PAID_KILLS = 2000;
+const MAX_PAID_TIME = 2 * 3600;
+
 interface Pick {
   floor: Rarity;
   title: string;
@@ -505,12 +508,14 @@ export class Game {
 
   /** Turns run progress into permanent currency. Runs once, also when a run is abandoned. */
   private bank(win: boolean, r?: RunResult) {
-    const kills = (r?.kills ?? this.hud.kills)[this.session?.slot ?? 0] ?? 0;
+    // The host reports these, so one run can never pay more than a very good real one.
+    const kills = Math.min(MAX_PAID_KILLS, (r?.kills ?? this.hud.kills)[this.session?.slot ?? 0] ?? 0);
+    const time = Math.min(MAX_PAID_TIME, r?.time ?? this.hud.time);
     const beacons = r?.beacons ?? this.stage * 3 + this.hud.beacons.filter((b) => b >= 1).length;
     const bosses = r?.bosses ?? this.stage;
     const k = DIFFICULTIES[this.difficulty]?.reward ?? 1;
     const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (win ? 180 : 0)) * k);
-    const xp = Math.round(embers * 1.5 + (r?.time ?? this.hud.time) * 0.15);
+    const xp = Math.round(embers * 1.5 + time * 0.15);
     const p = this.profile;
     const before = levelFromXp(p.xp);
     p.embers += embers;

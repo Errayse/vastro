@@ -3,9 +3,10 @@ import type { ClientNet, HostNet, Payload } from "../net/types";
 import { randomSeed } from "./core/util";
 import { HostSim } from "./sim/host";
 import {
-  decodeSnapshot, decodeState, encodeState, MAX_PLAYERS, parseClientMsg, SNAP_HZ, type ClientMsg, type HostMsg, type LobbyPlayer,
+  decodeSnapshot, decodeState, encodeState, MAX_PLAYERS, SNAP_HZ, type ClientMsg, type HostMsg, type LobbyPlayer,
   type PlayerState, type Snapshot,
 } from "./sim/protocol";
+import { parseClientMsg, parseHostMsg } from "./sim/parse";
 
 export interface SessionEvents {
   onMsg(m: HostMsg): void;
@@ -222,7 +223,8 @@ export class ClientSession implements Session {
   }
   private receive(data: Payload) {
     if (typeof data === "string") {
-      this.queue.push(JSON.parse(data) as HostMsg);
+      const m = parseHostMsg(data);
+      if (m) this.queue.push(m);
       return;
     }
     const s = decodeSnapshot(data);

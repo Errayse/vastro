@@ -1,7 +1,7 @@
 import { clamp, type V3 } from "../core/util";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
 import type { ReactionId, SpellId } from "../data/spells";
-import { ELEMENTS, WEAPON_IDS, type Element, type WeaponId } from "../data/weapons";
+import { WEAPON_IDS, type Element, type WeaponId } from "../data/weapons";
 
 export const MAX_PLAYERS = 4;
 export const SNAP_HZ = 20;
@@ -210,7 +210,10 @@ export function decodeSnapshot(b: ArrayBuffer): Snapshot | null {
   if (b.byteLength !== 7 + np * (PSIZE + 1) + ne * ESIZE) return null;
   const s: Snapshot = { time: v.getUint32(1) / 1000, players: [], enemies: [] };
   let o = 7;
-  for (let i = 0; i < np; i++, o += PSIZE + 1) s.players.push({ slot: v.getUint8(o), ...readPlayer(v, o + 1) });
+  for (let i = 0; i < np; i++, o += PSIZE + 1) {
+    const slot = v.getUint8(o);
+    if (slot < MAX_PLAYERS) s.players.push({ slot, ...readPlayer(v, o + 1) });
+  }
   for (let i = 0; i < ne; i++, o += ESIZE) {
     s.enemies.push({
       id: v.getUint16(o), type: ENEMY_IDS[v.getUint8(o + 2)] ?? "shade",
@@ -220,51 +223,4 @@ export function decodeSnapshot(b: ArrayBuffer): Snapshot | null {
     });
   }
   return s;
-}
-
-const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const vec = (v: unknown): v is V3 => {
-  if (typeof v !== "object" || v === null) return false;
-  const p = v as Partial<V3>;
-  return num(p.x) && num(p.y) && num(p.z) && Math.abs(p.x) < 1000 && Math.abs(p.y) < 1000 && Math.abs(p.z) < 1000;
-};
-
-/** Peers are untrusted: a malformed message must never reach the simulation. */
-export function parseClientMsg(raw: string): ClientMsg | null {
-  let m: Record<string, unknown>;
-  try {
-    m = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (typeof m !== "object" || m === null) return null;
-  const ok = (() => {
-    switch (m.k) {
-      case "hello":
-        return typeof m.name === "string" && num(m.color) && num(m.level) && Array.isArray(m.weapons)
-          && m.weapons.length === 2 && m.weapons.every((w) => WEAPON_IDS.includes(w as WeaponId));
-      case "hit":
-        return Array.isArray(m.list) && m.list.length <= 256
-          && m.list.every((h) => Array.isArray(h) && h.length === 4 && h.every(num) && h[1] >= 0 && h[1] < 1e6 && ELEMENTS[h[3]] !== undefined);
-      case "boom":
-        return vec(m.p) && num(m.r) && m.r <= 40 && num(m.dmg) && m.dmg >= 0 && m.dmg < 1e6 && num(m.kb) && num(m.rx)
-          && ELEMENTS.includes(m.el as Element);
-      case "cast":
-        return typeof m.s === "string" && vec(m.p) && vec(m.d) && num(m.pow) && num(m.r) && m.r <= 80 && num(m.rx);
-      case "use":
-      case "take":
-        return num(m.id);
-      case "revive":
-        return num(m.slot);
-      case "xp":
-        return num(m.mul) && m.mul >= 1 && m.mul < 4;
-      case "ready":
-        return true;
-      case "fx":
-        return typeof m.fx === "object" && m.fx !== null && raw.length < 4000;
-      default:
-        return false;
-    }
-  })();
-  return ok ? (m as unknown as ClientMsg) : null;
 }
