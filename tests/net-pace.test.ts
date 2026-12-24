@@ -43,4 +43,16 @@ describe("relay pace", () => {
     expect(refused).toBeLessThan(8);
     expect(seen.sent - sent).toBeGreaterThan(5);
   }, 15_000);
+  it("passes every snapshot on when a player's PC keeps the room", async () => {
+    const seen = hosting(1000, 1000);
+    const relay = new Relay({ api: "/crew/0123456789abcdef/api/rooms", code: "LOCAL", token: "t" }, { onFrame: () => {}, onGone: () => {} });
+    const port = relay.port("PEER");
+    port.start();
+    const feed = setInterval(() => port.send(new Uint8Array([1, 2, 3]).buffer, false), 50);
+    await wait(2000);
+    clearInterval(feed);
+    relay.close();
+    // The site's pace would let through 17.
+    expect(seen.sent).toBeGreaterThan(28);
+  });
 });
