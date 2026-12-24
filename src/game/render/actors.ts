@@ -564,6 +564,16 @@ export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon:
       gun.position.z += Math.cos(yaw) * 0.1;
       gun.rotation.set(-0.85, yaw + Math.PI, 0, "YXZ");
     },
+    /** The body's geometry and every texture belong to the loaded model and stay. */
+    dispose: () => {
+      gun.geometry.dispose();
+      (gun.material as THREE.Material).dispose();
+      rig.mixer.stopAllAction();
+      rig.root.traverse((o) => {
+        if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
+        if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
+      });
+    },
   };
 }
 export type Keeper = ReturnType<typeof makeKeeper>;

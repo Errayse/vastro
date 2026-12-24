@@ -333,9 +333,16 @@ export class Game {
     this.refreshKeepers();
   }
 
-  private refreshKeepers() {
-    for (const k of this.keepers) this.view.scene.remove(k.root, k.gun);
+  private clearKeepers() {
+    for (const k of this.keepers) {
+      this.view.scene.remove(k.root, k.gun);
+      k.dispose();
+    }
     this.keepers = [];
+  }
+
+  private refreshKeepers() {
+    this.clearKeepers();
     if (this.playing) return;
     const crew = this.store.state.screen !== "menu" && this.lobbyPlayers.length > 0;
     const won = this.store.state.end?.win === true;
@@ -578,8 +585,7 @@ export class Game {
     }
     this.hud = { ...EMPTY_HUD, level: m.level, time: first ? 0 : this.hud.time };
     this.playing = true;
-    for (const k of this.keepers) this.view.scene.remove(k.root, k.gun);
-    this.keepers = [];
+    this.clearKeepers();
     this.loadWorld(new World(m.seed, m.stage));
     this.snaps = [];
     this.snapClock.reset();
@@ -2223,6 +2229,7 @@ export class Game {
     this.shots.dispose();
     this.enemies?.dispose(this.view.scene);
     this.avatars.dispose();
+    this.clearKeepers();
     this.fx.dispose(this.view.scene);
     this.env?.dispose(this.view.scene);
     this.vm.dispose();
