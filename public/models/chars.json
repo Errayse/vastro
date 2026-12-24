@@ -1,0 +1,112 @@
+{
+  "keeper": {
+    "clips": {
+      "idle": 2,
+      "run": 0.7,
+      "shoot": 1.25,
+      "jump": 1.87,
+      "down": 2.97,
+      "cheer": 2.97
+    },
+    "tris": 7080,
+    "kb": 688,
+    "notes": "player, 1.8 m, faces +Z, origin at feet; mixamorig skeleton (28 joints); shoot aims both hands along +Z and loops, down is a looping kneel"
+  },
+  "brute": {
+    "clips": {
+      "idle": 1.87,
+      "walk": 5.5,
+      "run": 0.47,
+      "attack": 1.83,
+      "death": 2.2
+    },
+    "tris": 5256,
+    "kb": 505,
+    "notes": "3.2 m, faces +Z, origin at feet; attack is a one-shot that ends in the slam pose (fists land at about 90% of the clip), blend back to idle; death ends lying, clamp"
+  },
+  "ringer": {
+    "clips": {
+      "idle": 1.87,
+      "walk": 4.1,
+      "slam": 2.8,
+      "swing": 2.2,
+      "roar": 2.8,
+      "death": 2.97
+    },
+    "tris": 7951,
+    "kb": 845,
+    "notes": "boss, 9 m, faces +Z, origin at feet; bell is bound to mixamorig:Head; slam lands at about 45% of the clip; swing sweeps at about 30-60%; death ends lying, clamp"
+  },
+  "shade": {
+    "clips": {},
+    "tris": 2200,
+    "kb": 73,
+    "notes": "1.0 m tall, faces +Z, origin at bottom centre, static neutral stance"
+  },
+  "moth": {
+    "clips": {},
+    "tris": 1518,
+    "kb": 63,
+    "notes": "1.8 m wingspan, wings flat in XZ, faces +Z, origin at centre, static"
+  },
+  "mourner": {
+    "clips": {},
+    "tris": 2800,
+    "kb": 93,
+    "notes": "2.2 m, faces +Z, origin at bottom of robe, no legs, static"
+  },
+  "wick": {
+    "clips": {},
+    "tris": 1500,
+    "kb": 81,
+    "notes": "1.1 m including flame, faces +Z, origin at centre, static"
+  },
+  "mothqueen": {
+    "clips": {},
+    "tris": 7736,
+    "kb": 261,
+    "notes": "boss, 14 m wingspan, wings flat in XZ, faces +Z, origin at bounding-box centre, static"
+  },
+  "eclipse": {
+    "clips": {},
+    "tris": 8000,
+    "kb": 246,
+    "notes": "boss, 9 m, iris faces +Z, origin at centre, static"
+  },
+  "w_revolver": {
+    "clips": {},
+    "tris": 3032,
+    "kb": 187,
+    "notes": "0.42 m, barrel -Z, grip -Y, origin at centre"
+  },
+  "w_smg": {
+    "clips": {},
+    "tris": 2842,
+    "kb": 154,
+    "notes": "0.6 m, barrel -Z, grip -Y, origin at centre"
+  },
+  "w_shotgun": {
+    "clips": {},
+    "tris": 2946,
+    "kb": 167,
+    "notes": "0.75 m, barrels -Z, grip -Y, origin at centre"
+  },
+  "w_rail": {
+    "clips": {},
+    "tris": 2692,
+    "kb": 150,
+    "notes": "1.15 m, muzzle -Z, grip -Y, origin at centre"
+  },
+  "w_launcher": {
+    "clips": {},
+    "tris": 3000,
+    "kb": 160,
+    "notes": "0.8 m, muzzle -Z, grips -Y, origin at centre"
+  },
+  "w_tesla": {
+    "clips": {},
+    "tris": 2918,
+    "kb": 162,
+    "notes": "0.8 m, prongs -Z, grip -Y, origin at centre"
+  }
+}

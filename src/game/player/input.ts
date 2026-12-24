@@ -1,0 +1,103 @@
+export type Action =
+  | "fire" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "use" | "swap" | "w1" | "w2" | "perks"
+  | "up" | "down" | "left" | "right" | "pick1" | "pick2" | "pick3" | "reroll";
+
+const KEYS: Record<string, Action[]> = {
+  KeyW: ["up"], ArrowUp: ["up"], KeyS: ["down"], ArrowDown: ["down"], KeyA: ["left"], ArrowLeft: ["left"], KeyD: ["right"], ArrowRight: ["right"],
+  Space: ["jump"], ShiftLeft: ["dash"], ShiftRight: ["dash"], KeyC: ["slide"], KeyR: ["reload", "reroll"], KeyQ: ["spell1"], KeyE: ["spell2"],
+  KeyF: ["use"], KeyX: ["swap"], Digit1: ["w1", "pick1"], Digit2: ["w2", "pick2"], Digit3: ["pick3"], Tab: ["perks"],
+};
+
+/** Keyboard and mouse state with edge detection; mouse deltas accumulate between frames. */
+export class Input {
+  private readonly held = new Set<Action>();
+  private readonly pressed = new Set<Action>();
+  dx = 0;
+  dy = 0;
+  locked = false;
+  onLock: (locked: boolean) => void = () => {};
+  onEscape: () => void = () => {};
+  onLockFailed: () => void = () => {};
+  private readonly off: (() => void)[] = [];
+
+  constructor(private readonly el: HTMLElement) {
+    const on = <K extends keyof DocumentEventMap>(t: K, f: (e: DocumentEventMap[K]) => void) => {
+      document.addEventListener(t, f);
+      this.off.push(() => document.removeEventListener(t, f));
+    };
+    on("keydown", (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.code === "Escape" && !this.locked) this.onEscape();
+      const a = KEYS[e.code];
+      if (!a) return;
+      if (e.code === "Tab" || e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+      if (e.repeat) return;
+      for (const x of a) this.press(x);
+    });
+    on("keyup", (e) => KEYS[e.code]?.forEach((x) => this.held.delete(x)));
+    on("mousedown", (e) => {
+      if (!this.locked) return;
+      if (e.button === 0) this.press("fire");
+      if (e.button === 2) this.press("hook");
+      if (e.button === 1) e.preventDefault();
+    });
+    on("mouseup", (e) => {
+      if (e.button === 0) this.held.delete("fire");
+      if (e.button === 2) this.held.delete("hook");
+    });
+    on("mousemove", (e) => {
+      if (!this.locked) return;
+      // Some browsers emit a huge jump right after locking.
+      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+      this.dx += e.movementX;
+      this.dy += e.movementY;
+    });
+    on("contextmenu", (e) => e.preventDefault());
+    on("pointerlockchange", () => {
+      this.locked = document.pointerLockElement === this.el;
+      if (!this.locked) this.releaseAll();
+      this.onLock(this.locked);
+    });
+    const wheel = (e: WheelEvent) => {
+      if (this.locked && Math.abs(e.deltaY) > 1) this.pressed.add("swap");
+    };
+    document.addEventListener("wheel", wheel, { passive: true });
+    const blur = () => this.releaseAll();
+    window.addEventListener("blur", blur);
+    this.off.push(() => document.removeEventListener("wheel", wheel), () => window.removeEventListener("blur", blur));
+  }
+
+  press(a: Action) {
+    this.held.add(a);
+    this.pressed.add(a);
+  }
+  release(a: Action) {
+    this.held.delete(a);
+  }
+  releaseAll() {
+    this.held.clear();
+  }
+  down(a: Action) {
+    return this.held.has(a);
+  }
+  hit(a: Action) {
+    return this.pressed.has(a);
+  }
+  endFrame() {
+    this.pressed.clear();
+    this.dx = this.dy = 0;
+  }
+  lock() {
+    if (this.locked) return;
+    // Raw input when the browser has it, normal lock otherwise.
+    const p = this.el.requestPointerLock({ unadjustedMovement: true }) as Promise<void> | undefined;
+    p?.catch(() => (this.el.requestPointerLock() as Promise<void> | undefined)?.catch(() => this.onLockFailed()));
+  }
+  unlock() {
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  dispose() {
+    this.unlock();
+    for (const f of this.off) f();
+  }
+}
