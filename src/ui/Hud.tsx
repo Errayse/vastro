@@ -44,6 +44,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
           <div className="hud-tr">
             <time>{formatTime(h.time)}</time>
             <p>{h.objective}</p>
+            {s.link === "stalled" && <p className="link-lost" role="status">Связь прервалась. Переподключаемся</p>}
           </div>
           <div className="hud-bl">
             <div className="dashes">{Array.from({ length: h.maxDashes }, (_, i) => <i key={i} style={{ "--p": i < h.dashes ? 1 : i === h.dashes ? h.dashFill : 0 } as React.CSSProperties} />)}</div>

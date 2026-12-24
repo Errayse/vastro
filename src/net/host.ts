@@ -1,8 +1,10 @@
 import type { HostNet, HostRoom, NetEvents, Payload, RoomMeta } from "./types";
-import { PeerLink } from "./link";
+import { PeerLink, type LinkEvents } from "./link";
+import { Relay } from "./relay";
 import {
   api,
   ApiError,
+  NET_VERSION,
   parseSignals,
   SignalOutbox,
   type HostKey,
@@ -18,7 +20,7 @@ const POLL_ACCEPTING = 2000;
 const POLL_FULL = 5000;
 const RECREATE_DELAY = 5000;
 /** Longer than a joiner's own limits, so the joiner gives up first and says why. */
-const NEGOTIATION_LIMIT = 30_000;
+const NEGOTIATION_LIMIT = 40_000;
 /** Long enough for a refused joiner to read the refusal before its mailbox is deleted. */
 const REFUSAL_LINGER = 5000;
 const NAME_LIMIT = 24;
@@ -38,6 +40,7 @@ function cleanMeta(meta: RoomMeta): RoomMeta {
 class Host implements HostNet {
   private readonly peers = new Map<string, Peer>();
   private readonly drops = new Set<string>();
+  private relay: Relay;
   private pendingMeta: Partial<RoomMeta> = {};
   private cursor = 0;
   private closed = false;
@@ -50,6 +53,7 @@ class Host implements HostNet {
     private meta: RoomMeta,
     private readonly events: NetEvents,
   ) {
+    this.relay = this.createRelay(key);
     window.addEventListener("pagehide", this.onPageHide);
     this.schedulePoll(POLL_NEGOTIATING);
   }
@@ -96,7 +100,16 @@ class Host implements HostNet {
       peer.link?.close("closed");
     }
     this.peers.clear();
+    this.relay.close();
     void api.close(this.key).catch(() => undefined);
+  }
+
+  private createRelay(key: HostKey): Relay {
+    return new Relay({ code: key.code, token: key.hostToken }, {
+      onFrame: (from, raw) => this.peers.get(from)?.link?.fromRelay(raw),
+      // A lost room is made again by the next poll; players on the relay can only join anew.
+      onGone: () => this.schedulePoll(0),
+    });
   }
 
   private schedulePoll(ms: number): void {
@@ -138,6 +151,8 @@ class Host implements HostNet {
         return 0;
       }
       this.key = key;
+      this.relay.close();
+      this.relay = this.createRelay(key);
       this.cursor = 0;
       this.pendingMeta = {};
       this.drops.clear();
@@ -160,13 +175,17 @@ class Host implements HostNet {
         if (!peer) this.admit(peerId);
         return;
       case "offer":
-        if (peer && !peer.link) {
-          peer.link = this.createLink(peerId, peer);
-          peer.link.acceptOffer(item.sdp);
+        if (!peer || peer.link) return;
+        if (item.v !== NET_VERSION) {
+          this.refuse(peerId, peer.outbox, { t: "version", v: NET_VERSION });
+          return;
         }
+        peer.link = this.createLink(peerId, peer);
+        peer.link.signal(item);
         return;
       case "ice":
-        peer?.link?.addCandidate(item.c);
+      case "relay":
+        peer?.link?.signal(item);
         return;
       case "bye":
         peer?.link?.close("closed");
@@ -174,6 +193,7 @@ class Host implements HostNet {
         return;
       case "answer":
       case "full":
+      case "version":
         return;
       default: {
         const unhandled: never = item;
@@ -187,8 +207,7 @@ class Host implements HostNet {
     const key = this.key;
     const outbox = new SignalOutbox((body) => api.sendToPeer(key, peerId, body));
     if (this.peers.size >= MAX_PEERS) {
-      outbox.push({ t: "full" });
-      after(REFUSAL_LINGER, () => this.drops.add(peerId));
+      this.refuse(peerId, outbox, { t: "full" });
       return;
     }
     this.peers.set(peerId, {
@@ -202,17 +221,27 @@ class Host implements HostNet {
     });
   }
 
+  private refuse(peerId: string, outbox: SignalOutbox, why: SignalItem): void {
+    outbox.push(why);
+    after(REFUSAL_LINGER, () => {
+      if (this.peers.has(peerId)) this.remove(peerId);
+      else this.drops.add(peerId);
+    });
+  }
+
   private createLink(peerId: string, peer: Peer): PeerLink {
-    return new PeerLink({
-      onSignal: (item) => peer.outbox.push(item),
+    const events = {
+      onSignal: (item: SignalItem) => peer.outbox.push(item),
       onOpen: () => {
         peer.joined = true;
         peer.cancelLimit();
         this.events.onPeerJoin?.(peerId);
       },
-      onMessage: (data) => this.events.onMessage(peerId, data),
+      onMessage: (data: Payload) => this.events.onMessage(peerId, data),
+      onState: () => {},
       onLost: () => this.remove(peerId),
-    });
+    } satisfies LinkEvents;
+    return new PeerLink(events, this.relay.port(peerId), "host");
   }
 
   private remove(peerId: string): void {

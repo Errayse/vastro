@@ -4,11 +4,18 @@ import { after } from "./timers";
 /** Items travel in JSON arrays, one array per stored message. */
 export type SignalItem =
   | { t: "join" }
-  | { t: "offer"; sdp: string }
-  | { t: "answer"; sdp: string }
+  | { t: "offer"; sdp: string; v: number }
+  | { t: "answer"; sdp: string; v: number }
   | { t: "ice"; c: RTCIceCandidateInit }
+  /** The sender found no direct route and now also listens to the relay. */
+  | { t: "relay" }
   | { t: "full" }
+  /** The host speaks another version, `v`. */
+  | { t: "version"; v: number }
   | { t: "bye" };
+
+/** Both sides must speak the same version: an unknown one is refused with a clear message. */
+export const NET_VERSION = 2;
 
 export interface SignalMessage {
   id: number;
@@ -109,17 +116,64 @@ export const api = {
   close: (key: HostKey) => request(`/${key.code}/close`, { token: key.hostToken }, true),
 };
 
+/** `peerId` is absent for the host. */
+export interface RelayKey {
+  code: string;
+  token: string;
+  peerId?: string;
+}
+
+const relayPath = (key: RelayKey, action: "send" | "read") => `/${key.code}/relay/${action}`;
+
+export const relayApi = {
+  /** `batch` maps a recipient to a body; a peer's only recipient is the host. */
+  send: (key: RelayKey, batch: Record<string, string>, keepalive: boolean) =>
+    request(
+      relayPath(key, "send"),
+      key.peerId === undefined
+        ? { token: key.token, out: batch }
+        : { token: key.token, peerId: key.peerId, body: batch.host },
+      keepalive,
+    ),
+
+  async *read(key: RelayKey, cursor: number, stream: boolean, signal: AbortSignal): AsyncGenerator<string> {
+    const response = await fetch(`/api/rooms${relayPath(key, "read")}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: key.token, peerId: key.peerId, cursor, stream }),
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) throw new ApiError(FAILURE_BY_STATUS[response.status] ?? "other");
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let rest = "";
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const lines = (rest + decoder.decode(value, { stream: true })).split("\n");
+      rest = lines.pop() ?? "";
+      yield* lines;
+    }
+  },
+};
+
 function parseItem(value: unknown): SignalItem | null {
   if (typeof value !== "object" || value === null) return null;
   const item = value as Record<string, unknown>;
   switch (item.t) {
     case "join":
+    case "relay":
     case "full":
     case "bye":
       return { t: item.t };
+    case "version":
+      return typeof item.v === "number" ? { t: "version", v: item.v } : null;
     case "offer":
     case "answer":
-      return typeof item.sdp === "string" ? { t: item.t, sdp: item.sdp } : null;
+      return typeof item.sdp === "string"
+        ? { t: item.t, sdp: item.sdp, v: typeof item.v === "number" ? item.v : 1 }
+        : null;
     case "ice":
       return typeof item.c === "object" && item.c !== null
         ? { t: "ice", c: item.c as RTCIceCandidateInit }

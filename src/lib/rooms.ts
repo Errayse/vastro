@@ -18,8 +18,8 @@ export const JOIN_PER_MINUTE_TOTAL = 900;
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 5;
 const PEER_ID_LENGTH = 10;
-const HOST = "host";
-const ALIVE = "heartbeat_at > now() - interval '20 seconds'";
+export const HOST = "host";
+export const ALIVE = "heartbeat_at > now() - interval '20 seconds'";
 const FRESH = "created_at > now() - interval '60 seconds'";
 
 export type RoomErrorCode =
@@ -152,7 +152,7 @@ export function parseMeta(value: unknown): RoomMeta {
 
 // --- helpers --------------------------------------------------------------
 
-function sha256(text: string): string {
+export function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 

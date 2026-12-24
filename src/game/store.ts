@@ -4,7 +4,7 @@ import type { PerkDef, Rarity } from "./data/perks";
 import type { SpellId } from "./data/spells";
 import type { WeaponId } from "./data/weapons";
 import type { LobbyPlayer, Phase, RunResult } from "./sim/protocol";
-import type { RoomInfo } from "../net/types";
+import type { LinkState, RoomInfo } from "../net/types";
 
 export type Screen = "boot" | "menu" | "lobby" | "game" | "end";
 export type Modal = "none" | "perks" | "shop" | "pause";
@@ -67,6 +67,8 @@ export interface UiState {
   build: { perk: PerkDef; n: number }[];
   lobby: { players: LobbyPlayer[]; difficulty: number; code: string; isHost: boolean; mySlot: number; inRun: boolean } | null;
   rooms: RoomInfo[] | null;
+  /** A client's route to the host; null for the host and alone. */
+  link: LinkState | null;
   busy: string;
   error: string;
   locked: boolean;
@@ -78,7 +80,7 @@ export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
     screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, cards: null, shop: null,
-    build: [], lobby: null, rooms: null, busy: "", error: "", locked: false, end: null, profileRev: 0,
+    build: [], lobby: null, rooms: null, link: null, busy: "", error: "", locked: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;
   readonly subscribe = (f: () => void) => {

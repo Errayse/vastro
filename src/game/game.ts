@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { listRooms } from "../net/room";
+import type { LinkState } from "../net/types";
 import { AudioSys } from "./audio/audio";
+import { SnapClock } from "./core/clock";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
 import { BIOMES } from "./data/biomes";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
@@ -81,6 +83,7 @@ export class Game {
   private hud: HudState = EMPTY_HUD;
   private lobbyPlayers: LobbyPlayer[] = [];
   private snaps: Snapshot[] = [];
+  private readonly snapClock = new SnapClock();
   private clock = 0;
   private playing = false;
   private hp = 100;
@@ -359,6 +362,7 @@ export class Game {
     onMsg: (m: HostMsg) => this.onMsg(m),
     onSnapshot: (s: Snapshot) => this.onSnapshot(s),
     onClosed: (reason: string) => this.onClosed(reason),
+    onLink: (state: LinkState) => this.onLink(state),
   };
 
   startSolo(difficulty: number) {
@@ -422,6 +426,7 @@ export class Game {
     this.session?.close();
     this.session = null;
     this.lobbyPlayers = [];
+    this.store.set({ link: null });
   }
   toMenu() {
     if (this.playing) this.bank(false);
@@ -445,6 +450,14 @@ export class Game {
     this.showMenuScene();
     this.refreshLobby();
     this.audio.setMusic("menu");
+  }
+
+  private onLink(link: LinkState) {
+    const was = this.store.state.link;
+    if (was === link) return;
+    this.store.set({ link });
+    if (link === "stalled") this.audio.play("reconnect");
+    else if (was === "stalled") this.audio.play("reconnected");
   }
 
   private onClosed(reason: string) {
@@ -511,6 +524,7 @@ export class Game {
     this.keepers = [];
     this.loadWorld(new World(m.seed, m.stage));
     this.snaps = [];
+    this.snapClock.reset();
     this.avatars.clear();
     this.downed = this.dead = false;
     this.phoenix = true;
@@ -603,7 +617,8 @@ export class Game {
     const last = this.snaps[this.snaps.length - 1];
     if (last && s.time < last.time - 1) this.snaps = [];
     this.snaps.push(s);
-    if (this.snaps.length > 12) this.snaps.shift();
+    this.snapClock.arrived(s.time, performance.now() / 1000);
+    if (this.snaps.length > 16) this.snaps.shift();
   }
 
   private name(slot: number) {
@@ -1456,12 +1471,15 @@ export class Game {
   private interpolate(dt: number) {
     const last = this.snaps[this.snaps.length - 1];
     if (!last) return;
-    // Stay a little behind the host: long enough to hide jitter, short enough to feel live.
-    const delay = this.session?.isHost ? 0.06 : 0.11;
-    const goal = last.time - delay;
-    this.clock += dt;
-    const err = goal - this.clock;
-    this.clock = Math.abs(err) > 0.4 ? goal : this.clock + err * Math.min(1, dt * 4);
+    if (this.session?.isHost) {
+      const goal = last.time - 0.06;
+      this.clock += dt;
+      const err = goal - this.clock;
+      this.clock = Math.abs(err) > 0.4 ? goal : this.clock + err * Math.min(1, dt * 4);
+    } else {
+      this.snapClock.step(performance.now() / 1000, dt);
+      this.clock = this.snapClock.time;
+    }
     let i = this.snaps.length - 1;
     while (i > 0 && this.snaps[i - 1].time > this.clock) i--;
     const b = this.snaps[i];

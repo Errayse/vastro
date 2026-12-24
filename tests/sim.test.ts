@@ -177,6 +177,7 @@ describe("host session", () => {
       onMsg: (m) => { if (m.k === "lobby") seen.push(m.inRun); },
       onSnapshot: () => {},
       onClosed: () => {},
+      onLink: () => {},
     });
     s.start();
     s.update(1 / 30);

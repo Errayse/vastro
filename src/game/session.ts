@@ -1,5 +1,5 @@
 import { hostRoom, joinRoom } from "../net/room";
-import type { ClientNet, HostNet, Payload } from "../net/types";
+import type { ClientNet, HostNet, LinkState, Payload } from "../net/types";
 import { randomSeed } from "./core/util";
 import { HostSim } from "./sim/host";
 import {
@@ -12,6 +12,7 @@ export interface SessionEvents {
   onMsg(m: HostMsg): void;
   onSnapshot(s: Snapshot): void;
   onClosed(reason: string): void;
+  onLink(state: LinkState): void;
 }
 export type Me = Omit<LobbyPlayer, "slot">;
 
@@ -212,8 +213,10 @@ export class ClientSession implements Session {
     const s = new ClientSession(code, ev);
     s.net = await joinRoom(code, {
       onMessage: (_peer, data) => s.receive(data),
+      onLink: (state) => ev.onLink(state),
       onClosed: (reason) => ev.onClosed(reason),
     });
+    ev.onLink(s.net.link);
     s.setMe(me);
     return s;
   }

@@ -33,6 +33,8 @@ export function Lobby({ game, s }: { game: Game; s: UiState }) {
             <div className="code">
               <span>Код отряда</span>
               <b>{l.code}</b>
+              {s.link === "relay" && <span>Прямой путь к хосту закрыт, играем через сервер</span>}
+              {s.link === "stalled" && <span className="link-lost" role="status">Связь прервалась. Переподключаемся</span>}
               <button className="secondary" onClick={() => void copy()}>{copied ? "Ссылка скопирована" : "Скопировать ссылку"}</button>
             </div>
             <ul className="crew">
