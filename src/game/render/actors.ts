@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { clamp01, damp, lerp, wrapAngle, type V3 } from "../core/util";
-import { CLASSES, type ClassId } from "../data/classes";
+import type { ClassId } from "../data/classes";
 import { ENEMIES, ENEMY_IDS, type EnemyId } from "../data/enemies";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
@@ -434,10 +434,9 @@ interface Avatar {
   lamp: THREE.PointLight;
   snap: PlayerSnap;
   fireT: number;
-  kit: ClassKit;
 }
 
-/** Other players: the porcelain lamplighter with a coloured lantern glow. */
+/** Other players: the body of their class with a lantern glow in the player colour. */
 export class Avatars {
   readonly list = new Map<number, Avatar>();
   readonly group = new THREE.Group();
@@ -448,19 +447,10 @@ export class Avatars {
   ensure(slot: number, color: number, snap: PlayerSnap, cls: ClassId): Avatar {
     const old = this.list.get(slot);
     if (old) return old;
-    const rig = makeRig("keeper", 1.7, 1, this.shadow);
-    let hand: THREE.Object3D | null = null;
-    rig.root.traverse((o) => {
-      if (!hand && /right.?hand$/i.test(o.name)) hand = o;
-    });
-    const lamp = new THREE.PointLight(color, 9, 9, 1.8);
-    lamp.position.set(0, 1.25, 0.45);
-    rig.root.add(lamp);
+    const rig = makeRig(`c_${cls}`, 1.7, 1, this.shadow);
+    const lamp = lanterns(rig, color);
     rig.root.rotation.order = "YXZ";
-    const kit = classKit(cls);
-    rig.root.add(kit.root);
-    rig.root.scale.setScalar(CLASSES[cls].scale);
-    const a: Avatar = { rig, guns: new Map(), hand, lamp, snap, fireT: 0, kit };
+    const a: Avatar = { rig, guns: new Map(), hand: handOf(rig), lamp, snap, fireT: 0 };
     this.group.add(rig.root);
     this.list.set(slot, a);
     return a;
@@ -485,7 +475,6 @@ export class Avatars {
     const a = this.list.get(slot);
     if (!a) return;
     this.group.remove(a.rig.root);
-    a.kit.dispose();
     for (const g of a.guns.values()) this.group.remove(g);
     this.list.delete(slot);
   }
@@ -509,14 +498,13 @@ export class Avatars {
       const back = speed > 1 && Math.abs(wrapAngle(Math.atan2(s.vx, s.vz) - s.yaw)) > 1.9;
       a.rig.root.rotation.y = s.yaw;
       a.rig.root.rotation.x = s.flags & PF.slide ? -0.55 : 0;
-      a.rig.uFx.value.set(s.flags & PF.busy ? 0.25 : 0, 0, 0, 0);
+      a.rig.uFx.value.set(s.flags & PF.busy ? 0.08 : 0, 0, 0, 0);
       const down = !!(s.flags & PF.down);
       if (down) play(a.rig, "down", { once: true });
       else if (!(s.flags & PF.ground) && !(s.flags & PF.slide)) play(a.rig, "jump", { speed: 1, once: true });
       else if (speed > 1.2) play(a.rig, "run", { speed: (back ? -1 : 1) * Math.min(1.7, speed / 6.5) });
       else play(a.rig, a.fireT > 0 ? "shoot" : "idle");
       a.rig.mixer.update(dt);
-      a.kit.update(dt);
       this.gun(a, s.weapon);
       const g = a.guns.get(s.weapon);
       if (g) {
@@ -540,107 +528,52 @@ export class Avatars {
   }
 }
 
-interface ClassKit {
-  root: THREE.Group;
-  update: (dt: number) => void;
-  dispose: () => void;
-}
-/** Things that float around a keeper and tell the class at a glance. */
-function classKit(cls: ClassId): ClassKit {
-  const root = new THREE.Group();
-  const spin = new THREE.Group();
-  root.add(spin);
-  const color = new THREE.Color(CLASSES[cls].color);
-  const metal = new THREE.MeshStandardMaterial({ color: 0xc89a4a, metalness: 0.7, roughness: 0.35, emissive: 0x3a2410 });
-  const glow = new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(1.7) });
-  const veil = new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(1.2), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  const put = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, to: THREE.Group = root) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    to.add(m);
-    return m;
-  };
-  let t = Math.random() * 9;
-  let tick: () => void;
-  switch (cls) {
-    case "gunner": {
-      const body = new THREE.CylinderGeometry(0.035, 0.035, 0.15, 8);
-      const tip = new THREE.ConeGeometry(0.035, 0.07, 8);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        put(body, metal, Math.cos(a) * 0.58, 1.02, Math.sin(a) * 0.58, spin);
-        put(tip, glow, Math.cos(a) * 0.58, 1.13, Math.sin(a) * 0.58, spin);
-      }
-      tick = () => {
-        spin.rotation.y = t * 1.3;
-        spin.position.y = Math.sin(t * 2) * 0.03;
-      };
-      break;
-    }
-    case "runner": {
-      // Two swept vanes on the back that beat like wings.
-      const vane = new THREE.BufferGeometry();
-      vane.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, 0.85, 0.5, -0.35, 0.5, 0.05, -0.25, 0, -0.06, 0, 0.62, -0.02, -0.4, 0.3, -0.28, -0.2], 3));
-      const wings = [1, -1].map((side) => {
-        const m = put(vane, veil, side * 0.08, 1.28, -0.2);
-        m.scale.x = side;
-        return m;
-      });
-      tick = () => wings.forEach((m, i) => { m.rotation.y = (i ? -1 : 1) * (0.25 + Math.sin(t * 5) * 0.22); });
-      break;
-    }
-    case "stoker": {
-      put(new THREE.CylinderGeometry(0.2, 0.22, 0.5, 14), metal, 0, 1.12, -0.32);
-      put(new THREE.CylinderGeometry(0.205, 0.205, 0.05, 14), glow, 0, 1.0, -0.32);
-      for (const side of [-1, 1]) {
-        const pipe = put(new THREE.CylinderGeometry(0.04, 0.05, 0.42, 8), metal, side * 0.15, 1.5, -0.38);
-        pipe.rotation.z = -side * 0.22;
-      }
-      const heat = [-1, 1].map((side) => put(new THREE.SphereGeometry(0.045, 8, 6), glow, side * 0.2, 1.72, -0.38));
-      tick = () => heat.forEach((m, i) => m.scale.setScalar(0.8 + 0.4 * Math.sin(t * 6 + i * 2)));
-      break;
-    }
-    case "stargazer": {
-      put(new THREE.TorusGeometry(0.42, 0.012, 6, 44), glow, 0, 0, 0, spin);
-      const outer = put(new THREE.TorusGeometry(0.52, 0.007, 6, 44), veil, 0, 0, 0, spin);
-      const star = new THREE.OctahedronGeometry(0.05);
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        put(star, glow, Math.cos(a) * 0.47, Math.sin(a) * 0.47, 0, spin);
-      }
-      spin.position.set(0, 1.62, -0.24);
-      tick = () => {
-        spin.rotation.z = t * 0.5;
-        outer.rotation.x = Math.sin(t * 0.7) * 0.5;
-      };
-      break;
-    }
-    default: {
-      const never: never = cls;
-      throw new Error(String(never));
-    }
-  }
-  return {
-    root,
-    update: (dt) => {
-      t += dt;
-      tick();
-    },
-    dispose: () => {
-      root.traverse((o) => { if (o instanceof THREE.Mesh) (o.geometry as THREE.BufferGeometry).dispose(); });
-      for (const m of [metal, glow, veil]) m.dispose();
-    },
-  };
+/** A warm light in front keeps the class colours true, the player's own colour outlines the back. */
+function lanterns(rig: Rig, color: number): THREE.PointLight {
+  const lamp = new THREE.PointLight(color, 7, 7, 1.8);
+  lamp.position.set(0.5, 1.9, -1);
+  const warm = new THREE.PointLight(0xffdfb0, 7, 8, 1.6);
+  warm.position.set(-0.7, 1.9, 1.7);
+  rig.root.add(lamp, warm);
+  return lamp;
 }
 
-/** Lobby and menu figures. */
-export function makeKeeper(color: number, shadow: boolean, cls: ClassId) {
-  const rig = makeRig("keeper", 1.7, 1, shadow);
-  const lamp = new THREE.PointLight(color, 7, 8, 1.8);
-  lamp.position.set(0, 1.3, 0.5);
-  const kit = classKit(cls);
-  rig.root.add(lamp, kit.root);
-  rig.root.scale.setScalar(CLASSES[cls].scale);
-  return { root: rig.root, lamp, dispose: kit.dispose, play: (clip: string, once = false) => play(rig, clip, { once, fade: 0.3 }), update: (dt: number) => { rig.mixer.update(dt); kit.update(dt); } };
+function handOf(rig: Rig): THREE.Object3D | null {
+  const hands: THREE.Object3D[] = [];
+  rig.root.traverse((o) => { if (/right.?hand$/i.test(o.name)) hands.push(o); });
+  return hands[0] ?? null;
+}
+
+/** Lobby and menu figures: the class body with its gun lowered in the right hand. */
+export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon: WeaponId) {
+  const rig = makeRig(`c_${cls}`, 1.7, 1, shadow);
+  const lamp = lanterns(rig, color);
+  const hand = handOf(rig);
+  const gun = weaponMesh(weapon, false);
+  gun.castShadow = shadow;
+  return {
+    root: rig.root, lamp, gun,
+    play: (clip: string, once = false) => play(rig, clip, { once, fade: 0.3 }),
+    update: (dt: number) => {
+      rig.mixer.update(dt);
+      const yaw = rig.root.rotation.y;
+      gun.visible = !!hand;
+      hand?.getWorldPosition(gun.position);
+      gun.position.x += Math.sin(yaw) * 0.1;
+      gun.position.y -= 0.12;
+      gun.position.z += Math.cos(yaw) * 0.1;
+      gun.rotation.set(-0.85, yaw + Math.PI, 0, "YXZ");
+    },
+    /** The body's geometry and every texture belong to the loaded model and stay. */
+    dispose: () => {
+      gun.geometry.dispose();
+      (gun.material as THREE.Material).dispose();
+      rig.mixer.stopAllAction();
+      rig.root.traverse((o) => {
+        if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
+        if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
+      });
+    },
+  };
 }
 export type Keeper = ReturnType<typeof makeKeeper>;

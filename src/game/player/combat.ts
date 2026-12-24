@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { assertNever, clamp, clamp01, lerp, type V3 } from "../core/util";
 import { ENEMIES, FROZEN_DOLL, PLATE, WARD } from "../data/enemies";
-import { masteryLevel } from "../data/meta";
+import { NATIVE } from "../data/classes";
+import { isNative, masteryLevel } from "../data/meta";
 import { SPELLS, type SpellId } from "../data/spells";
 import { ELEMENT_COLOR, ELEMENTS, WEAPONS, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
@@ -215,7 +216,7 @@ export class Combat {
     if (!skills.shot(body.look(), def.kick)) slot.ammo--;
     this.fireT = 60 / (def.rpm * this.rate());
     this.fired = 0.15;
-    const mastery = 1 + 0.02 * masteryLevel(this.g.profile.mastery[def.id] ?? 0);
+    const mastery = 1 + 0.02 * masteryLevel(this.g.profile.mastery[def.id] ?? 0) + (isNative(this.g.profile.cls, def.id) ? NATIVE : 0);
     const mul = stats.dmg * mastery * (last ? 5 : 1) * (slot.seal ? SEAL_DMG : 1);
     let volleys = 1 + Math.floor(stats.multishot);
     if (Math.random() < stats.multishot % 1) volleys++;

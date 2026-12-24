@@ -14,6 +14,8 @@ files:
   - desktop/main.mjs
   - desktop/protocol.mjs
   - desktop/preload.cjs
+  - desktop/crew/*.mjs
+  - "!desktop/crew/*.test.mjs"
   - desktop/icon.png
   - desktop/dist/client/**
   - "!desktop/dist/client/og.jpg"

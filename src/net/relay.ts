@@ -23,8 +23,9 @@ interface Outgoing {
   latest: ArrayBuffer | null;
 }
 
-/** Near the pace one request at a time would give anyway. */
-const SEND_EVERY = 90;
+/** The hosting allows about 1000 requests a minute from one address, which two players at home share. */
+const SEND_EVERY = 115;
+const SLOWEST = 420;
 const GATHER = 15;
 const MAX_IN_FLIGHT = 4;
 const MAX_BATCH = 40 * 1024;
@@ -94,6 +95,8 @@ export class Relay {
   private cursor = 0;
   private inFlight = 0;
   private lastSend = 0;
+  private pace = SEND_EVERY;
+  private pausedUntil = 0;
   private armed = false;
   private stream = true;
   private failures = 0;
@@ -152,7 +155,7 @@ export class Relay {
   private arm(): void {
     if (this.armed) return;
     this.armed = true;
-    after(Math.max(GATHER, this.lastSend + SEND_EVERY - performance.now()), () => {
+    after(Math.max(GATHER, this.lastSend + this.pace - performance.now(), this.pausedUntil - performance.now()), () => {
       this.armed = false;
       if (this.inFlight < MAX_IN_FLIGHT) this.deliver(false);
     });
@@ -179,11 +182,19 @@ export class Relay {
     // A lost batch needs no retry here: the link notices missing messages and repeats them.
     void relayApi
       .send(this.key, batch, last)
-      .catch(() => undefined)
+      .catch((error: unknown) => this.easeOff(error))
       .finally(() => {
         this.inFlight--;
         if (!last && [...this.out.values()].some((o) => o.frames.length > 0 || o.latest)) this.arm();
       });
+  }
+
+  /** Refused requests count towards the limit too, so going on at the same pace would never end it. */
+  private easeOff(error: unknown): void {
+    const now = performance.now();
+    if (!(error instanceof ApiError) || error.retryAfter <= 0 || now < this.pausedUntil) return;
+    this.pace = Math.min(SLOWEST, this.pace * 1.6);
+    this.pausedUntil = now + Math.min(error.retryAfter, 5) * 1000;
   }
 
   // --- receiving ----------------------------------------------------------

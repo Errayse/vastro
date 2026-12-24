@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session, shell } from "electron";
 import pkg from "../package.json" with { type: "json" };
+import { createCrews } from "./crew/crew.mjs";
 import { APP_HOST, APP_SCHEME, APP_URL, createProtocol } from "./protocol.mjs";
 
 const TITLE = "Вастро";
@@ -19,7 +20,12 @@ let win = null;
 let problemShown = false;
 let gpuCrashes = [];
 
-const rooms = createProtocol({ root: CLIENT, site: SITE, fetchSite: (url, init) => net.fetch(url, init) });
+const crews = createCrews({
+  onChange: (state) => {
+    if (win && !win.webContents.isDestroyed()) win.webContents.send("vastro:crew", state);
+  },
+});
+const rooms = createProtocol({ root: CLIENT, site: SITE, fetchSite: (url, init) => net.fetch(url, init), crewDoor: crews.door });
 
 function isAppUrl(value) {
   const url = URL.parse(value);
@@ -172,7 +178,10 @@ function createWindow() {
   guardContents(webContents);
   webContents.on("before-input-event", handleKeys);
   webContents.on("did-finish-load", () => void checkWebGl(webContents).catch((error) => console.warn(error)));
+  // A page that starts over knows nothing of the crew it hosted before.
+  webContents.on("did-navigate", () => crews.close());
   webContents.on("render-process-gone", (_event, { reason }) => {
+    crews.close();
     if (reason === "clean-exit") return;
     void showProblem("Игра неожиданно остановилась", `Перезапусти её. Если это повторяется, обнови драйвер видеокарты. Причина: ${reason}.`);
   });
@@ -201,6 +210,15 @@ function registerBridge() {
     if (fromGame(event)) win?.setFullScreen(on === true);
   });
   ipcMain.handle("vastro:is-fullscreen", (event) => fromGame(event) && win !== null && win.isFullScreen());
+  const answer = (channel, action) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!fromGame(event)) throw new Error("not the game");
+      return action(...args);
+    });
+  answer("vastro:crew-host", () => crews.host());
+  answer("vastro:crew-close", () => crews.close());
+  answer("vastro:crew-join", (code) => crews.join(code));
+  answer("vastro:crew-nearby", () => crews.nearby());
 }
 
 function start() {
@@ -227,6 +245,9 @@ app.setPath(
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } },
 ]);
+// Otherwise players offer each other names that only multicast DNS resolves, which Radmin VPN and
+// many home networks do not carry, and a direct connection inside the network fails.
+app.commandLine.appendSwitch("disable-features", "WebRtcHideLocalIpsWithMdns");
 // Laptops otherwise run the game on the integrated GPU.
 app.commandLine.appendSwitch("force_high_performance_gpu");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -255,7 +276,7 @@ if (app.requestSingleInstanceLock()) {
     );
   });
   app.on("window-all-closed", () => {
-    void rooms.settle(300, 3000).then(() => app.quit());
+    void rooms.settle(300, 3000).then(() => crews.stop(5000)).then(() => app.quit());
   });
   void app.whenReady().then(start);
 } else {

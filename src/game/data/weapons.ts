@@ -46,14 +46,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: "revolver", name: "Искромёт", tag: "Револьвер",
     desc: "Тяжёлый и честный. Попадания в маску бьют вдвойне больнее.",
     kind: "hitscan", auto: false, dmg: 36, rpm: 340, mag: 8, reload: 1.05, spread: 0.003, pellets: 1,
-    range: 120, falloff: 45, crit: 0.08, pierce: 0, aoe: 0, charge: 0, kick: 1, color: 0xffb45c, cost: 0,
+    range: 120, falloff: 45, crit: 0.08, pierce: 0, aoe: 0, charge: 0, kick: 1, color: 0xffb45c, cost: 120,
     model: "w_revolver", length: 0.42,
   },
   smg: {
     id: "smg", name: "Шмель", tag: "Пистолет-пулемёт",
     desc: "Латунный улей. Жужжит, пока барабан не опустеет.",
     kind: "hitscan", auto: true, dmg: 12, rpm: 880, mag: 44, reload: 1.35, spread: 0.018, pellets: 1,
-    range: 80, falloff: 26, crit: 0.05, pierce: 0, aoe: 0, charge: 0, kick: 0.28, color: 0xffd34d, cost: 0,
+    range: 80, falloff: 26, crit: 0.05, pierce: 0, aoe: 0, charge: 0, kick: 0.28, color: 0xffd34d, cost: 140,
     model: "w_smg", length: 0.6,
   },
   shotgun: {
@@ -71,7 +71,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     model: "w_rail", length: 1.15,
   },
   launcher: {
-    id: "launcher", name: "Кочегар", tag: "Гранатомёт",
+    id: "launcher", name: "Топка", tag: "Гранатомёт",
     desc: "Топка на ремне. Угли рвутся при касании.",
     kind: "grenade", auto: true, dmg: 105, rpm: 115, mag: 5, reload: 1.8, spread: 0.005, pellets: 1,
     range: 120, falloff: 120, crit: 0.05, pierce: 0, aoe: 5.2, charge: 0, kick: 1.7, color: 0xff7a2e, cost: 480,
@@ -85,7 +85,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     model: "w_tesla", length: 0.8,
   },
   bow: {
-    id: "bow", name: "Комета", tag: "Лук",
+    id: "bow", name: "Комета", tag: "Самострел",
     desc: "Тяни дольше: полная тетива прошивает троих и взрывается хвостом.",
     kind: "arrow", auto: true, dmg: 118, rpm: 150, mag: 9, reload: 1.2, spread: 0, pellets: 1,
     range: 160, falloff: 160, crit: 0.12, pierce: 2, aoe: 3.4, charge: 0.55, kick: 1.1, color: 0x9ff0ff, cost: 260,

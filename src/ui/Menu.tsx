@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
+import { CLASSES } from "@/game/data/classes";
 import { LETTERS } from "@/game/data/story";
 import { DIFFICULTIES, levelFromXp, PLAYER_COLORS, xpForLevel } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
-import { CLASSES } from "@/game/data/classes";
 import { pc } from "@/lib/platform";
-import { ClassPanel, ClassRow } from "./Classes";
+import { Face, tone } from "./art";
+import { Crew } from "./Crew";
 import { Difficulty } from "./Difficulty";
-import { Ember } from "./icons";
+import { HeroChip, HeroPicker } from "./Hero";
+import { Speech } from "./Hud";
+import { Ember, Icon } from "./icons";
 import { SettingsPanel } from "./Settings";
 import { Workshop } from "./Workshop";
 
@@ -16,132 +19,110 @@ type Tab = "home" | "solo" | "crew" | "class" | "workshop" | "settings" | "story
 export function Menu({ game, s }: { game: Game; s: UiState }) {
   const [tab, setTab] = useState<Tab>("home");
   const p = game.profile;
-  const lvl = levelFromXp(p.xp);
   const back = () => setTab("home");
+  const stops: { tab: Tab; name: string; note?: string }[] = [
+    { tab: "solo", name: "Выйти в рейс", note: "В одиночку, три острова" },
+    { tab: "crew", name: "Собрать отряд", note: "До четырёх игроков" },
+    { tab: "class", name: "Герой", note: CLASSES[p.cls].name },
+    { tab: "workshop", name: "Мастерская", note: "Оружие, заклинания, дерево" },
+    { tab: "story", name: "История", note: p.letters.length ? `Писем: ${p.letters.length} из ${LETTERS.length}` : undefined },
+    { tab: "settings", name: "Настройки" },
+  ];
   return (
     <div className={`menu menu-${tab}`}>
       <div className="menu-shade" />
       <div className="menu-col">
         {tab === "home" && (
           <>
-            <h1 className="wordmark">Вастро</h1>
-            <p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p>
-            <nav className="nav">
-              <button onClick={() => setTab("solo")}>Выйти в рейс</button>
-              <button onClick={() => setTab("crew")}>Собрать отряд</button>
-              <button onClick={() => setTab("class")}>Класс <small>{CLASSES[p.cls].name}</small></button>
-              <button onClick={() => setTab("workshop")}>Мастерская</button>
-              <button onClick={() => setTab("story")}>История</button>
-              <button onClick={() => setTab("settings")}>Настройки</button>
-              {pc && <button onClick={() => pc?.quit()}>Выйти из игры</button>}
+            <header><h1 className="wordmark">Вастро</h1><p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p></header>
+            <nav className="route" aria-label="Меню">
+              {stops.map((t) => <button key={t.tab} onClick={() => setTab(t.tab)}><i /><b>{t.name}</b>{t.note && <small>{t.note}</small>}</button>)}
+              {pc && <button onClick={() => pc?.quit()}><i /><b>Выйти из игры</b></button>}
             </nav>
-            <div className="who">
-              <i style={{ background: `#${PLAYER_COLORS[p.color].toString(16).padStart(6, "0")}` }} />
-              <div>
-                <b>{p.name}</b>
-                <span>Уровень {lvl}, до следующего {xpForLevel(lvl + 1) - p.xp}</span>
-              </div>
-              <span className="purse"><Ember />{p.embers}</span>
-            </div>
+            <Badge game={game} />
           </>
         )}
-        {tab === "solo" && <Solo game={game} back={back} />}
+        {tab === "solo" && <Solo game={game} back={back} toHero={() => setTab("class")} />}
         {tab === "crew" && <Crew game={game} s={s} back={back} />}
-        {tab === "class" && <ClassPanel game={game} back={back} />}
+        {tab === "class" && <Panel title="Кто выходит в рейс" back={back}><HeroPicker game={game} action={<><button className="primary" onClick={() => setTab("solo")}>Выйти в рейс</button><button className="secondary" onClick={() => setTab("crew")}>Собрать отряд</button></>} /></Panel>}
         {tab === "workshop" && <Workshop game={game} back={back} />}
         {tab === "settings" && <Panel title="Настройки" back={back}><SettingsPanel game={game} /></Panel>}
         {tab === "story" && <Story game={game} back={back} />}
         {s.error && <p className="error" role="alert">{s.error}<button onClick={() => game.store.set({ error: "" })}>Понятно</button></p>}
       </div>
+      {s.line && <Speech line={s.line} />}
     </div>
   );
 }
 
-export function Panel({ title, back, children }: { title: string; back: () => void; children: React.ReactNode }) {
+export function Panel({ title, back, side, children }: { title: string; back: () => void; side?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="panel">
       <header>
-        <button className="back" onClick={back} aria-label="Назад">←</button>
+        <button className="back" onClick={back} aria-label="Назад"><Icon name="back" /></button>
         <h2>{title}</h2>
+        {side}
       </header>
       {children}
     </section>
   );
 }
 
-function Solo({ game, back }: { game: Game; back: () => void }) {
+/** Who is playing: the season ticket in the corner of the main menu. */
+function Badge({ game }: { game: Game }) {
+  const p = game.profile;
+  const lvl = levelFromXp(p.xp);
+  const from = xpForLevel(lvl);
+  const to = xpForLevel(lvl + 1);
+  return (
+    <div className="plate badge" style={tone(PLAYER_COLORS[p.color])}>
+      <Face who={p.cls} />
+      <div>
+        <b>{p.name}</b>
+        <span>Уровень {lvl}, до следующего {to - p.xp}</span>
+        <div className="meter"><i style={{ transform: `scaleX(${(p.xp - from) / (to - from)})` }} /></div>
+      </div>
+      <span className="purse" title="Угли: за них растёт мастерская"><Ember />{p.embers}</span>
+    </div>
+  );
+}
+
+function Solo({ game, back, toHero }: { game: Game; back: () => void; toHero: () => void }) {
   const [d, setD] = useState(Math.min(game.profile.maxDifficulty, DIFFICULTIES.length) - 1);
   return (
     <Panel title="Рейс в одиночку" back={back}>
       <p className="lead">Три острова, девять маяков, три хозяина. Минут пятнадцать, если не гаснуть.</p>
-      <ClassRow game={game} />
-      <h3>Сложность</h3>
+      <HeroChip game={game} change={toHero} />
+      <h3>Какая ночь</h3>
       <Difficulty value={d} max={game.profile.maxDifficulty} onChange={setD} />
-      <button className="primary" onClick={() => game.startSolo(d)}>Отправиться</button>
-    </Panel>
-  );
-}
-
-function Crew({ game, s, back }: { game: Game; s: UiState; back: () => void }) {
-  const [code, setCode] = useState("");
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    void game.refreshRooms();
-    const t = setInterval(() => void game.refreshRooms(), 5000);
-    return () => clearInterval(t);
-  }, [game]);
-  const busy = s.busy !== "";
-  return (
-    <Panel title="Отряд до четырёх" back={back}>
-      <div className="crew-make">
-        <button className="primary" disabled={busy} onClick={() => void game.createRoom(open)}>{s.busy || "Создать отряд"}</button>
-        <label className="check"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Виден всем в списке</label>
-      </div>
-      <form className="join" onSubmit={(e) => { e.preventDefault(); if (code.trim()) void game.joinRoom(code); }}>
-        <label htmlFor="code">Код отряда</label>
-        <div>
-          <input id="code" value={code} maxLength={8} autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-          <button className="secondary" disabled={busy || !code.trim()}>Войти</button>
-        </div>
-      </form>
-      <h3>Открытые отряды</h3>
-      {s.rooms === null && <p className="muted">Смотрим расписание</p>}
-      {s.rooms?.length === 0 && <p className="muted">Сейчас никто не ждёт. Создай свой отряд и отправь друзьям ссылку.</p>}
-      <ul className="rooms">
-        {s.rooms?.map((r) => (
-          <li key={r.code}>
-            <button disabled={busy || r.players >= 4} onClick={() => void game.joinRoom(r.code)}>
-              <b>{r.name}</b>
-              <span>{r.inRun ? `В рейсе, остров ${r.stage + 1}` : "На станции"}</span>
-              <em>{r.players}/4</em>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <button className="primary go" onClick={() => game.startSolo(d)}>Отправиться</button>
     </Panel>
   );
 }
 
 function Story({ game, back }: { game: Game; back: () => void }) {
   const known = LETTERS.filter((l) => game.profile.letters.includes(l.id));
+  useEffect(() => () => game.voice.stop(), [game]);
   return (
     <Panel title="Почему темно" back={back}>
-      <div className="story">
-        <p>Вастро светила островам тысячу лет, а потом треснула и погасла. Никто не слышал взрыва. Была только тишина, и из неё вышла Тишь: мотыльки, плакальщицы, пустые звонари. Они пьют любой свет, какой находят.</p>
-        <p>Люди ушли. Остались фонарщики, фарфоровые автоматы с тёплым фитилём внутри. Их сделали зажигать лампы на бульварах, и другой работы они не знают.</p>
-        <p>Каждую ночь Вера выводит трамвай номер ноль. Рельсы до самого неба проложил её отец, мастер Горн, и однажды он не вернулся. Трамвай уходит с последней станции к парящим островам. На каждом стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
-        <p>Девять маяков. Три хозяина островов. Потом рассвет, если повезёт.</p>
-      </div>
-      <h3>Письма мастера Горна: {known.length} из {LETTERS.length}</h3>
-      {known.length === 0 && <p className="muted">На островах остались почтовые ящики. В них письма, которые никто не отправил.</p>}
-      <div className="diary">
-        {known.map((l) => (
-          <details key={l.id}>
-            <summary>{l.title}</summary>
-            <p>{l.text}</p>
-            <button className="secondary" onClick={() => game.voice.read(l)}>Послушать</button>
-          </details>
-        ))}
+      <div className="scroll">
+        <div className="story">
+          <p>Вастро светила островам тысячу лет, а потом треснула и погасла. Никто не слышал взрыва. Была только тишина, и из неё вышла Тишь: мотыльки, плакальщицы, пустые звонари. Они пьют любой свет, какой находят.</p>
+          <p>Люди ушли. Остались фарфоровые автоматы с тёплым фитилём внутри. Четверо из них знали мастера Горна, и каждому есть что исправить.</p>
+          <p>Каждую ночь Вера выводит трамвай номер ноль. Рельсы до самого неба проложил её отец, мастер Горн, и однажды он не вернулся. На каждом острове стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
+          <p>Девять маяков. Три хозяина островов. Потом рассвет, если повезёт.</p>
+        </div>
+        <h3>Письма мастера Горна: {known.length} из {LETTERS.length}</h3>
+        {known.length === 0 && <p className="muted">На островах остались почтовые ящики. В них письма, которые никто не отправил.</p>}
+        <div className="diary">
+          {known.map((l) => (
+            <details key={l.id}>
+              <summary>{l.title}</summary>
+              <p>{l.text}</p>
+              <button className="secondary" onClick={() => game.voice.read(l)}>Послушать</button>
+            </details>
+          ))}
+        </div>
       </div>
     </Panel>
   );

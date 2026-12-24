@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { RARITY } from "@/game/data/perks";
+import { RARITIES, RARITY } from "@/game/data/perks";
 import { LETTERS } from "@/game/data/story";
 import { ELEMENT_COLOR, WEAPONS, type Element } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
-import { Icon, Spark } from "./icons";
+import { Art, Face, Gun, Lamps, tone } from "./art";
+import { Spark } from "./icons";
 import { SettingsPanel } from "./Settings";
 
 export function Modals({ game, s }: { game: Game; s: UiState }) {
@@ -40,14 +41,13 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
         {c.list.map((p, i) => {
           const n = game.build[p.id] ?? 0;
           return (
-            <button key={p.id} className={`card card-${c.style ? "style" : p.rarity}`} style={{ "--c": RARITY[p.rarity].color, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
-              <span className="card-art"><Icon name={p.icon} /></span>
-              <small>{c.style ? "Стиль" : p.cls ? `${RARITY[p.rarity].name}, ${CLASSES[p.cls].name}` : RARITY[p.rarity].name}</small>
+            <button key={p.id} className={`card card-${c.style ? "style" : p.rarity}`} style={tone(c.style ? "#ffb45c" : RARITY[p.rarity].color, { "--i": i })} onClick={() => game.choose(i)}>
+              <span className="card-art"><Art id={p.id} />{p.cls && <Face who={p.cls} />}</span>
+              <span className="card-rank">{c.style ? "Стиль боя" : <>{RARITY[p.rarity].name}<Lamps n={RARITIES.indexOf(p.rarity) + 1} max={RARITIES.length} label="Редкость" /></>}</span>
               <b>{p.name}</b>
-              <span>{p.desc}</span>
-              {"price" in p && typeof p.price === "string" && <span className="price">{p.price}</span>}
-              <em>{n > 0 ? `Уже есть: ${n} из ${p.max}` : ""}</em>
-              <kbd>{i + 1}</kbd>
+              <span className="card-text">{p.desc}</span>
+              {"price" in p && typeof p.price === "string" && <span className="card-price"><small>Плата</small>{p.price}</span>}
+              <span className="card-foot"><kbd>{i + 1}</kbd>{!c.style && (n > 0 ? `Есть ${n} из ${p.max}` : p.cls ? `Только ${CLASSES[p.cls].name}` : "Новый")}</span>
             </button>
           );
         })}
@@ -62,7 +62,6 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
 }
 
 const SEAL_NAME: Record<Element, string> = { none: "", fire: "Печать огня", frost: "Печать льда", shock: "Печать грозы", void: "Печать пустоты", light: "Печать света" };
-const SEAL_ICON: Record<Element, string> = { none: "star", fire: "flame", frost: "frost", shock: "bolt", void: "well", light: "sun" };
 
 function Trophies({ game, s }: { game: Game; s: UiState }) {
   const t = s.trophy;
@@ -76,13 +75,12 @@ function Trophies({ game, s }: { game: Game; s: UiState }) {
         {t.list.map((a, i) => {
           const w = WEAPONS[a.id];
           return (
-            <button key={a.id} className="card card-epic" style={{ "--c": `#${ELEMENT_COLOR[a.seal].toString(16).padStart(6, "0")}`, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
-              <span className="card-art"><Icon name={SEAL_ICON[a.seal]} /></span>
-              <small>{SEAL_NAME[a.seal]}</small>
+            <button key={a.id} className="card card-arms" style={tone(ELEMENT_COLOR[a.seal], { "--i": i })} onClick={() => game.choose(i)}>
+              <span className="card-art"><Gun id={a.id} /><Art id={`seal_${a.seal}`} className="face" /></span>
+              <span className="card-rank">{SEAL_NAME[a.seal]}</span>
               <b>{w.name}</b>
-              <span>{w.desc}</span>
-              <em>{w.tag}</em>
-              <kbd>{i + 1}</kbd>
+              <span className="card-text">{w.desc}</span>
+              <span className="card-foot"><kbd>{i + 1}</kbd>{w.tag}</span>
             </button>
           );
         })}
@@ -111,7 +109,7 @@ function BuildRow({ s }: { s: UiState }) {
   if (!s.build.length) return null;
   return (
     <ul className="build" aria-label="Собранные осколки">
-      {s.build.map(({ perk, n }) => <li key={perk.id} title={`${perk.name}: ${perk.desc}`} style={{ color: RARITY[perk.rarity].color }}><Icon name={perk.icon} />{n > 1 && <b>{n}</b>}</li>)}
+      {s.build.map(({ perk, n }) => <li key={perk.id} title={`${perk.name}: ${perk.desc}`} style={tone(RARITY[perk.rarity].color)}><Art id={perk.id} />{n > 1 && <b>{n}</b>}</li>)}
     </ul>
   );
 }
@@ -121,14 +119,14 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
   if (!shop) return null;
   return (
     <div className="modal modal-shop">
-      <header><h2>Лавка в вагоне</h2><span className="purse"><Spark />{shop.sparks}</span></header>
+      <header><Face who="vera" /><div><h2>Лавка в вагоне</h2><p>Вера держит дверь, пока ты выбираешь.</p></div><span className="purse"><Spark />{shop.sparks}</span></header>
       <div className="wares">
         {shop.items.map((it, i) => {
           const poor = shop.sparks < it.price;
           const color = it.perk ? RARITY[it.perk.rarity].color : "#7dffc8";
           return (
-            <button key={`${i}${it.perk?.id ?? it.kind}`} className={it.kind === "perk" ? "ware" : "ware ware-small"} disabled={it.sold || poor} style={{ "--c": color } as React.CSSProperties} onClick={() => game.buy(i)}>
-              <Icon name={it.perk?.icon ?? (it.kind === "heal" ? "heart" : "clock")} />
+            <button key={`${i}${it.perk?.id ?? it.kind}`} className={it.kind === "perk" ? "ware" : "ware ware-small"} disabled={it.sold || poor} style={tone(color)} onClick={() => game.buy(i)}>
+              <Art id={it.perk?.id ?? (it.kind === "heal" ? "heal" : "swap")} />
               <b>{it.perk?.name ?? (it.kind === "heal" ? "Горячее масло" : "Другой товар")}</b>
               <span>{it.perk?.desc ?? (it.kind === "heal" ? "Полностью восстановить здоровье" : "Обновить осколки на прилавке")}</span>
               <em>{it.sold ? "Куплено" : <><Spark />{it.price}</>}</em>
@@ -156,7 +154,7 @@ function Pause({ game, s }: { game: Game; s: UiState }) {
   const co = !!s.lobby?.code;
   return (
     <div className="modal modal-pause">
-      <div className="pause-nav">
+      <div className="plate pause-nav">
         <h2>{co ? "Меню" : "Пауза"}</h2>
         {co && <p className="muted">Отряд продолжает бой. Код: {s.lobby?.code}</p>}
         <button className="primary" onClick={() => game.resume()}>Продолжить</button>
@@ -164,7 +162,7 @@ function Pause({ game, s }: { game: Game; s: UiState }) {
         <button className="secondary" onClick={() => (sure ? game.toMenu() : setSure(true))}>{sure ? "Точно сойти? Угли останутся" : "Сойти с рейса"}</button>
         <BuildRow s={s} />
       </div>
-      {tab === "keys" ? <dl className="keys">{KEYS.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl> : <SettingsPanel game={game} />}
+      {tab === "keys" ? <dl className="plate keys">{KEYS.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl> : <div className="plate"><SettingsPanel game={game} /></div>}
     </div>
   );
 }

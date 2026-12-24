@@ -67,6 +67,11 @@ describe("rooms", () => {
     expect(new TextDecoder().decode(init.body)).toBe('{"a":1}');
   });
 
+  it("passes on how long the hosting asks to wait", async () => {
+    const { get } = setup(vi.fn(async () => new Response("{}", { status: 429, headers: { "Retry-After": "7" } })));
+    expect((await get("/api/rooms")).headers.get("retry-after")).toBe("7");
+  });
+
   it("answers 502 when the site is unreachable or silent", async () => {
     const quiet = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const offline = setup(vi.fn(async () => Promise.reject(new Error("offline"))));

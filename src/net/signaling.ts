@@ -15,7 +15,7 @@ export type SignalItem =
   | { t: "bye" };
 
 /** Both sides must speak the same version: an unknown one is refused with a clear message. */
-export const NET_VERSION = 2;
+export const NET_VERSION = 3;
 
 export interface SignalMessage {
   id: number;
@@ -35,7 +35,8 @@ const MESSAGES: Record<ApiFailure, string> = {
 };
 
 export class ApiError extends Error {
-  constructor(readonly failure: ApiFailure) {
+  /** `retryAfter` in seconds: the hosting, not the game, refused the request and asks for a pause. */
+  constructor(readonly failure: ApiFailure, readonly retryAfter = 0) {
     super(MESSAGES[failure]);
     this.name = "ApiError";
   }
@@ -48,15 +49,21 @@ const FAILURE_BY_STATUS: Readonly<Record<number, ApiFailure>> = {
   503: "busy",
 };
 
+const refusal = (response: Response) =>
+  new ApiError(FAILURE_BY_STATUS[response.status] ?? "other", Number(response.headers.get("retry-after")) || 0);
+
 const REQUEST_TIMEOUT = 8000;
 const BATCH_DELAY = 120;
 const MAX_BATCH_BYTES = 12 * 1024;
 
-async function request<T>(path: string, body?: unknown, keepalive = false): Promise<T> {
+/** Where the site's room API is; crews on players' PCs have the same one elsewhere, see crew.ts. */
+export const SITE_API = "/api/rooms";
+
+async function request<T>(url: string, body?: unknown, keepalive = false): Promise<T> {
   const abort = new AbortController();
   const cancel = after(REQUEST_TIMEOUT, () => abort.abort());
   try {
-    const response = await fetch(`/api/rooms${path}`, {
+    const response = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -64,7 +71,7 @@ async function request<T>(path: string, body?: unknown, keepalive = false): Prom
       keepalive,
       signal: abort.signal,
     });
-    if (!response.ok) throw new ApiError(FAILURE_BY_STATUS[response.status] ?? "other");
+    if (!response.ok) throw refusal(response);
     return (await response.json()) as T;
   } catch (error) {
     throw error instanceof ApiError ? error : new ApiError("network");
@@ -74,26 +81,33 @@ async function request<T>(path: string, body?: unknown, keepalive = false): Prom
 }
 
 export interface HostKey {
+  /** Path of the room API that knows this room. */
+  api: string;
   code: string;
   hostToken: string;
 }
 
 export interface PeerKey {
+  api: string;
   code: string;
   peerId: string;
   peerToken: string;
 }
 
 export const api = {
-  create: (meta: RoomMeta) => request<HostKey>("", { meta }),
-  list: async () => (await request<{ rooms: RoomInfo[] }>("")).rooms,
-  join: async (code: string): Promise<PeerKey> => ({
+  create: async (at: string, meta: RoomMeta): Promise<HostKey> => ({
+    api: at,
+    ...(await request<{ code: string; hostToken: string }>(at, { meta })),
+  }),
+  list: async () => (await request<{ rooms: RoomInfo[] }>(SITE_API)).rooms,
+  join: async (at: string, code: string): Promise<PeerKey> => ({
+    api: at,
     code,
-    ...(await request<{ peerId: string; peerToken: string }>(`/${code}/join`, {})),
+    ...(await request<{ peerId: string; peerToken: string }>(`${at}/${code}/join`, {})),
   }),
   pollHost: async (key: HostKey, cursor: number, meta: Partial<RoomMeta>, drop: string[]) =>
     (
-      await request<{ messages: SignalMessage[] }>(`/${key.code}/poll`, {
+      await request<{ messages: SignalMessage[] }>(`${key.api}/${key.code}/poll`, {
         token: key.hostToken,
         cursor,
         meta,
@@ -102,28 +116,29 @@ export const api = {
     ).messages,
   pollPeer: async (key: PeerKey, cursor: number) =>
     (
-      await request<{ messages: SignalMessage[] }>(`/${key.code}/poll`, {
+      await request<{ messages: SignalMessage[] }>(`${key.api}/${key.code}/poll`, {
         token: key.peerToken,
         peerId: key.peerId,
         cursor,
       })
     ).messages,
   sendToPeer: (key: HostKey, to: string, body: string) =>
-    request(`/${key.code}/signal`, { token: key.hostToken, to, body }),
+    request(`${key.api}/${key.code}/signal`, { token: key.hostToken, to, body }),
   /** `keepalive` lets the request outlive the page. */
   sendToHost: (key: PeerKey, body: string, keepalive = false) =>
-    request(`/${key.code}/signal`, { token: key.peerToken, peerId: key.peerId, body }, keepalive),
-  close: (key: HostKey) => request(`/${key.code}/close`, { token: key.hostToken }, true),
+    request(`${key.api}/${key.code}/signal`, { token: key.peerToken, peerId: key.peerId, body }, keepalive),
+  close: (key: HostKey) => request(`${key.api}/${key.code}/close`, { token: key.hostToken }, true),
 };
 
 /** `peerId` is absent for the host. */
 export interface RelayKey {
+  api: string;
   code: string;
   token: string;
   peerId?: string;
 }
 
-const relayPath = (key: RelayKey, action: "send" | "read") => `/${key.code}/relay/${action}`;
+const relayPath = (key: RelayKey, action: "send" | "read") => `${key.api}/${key.code}/relay/${action}`;
 
 export const relayApi = {
   /** `batch` maps a recipient to a body; a peer's only recipient is the host. */
@@ -137,14 +152,14 @@ export const relayApi = {
     ),
 
   async *read(key: RelayKey, cursor: number, stream: boolean, signal: AbortSignal): AsyncGenerator<string> {
-    const response = await fetch(`/api/rooms${relayPath(key, "read")}`, {
+    const response = await fetch(relayPath(key, "read"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: key.token, peerId: key.peerId, cursor, stream }),
       cache: "no-store",
       signal,
     });
-    if (!response.ok) throw new ApiError(FAILURE_BY_STATUS[response.status] ?? "other");
+    if (!response.ok) throw refusal(response);
     const reader = response.body?.getReader();
     const decoder = new TextDecoder();
     let rest = "";

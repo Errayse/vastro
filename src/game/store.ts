@@ -2,10 +2,13 @@ import type { ClassId } from "./data/classes";
 import type { EnemyId } from "./data/enemies";
 import type { PerkDef, Rarity } from "./data/perks";
 import type { SpellId } from "./data/spells";
-import type { Letter, Speaker } from "./data/story";
+import type { Letter } from "./data/story";
 import type { Element, WeaponId } from "./data/weapons";
 import type { PowerUi } from "./player/island";
+import type { Spoken } from "./story";
 import type { LobbyPlayer, Phase, RunResult } from "./sim/protocol";
+import type { CrewState } from "../lib/platform";
+import type { HostPlace } from "../net/crew";
 import type { LinkState, RoomInfo } from "../net/types";
 
 export type Screen = "boot" | "menu" | "lobby" | "game" | "end";
@@ -76,11 +79,17 @@ export interface UiState {
   trophy: { list: Trophy[]; left: number } | null;
   letter: Letter | null;
   /** What is being said right now. */
-  line: { id: string; who: Speaker; text: string } | null;
+  line: Spoken | null;
   shop: { items: ShopItem[]; sparks: number } | null;
   build: { perk: PerkDef; n: number }[];
-  lobby: { players: LobbyPlayer[]; difficulty: number; code: string; isHost: boolean; mySlot: number; inRun: boolean } | null;
+  /** `code` is what a friend has to type, whichever place keeps the room. */
+  lobby: { players: LobbyPlayer[]; difficulty: number; code: string; place: HostPlace; isHost: boolean; mySlot: number; inRun: boolean } | null;
+  /** Open crews on the site. */
   rooms: RoomInfo[] | null;
+  /** Open crews on this PC's networks; stays null in a browser. */
+  nearby: RoomInfo[] | null;
+  /** The crew that this PC hosts, with its invite codes; null for guests, on the site and in a browser. */
+  crew: CrewState | null;
   /** A client's route to the host; null for the host and alone. */
   link: LinkState | null;
   busy: string;
@@ -96,7 +105,7 @@ export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
     screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, line: null, shop: null,
-    build: [], lobby: null, rooms: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
+    build: [], lobby: null, rooms: null, nearby: null, crew: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;
   readonly subscribe = (f: () => void) => {
