@@ -87,7 +87,7 @@ export function saveProfile(p: Profile) {
 }
 
 export const DIFFICULTIES = [
-  { name: "Сумерки", desc: "Для первого рейса", hp: 0.85, dmg: 0.8, reward: 1 },
+  { name: "Сумерки", desc: "Для первого рейса", hp: 0.85, dmg: 0.68, reward: 1 },
   { name: "Ночь", desc: "Враги злее, углей больше", hp: 1.2, dmg: 1.15, reward: 1.5 },
   { name: "Глухая ночь", desc: "Больше элиты", hp: 1.65, dmg: 1.5, reward: 2.1 },
   { name: "Тишь", desc: "Мир почти погас", hp: 2.3, dmg: 1.9, reward: 3 },

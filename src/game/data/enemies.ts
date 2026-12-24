@@ -30,13 +30,13 @@ export interface EnemyDef {
 
 export const ENEMIES: Record<EnemyId, EnemyDef> = {
   shade: { id: "shade", name: "Шорох", hp: 46, speed: 9.2, dmg: 11, r: 0.6, h: 1.1, weak: { y: 0.8, z: 0.45, r: 0.3 }, flying: false, boss: false, xp: 5, sparks: 1, cost: 1, minThreat: 0, color: 0x57e6ff },
-  wick: { id: "wick", name: "Фитилеед", hp: 32, speed: 10.5, dmg: 32, r: 0.6, h: 1.2, weak: { y: 1.1, z: 0.1, r: 0.32 }, flying: false, boss: false, xp: 6, sparks: 1, cost: 1.6, minThreat: 1.2, color: 0xff5fae },
+  wick: { id: "wick", name: "Фитилеед", hp: 32, speed: 10.5, dmg: 28, r: 0.6, h: 1.2, weak: { y: 1.1, z: 0.1, r: 0.32 }, flying: false, boss: false, xp: 6, sparks: 1, cost: 1.6, minThreat: 1.2, color: 0xff5fae },
   moth: { id: "moth", name: "Моль", hp: 38, speed: 8.5, dmg: 10, r: 0.75, h: 0.9, weak: { y: 0.1, z: 0.35, r: 0.32 }, flying: true, boss: false, xp: 6, sparks: 1, cost: 1.5, minThreat: 0.5, color: 0xff6fe0 },
   mourner: { id: "mourner", name: "Плакальщик", hp: 95, speed: 4.6, dmg: 15, r: 0.7, h: 2.3, weak: { y: 1.95, z: 0.15, r: 0.34 }, flying: false, boss: false, xp: 12, sparks: 2, cost: 3, minThreat: 0.9, color: 0x6fd8ff },
   brute: { id: "brute", name: "Глыба", hp: 480, speed: 5.4, dmg: 34, r: 1.25, h: 3.3, weak: { y: 2.3, z: 0.8, r: 0.6 }, flying: false, boss: false, xp: 34, sparks: 6, cost: 9, minThreat: 1.8, color: 0x58f0ff },
   crab: { id: "crab", name: "Панцирник", hp: 210, speed: 5.2, dmg: 24, r: 1, h: 1.6, weak: { y: 0.95, z: -0.85, r: 0.55 }, flying: false, boss: false, xp: 17, sparks: 3, cost: 4, minThreat: 1, color: 0x5fffd0 },
   jelly: { id: "jelly", name: "Гроздь", hp: 78, speed: 4.4, dmg: 14, r: 0.7, h: 2, weak: { y: 0.05, z: 0, r: 0.3 }, flying: true, boss: false, xp: 11, sparks: 2, cost: 2.4, minThreat: 1.12, color: 0x9affe0 },
-  cog: { id: "cog", name: "Катун", hp: 120, speed: 6.4, dmg: 22, r: 0.9, h: 1.9, weak: { y: 0.95, z: 0, r: 0.34 }, flying: false, boss: false, xp: 13, sparks: 2, cost: 3, minThreat: 1.4, color: 0xffc46a },
+  cog: { id: "cog", name: "Катун", hp: 120, speed: 6.4, dmg: 18, r: 0.9, h: 1.9, weak: { y: 0.95, z: 0, r: 0.34 }, flying: false, boss: false, xp: 13, sparks: 2, cost: 3, minThreat: 1.4, color: 0xffc46a },
   gunner: { id: "gunner", name: "Дальнозор", hp: 92, speed: 6, dmg: 30, r: 0.65, h: 2.5, weak: { y: 2.1, z: 0.2, r: 0.36 }, flying: false, boss: false, xp: 15, sparks: 3, cost: 3.6, minThreat: 1.9, color: 0xff7a4a },
   doll: { id: "doll", name: "Замершая", hp: 120, speed: 13.5, dmg: 24, r: 0.6, h: 1.8, weak: { y: 1.5, z: 0.1, r: 0.3 }, flying: false, boss: false, xp: 13, sparks: 2, cost: 2.8, minThreat: 0, color: 0xf0e8ff },
   weaver: { id: "weaver", name: "Пряха", hp: 170, speed: 8, dmg: 20, r: 0.95, h: 1.9, weak: { y: 0, z: 0.3, r: 0.42 }, flying: true, boss: false, xp: 22, sparks: 4, cost: 5, minThreat: 3.4, color: 0xc9a2ff },

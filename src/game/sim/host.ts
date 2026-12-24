@@ -12,6 +12,11 @@ import {
   type PlayerState, type ProjKind, type RunResult,
 } from "./protocol";
 
+/** A boss outlives any build: damage faster than its whole health in `BOSS_TIME` seconds, past a first burst of `BOSS_ROOM`, counts for `BOSS_OVER`. */
+const BOSS_TIME = 30;
+const BOSS_ROOM = 0.12;
+const BOSS_OVER = 0.15;
+
 export interface Enemy extends V3 {
   id: number;
   type: EnemyId;
@@ -41,6 +46,8 @@ export interface Enemy extends V3 {
   shock: number;
   voided: number;
   reactCd: number;
+  /** Share of health a boss can still lose at full price; see `BOSS_ROOM`. */
+  room: number;
   phase: number;
   /** Boss script position and scratch values. */
   move: number;
@@ -301,7 +308,7 @@ export class HostSim {
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
-      elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0,
+      elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
       phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: false, dead: false,
       affix: null, veil: false, thread: 0, trail: 0,
     };
@@ -326,6 +333,11 @@ export class HostSim {
     if (!silent) dmg *= (e.veil || e.thread > 0 ? WARD : 1) * (e.type === "doll" && e.state === ES.idle ? FROZEN_DOLL : 1);
     if (e.shock > 0) dmg *= 1.15;
     if (e.frozen > 0) dmg *= 1.2;
+    if (e.def.boss) {
+      const full = Math.min(dmg, e.room * e.maxHp);
+      e.room -= full / e.maxHp;
+      dmg = full + (dmg - full) * BOSS_OVER;
+    }
     e.hp -= dmg;
     if (!silent) this.queueDn(by, e.id, dmg, crit, el);
     if (el !== "none") this.applyElement(e, el, by, dmg, rx);
@@ -758,6 +770,7 @@ export class HostSim {
   private enemyTick(e: Enemy, dt: number) {
     e.retarget -= dt;
     e.reactCd -= dt;
+    e.room = Math.min(BOSS_ROOM, e.room + dt / BOSS_TIME);
     e.chill -= dt;
     e.shock -= dt;
     e.voided -= dt;
