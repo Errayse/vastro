@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clamp, clamp01, type V3 } from "../core/util";
+import { CHART, toChart } from "./chart";
 
 interface Num {
   p: V3;
@@ -17,11 +18,35 @@ export interface Marker {
   p: V3;
   label: string;
   color: string;
-  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest";
+  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox";
   clampEdge: boolean;
   progress?: number;
   maxDist?: number;
 }
+
+export interface ChartMark {
+  x: number;
+  z: number;
+  color: string;
+  icon: Marker["icon"];
+  label: string;
+  /** Kept on the rim of the small map when it is out of its view. */
+  major: boolean;
+  yaw?: number;
+}
+export interface Chart {
+  img: HTMLCanvasElement;
+  x: number;
+  z: number;
+  yaw: number;
+  marks: ChartMark[];
+  foes: { x: number; z: number; big: boolean }[];
+  title: string;
+  sub: string;
+  open: boolean;
+}
+/** Metres across the small map, from its centre to its rim. */
+const NEAR = 46;
 
 const FONT = "'Golos Text', system-ui, sans-serif";
 
@@ -38,6 +63,8 @@ export class Overlay {
   private h = 0;
   private dpr = 1;
   spread = 0;
+  private rem = 16;
+  private openK = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const c = canvas.getContext("2d");
@@ -49,6 +76,7 @@ export class Overlay {
     this.dpr = Math.min(window.devicePixelRatio, 2);
     this.w = window.innerWidth;
     this.h = window.innerHeight;
+    this.rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     this.canvas.width = this.w * this.dpr;
     this.canvas.height = this.h * this.dpr;
   }
@@ -103,7 +131,7 @@ export class Overlay {
     return { x: (x * 0.5 + 0.5) * this.w, y: (-y * 0.5 + 0.5) * this.h, behind, dist };
   }
 
-  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean }) {
+  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null }) {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, this.w, this.h);
@@ -131,6 +159,159 @@ export class Overlay {
     }
     this.hurts = this.hurts.filter((h) => h.t > 0);
     c.globalAlpha = 1;
+    if (o.chart) {
+      this.small(o.chart);
+      this.openK += ((o.chart.open ? 1 : 0) - this.openK) * (1 - Math.exp(-16 * Math.max(dt, 0.008)));
+      if (this.openK > 0.01) this.big(o.chart, this.openK);
+    }
+  }
+
+  private dot(m: ChartMark, x: number, y: number, r: number) {
+    const c = this.ctx;
+    c.fillStyle = "rgba(9,16,32,.86)";
+    c.strokeStyle = m.color;
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(x, y, r, 0, 7);
+    c.fill();
+    c.stroke();
+    if (m.icon === "mate" || m.icon === "goal") {
+      c.fillStyle = m.color;
+      c.beginPath();
+      c.arc(x, y, r * 0.55, 0, 7);
+      c.fill();
+      return;
+    }
+    c.save();
+    c.translate(x, y);
+    c.scale(r / 10.5, r / 10.5);
+    c.fillStyle = c.strokeStyle = m.color;
+    c.lineWidth = 2;
+    this.glyph(m.icon, 0, 0);
+    c.restore();
+  }
+
+  private arrow(x: number, y: number, a: number, s: number) {
+    const c = this.ctx;
+    c.save();
+    c.translate(x, y);
+    c.rotate(a);
+    c.beginPath();
+    c.moveTo(0, -s);
+    c.lineTo(s * 0.72, s * 0.8);
+    c.lineTo(0, s * 0.42);
+    c.lineTo(-s * 0.72, s * 0.8);
+    c.closePath();
+    c.fillStyle = "#fff6e2";
+    c.strokeStyle = "rgba(8,12,28,.9)";
+    c.lineWidth = 2;
+    c.fill();
+    c.stroke();
+    c.restore();
+  }
+
+  /** The small map turns with the player. */
+  private small(m: Chart) {
+    const c = this.ctx;
+    const R = 5.6 * this.rem;
+    const cx = this.w - 1.8 * this.rem - R;
+    const cy = 1.5 * this.rem + R;
+    const k = R / NEAR;
+    const me = toChart(m.x, m.z);
+    c.save();
+    c.beginPath();
+    c.arc(cx, cy, R, 0, 7);
+    c.fillStyle = "rgba(9,16,32,.6)";
+    c.fill();
+    c.clip();
+    c.translate(cx, cy);
+    c.rotate(m.yaw);
+    const px = (toChart(0, 0).x - toChart(1, 0).x) || 1;
+    c.scale(k / px, k / px);
+    c.globalAlpha = 0.92;
+    c.drawImage(m.img, -me.x, -me.y);
+    c.restore();
+    c.globalAlpha = 1;
+    c.strokeStyle = "rgba(244,236,222,.55)";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(cx, cy, R, 0, 7);
+    c.stroke();
+    const cs = Math.cos(m.yaw);
+    const sn = Math.sin(m.yaw);
+    const place = (x: number, z: number) => {
+      const dx = (m.x - x) * k;
+      const dz = (m.z - z) * k;
+      return { x: dx * cs - dz * sn, y: dx * sn + dz * cs };
+    };
+    c.fillStyle = "#ff5470";
+    for (const f of m.foes) {
+      const p = place(f.x, f.z);
+      if (Math.hypot(p.x, p.y) > R - 4) continue;
+      c.beginPath();
+      c.arc(cx + p.x, cy + p.y, f.big ? 4 : 2.2, 0, 7);
+      c.fill();
+    }
+    for (const q of m.marks) {
+      const p = place(q.x, q.z);
+      const d = Math.hypot(p.x, p.y);
+      const lim = R - 2;
+      if (d > lim && !q.major) continue;
+      const f = d > lim ? lim / d : 1;
+      this.dot(q, cx + p.x * f, cy + p.y * f, 0.52 * this.rem * (q.icon === "mate" ? 0.75 : 1));
+    }
+    this.arrow(cx, cy, 0, 0.55 * this.rem);
+  }
+
+  /** The whole island on one sheet; the fight goes on behind it. */
+  private big(m: Chart, k: number) {
+    const c = this.ctx;
+    // The island takes the middle of the chart, so the empty rim may leave the sheet.
+    const side = Math.min(this.w * 0.8, this.h * 1.12);
+    const x0 = (this.w - side) / 2;
+    const y0 = (this.h - side) / 2 + 1.8 * this.rem;
+    const s = side / CHART;
+    c.save();
+    c.globalAlpha = k;
+    c.fillStyle = "rgba(8,12,26,.72)";
+    c.fillRect(0, 0, this.w, this.h);
+    c.translate(this.w / 2, this.h / 2);
+    c.scale(0.96 + 0.04 * k, 0.96 + 0.04 * k);
+    c.translate(-this.w / 2, -this.h / 2);
+    c.drawImage(m.img, x0, y0, side, side);
+    c.textAlign = "center";
+    c.fillStyle = "#f4ecde";
+    c.font = `400 ${2 * this.rem}px ${getComputedStyle(document.documentElement).getPropertyValue("--font-display") || "Georgia"}, Georgia, serif`;
+    c.fillText(m.title, this.w / 2, 2.6 * this.rem);
+    c.font = `400 ${0.95 * this.rem}px ${FONT}`;
+    c.fillStyle = "#b9bfd0";
+    c.fillText(m.sub, this.w / 2, 4.5 * this.rem);
+    for (const f of m.foes) {
+      if (!f.big) continue;
+      const p = toChart(f.x, f.z);
+      c.fillStyle = "#ff5470";
+      c.beginPath();
+      c.arc(x0 + p.x * s, y0 + p.y * s, 4, 0, 7);
+      c.fill();
+    }
+    for (const q of m.marks) {
+      const p = toChart(q.x, q.z);
+      const x = x0 + p.x * s;
+      const y = y0 + p.y * s;
+      const r = 0.72 * this.rem * (q.icon === "mate" || q.icon === "goal" ? 0.6 : 1);
+      this.dot(q, x, y, r);
+      if (!q.label) continue;
+      c.font = `600 ${0.88 * this.rem}px ${FONT}`;
+      c.lineWidth = 4;
+      c.lineJoin = "round";
+      c.strokeStyle = "rgba(8,12,28,.85)";
+      c.strokeText(q.label, x, y + r + 0.8 * this.rem);
+      c.fillStyle = "#fff6e2";
+      c.fillText(q.label, x, y + r + 0.8 * this.rem);
+    }
+    const p = toChart(m.x, m.z);
+    this.arrow(x0 + p.x * s, y0 + p.y * s, -m.yaw, 0.85 * this.rem);
+    c.restore();
   }
 
   private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean }) {
@@ -213,6 +394,9 @@ export class Overlay {
 
   private markers(cam: THREE.PerspectiveCamera, list: Marker[]) {
     const c = this.ctx;
+    // The corner under the small map belongs to the task list.
+    const edge = { x: this.w - 20 * this.rem, y: 26 * this.rem };
+    const parked: { x: number; y: number }[] = [];
     for (const m of list) {
       const s = this.project(m.p, cam);
       if (m.maxDist && s.dist > m.maxDist) continue;
@@ -227,9 +411,15 @@ export class Overlay {
         const f = s.behind ? k : Math.min(k, 1);
         x = this.w / 2 + dx * f;
         y = this.h / 2 + dy * f;
+        if (x > edge.x && y < edge.y) y = edge.y;
+        for (const q of parked) if (Math.abs(q.x - x) < 34 && Math.abs(q.y - y) < 46) y = q.y + 46;
+        if (y > this.h - 170 && x > edge.x) continue;
+        if (y > this.h - 20) continue;
+        parked.push({ x, y });
       }
       const near = Math.hypot(x - this.w / 2, y - this.h / 2) < 90;
-      c.globalAlpha = near ? 0.4 : 0.95;
+      const under = !off && x > edge.x && y < edge.y;
+      c.globalAlpha = under ? 0.25 : near ? 0.4 : 0.95;
       c.save();
       c.translate(x, y);
       c.rotate(Math.PI / 4);
@@ -250,6 +440,10 @@ export class Overlay {
         c.lineWidth = 4;
         c.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * m.progress);
         c.stroke();
+      }
+      if (under) {
+        c.globalAlpha = 1;
+        continue;
       }
       const label = m.icon === "mate" ? m.label : `${m.label ? `${m.label}  ` : ""}${Math.round(s.dist)} м`;
       c.font = `600 13px ${FONT}`;
@@ -291,6 +485,16 @@ export class Overlay {
         break;
       case "well":
         c.moveTo(x, y - 7); c.quadraticCurveTo(x + 7, y + 3, x, y + 6); c.quadraticCurveTo(x - 7, y + 3, x, y - 7); c.fill();
+        break;
+      case "quest":
+        c.moveTo(x - 1.6, y - 7); c.lineTo(x + 1.6, y - 7); c.lineTo(x + 0.9, y + 1.6); c.lineTo(x - 0.9, y + 1.6); c.closePath(); c.fill();
+        c.beginPath(); c.arc(x, y + 5, 1.6, 0, 7); c.fill();
+        break;
+      case "goal":
+        c.arc(x, y, 3.4, 0, 7); c.fill();
+        break;
+      case "mailbox":
+        c.rect(x - 6.5, y - 4.5, 13, 9); c.moveTo(x - 6.5, y - 4.5); c.lineTo(x, y + 1); c.lineTo(x + 6.5, y - 4.5); c.stroke();
         break;
       case "mate":
         break;

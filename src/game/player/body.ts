@@ -5,13 +5,20 @@ import type { Input } from "./input";
 
 export type BodyEvent =
   | { e: "jump"; air: boolean }
-  | { e: "land"; speed: number }
+  | { e: "land"; speed: number; pound: Pound | null }
   | { e: "dash" }
   | { e: "slide" }
   | { e: "pad" }
   | { e: "step" }
   | { e: "fall" }
-  | { e: "hookEnd"; arrived: boolean };
+  | { e: "lungeEnd" }
+  | { e: "hookEnd"; arrived: boolean; enemy: number };
+
+/** A deliberate drop: from the slide key in the air, or from the class ability. */
+export interface Pound {
+  from: number;
+  skill: boolean;
+}
 
 export interface Hook {
   p: V3;
@@ -35,6 +42,16 @@ export class Body {
   grounded = false;
   sliding = false;
   dashT = 0;
+  /** Seconds since the last dash or lunge began. */
+  sinceDash = 9;
+  lungeT = 0;
+  gliding = false;
+  /** Run speed bonus that changes from moment to moment. */
+  haste = 1;
+  /** Pull of the island, a share of the ordinary one. */
+  gravity = 1;
+  pound: Pound | null = null;
+  private lungeDir: V3 = { x: 0, y: 0, z: 0 };
   invuln = 0;
   jumpsLeft = 2;
   dashes = 2;
@@ -60,7 +77,8 @@ export class Body {
     this.yaw = yaw;
     this.pitch = 0;
     this.hook = null;
-    this.dashT = 0;
+    this.dashT = this.lungeT = 0;
+    this.pound = null;
     this.sliding = false;
     this.invuln = 1.5;
   }
@@ -77,20 +95,47 @@ export class Body {
   }
 
   startHook(p: V3, enemy: number, dist: number) {
+    this.pound = null;
     this.hook = { p: { ...p }, enemy, t: 0, fly: dist / 130 };
+  }
+
+  /** Class ability of the runner: a straight flight that ignores gravity. */
+  lunge(d: V3, time: number) {
+    const y = this.grounded ? Math.max(d.y, 0.05) : d.y;
+    const l = Math.hypot(d.x, y, d.z) || 1;
+    this.lungeDir = { x: d.x / l, y: y / l, z: d.z / l };
+    this.lungeT = time;
+    this.dashT = 0;
+    this.sinceDash = 0;
+    this.sliding = false;
+    this.hook = null;
+    this.invuln = Math.max(this.invuln, time + 0.2);
+  }
+  /** Class ability of the stoker: up, over, and down hard. */
+  leap(d: V3) {
+    const l = Math.hypot(d.x, d.z) || 1;
+    this.v = { x: (d.x / l) * 13, y: 13.5, z: (d.z / l) * 13 };
+    this.p.y += 0.15;
+    this.grounded = this.sliding = false;
+    this.dashT = 0;
+    this.hook = null;
+    this.pound = { from: this.p.y, skill: true };
+    this.invuln = Math.max(this.invuln, 0.7);
   }
 
   endHook(arrived: boolean, stats: Stats) {
     if (!this.hook) return;
+    const enemy = this.hook.enemy;
     this.hook = null;
     this.hookCd = 3.6 * stats.hookCd;
     this.jumpsLeft = Math.max(this.jumpsLeft, stats.jumps - 1);
     if (this.v.y > -4) this.v.y = Math.min(this.v.y + 4.5, 16);
-    this.events.push({ e: "hookEnd", arrived });
+    this.events.push({ e: "hookEnd", arrived, enemy });
   }
 
   update(dt: number, input: Input | null, stats: Stats, w: World) {
     this.invuln -= dt;
+    this.sinceDash += dt;
     this.slideCd -= dt;
     this.padCd -= dt;
     if (!this.hook) this.hookCd -= dt;
@@ -113,16 +158,18 @@ export class Body {
       wx /= wl;
       wz /= wl;
     }
-    const max = 8.8 * stats.speed;
+    const max = 8.8 * stats.speed * this.haste;
 
     if (input?.hit("jump")) this.buffer = 0.13;
     this.buffer -= dt;
     this.coyote = this.grounded ? 0.12 : this.coyote - dt;
 
-    if (input?.hit("dash") && this.dashes > 0 && this.dashT <= 0) {
+    if (input?.hit("dash") && this.dashes > 0 && this.dashT <= 0 && this.lungeT <= 0) {
       this.dashes--;
-      this.dashT = 0.17;
-      this.invuln = Math.max(this.invuln, 0.26);
+      this.dashT = 0.17 * stats.dashPow;
+      this.sinceDash = 0;
+      this.pound = null;
+      this.invuln = Math.max(this.invuln, 0.09 + 0.17 * stats.dashPow);
       const d = wl > 0 ? { x: wx, y: 0, z: wz } : { x: sn, y: 0, z: cs };
       this.dashDir = d;
       this.sliding = false;
@@ -130,7 +177,10 @@ export class Body {
       this.events.push({ e: "dash" });
     }
 
-    if (input?.hit("slide") && !this.grounded && this.v.y > -30 && !this.hook) this.v.y = -30;
+    if (input?.hit("slide") && !this.grounded && this.v.y > -30 && !this.hook && this.lungeT <= 0) {
+      this.v.y = -30;
+      this.pound ??= { from: this.p.y, skill: false };
+    }
     if (input?.down("slide") && this.grounded && !this.sliding && this.slideCd <= 0 && this.speed > 3.5) {
       this.sliding = true;
       const sp = Math.max(this.speed * 1.12, 14.5 * stats.speed);
@@ -144,7 +194,15 @@ export class Body {
       this.slideCd = 0.3;
     }
 
-    if (this.dashT > 0) {
+    if (this.lungeT > 0) {
+      this.lungeT -= dt;
+      const sp = this.lungeT > 0 ? 64 : 17;
+      this.v = { x: this.lungeDir.x * sp, y: this.lungeDir.y * sp, z: this.lungeDir.z * sp };
+      if (this.lungeT <= 0) {
+        this.jumpsLeft = Math.max(this.jumpsLeft, 1);
+        this.events.push({ e: "lungeEnd" });
+      }
+    } else if (this.dashT > 0) {
       this.dashT -= dt;
       const sp = this.dashT > 0 ? 30 : Math.max(max * 1.35, 12);
       this.v.x = this.dashDir.x * sp;
@@ -153,9 +211,18 @@ export class Body {
     } else if (this.grounded) {
       if (this.sliding) {
         const n = w.normal(this.p.x, this.p.z);
-        this.v.x += n.x * 30 * dt + wx * 8 * dt;
-        this.v.z += n.z * 30 * dt + wz * 8 * dt;
-        const k = Math.exp(-0.75 * dt);
+        const steer = stats.skate > 0 ? 34 : 8;
+        const was = this.speed;
+        this.v.x += n.x * 30 * dt + wx * steer * dt;
+        this.v.z += n.z * 30 * dt + wz * steer * dt;
+        // Skating turns without paying for it: the keys bend the path, only slopes and friction change the pace.
+        const now = this.speed;
+        if (stats.skate > 0 && now > 0.1) {
+          const keep = Math.min(Math.max(was, 13 * stats.speed), 27) / now;
+          this.v.x *= keep;
+          this.v.z *= keep;
+        }
+        const k = Math.exp((stats.skate > 0 ? -0.02 : -0.75) * dt);
         this.v.x *= k;
         this.v.z *= k;
       } else {
@@ -177,12 +244,12 @@ export class Body {
         this.buffer = 0;
         if (this.hook) this.endHook(false, stats);
         if (ground) {
-          this.v.y = this.sliding ? 9.8 : 9.4;
+          this.v.y = (this.sliding ? 9.8 : 9.4) * stats.jump;
           this.jumpsLeft = stats.jumps - 1;
           this.coyote = 0;
         } else {
           this.jumpsLeft--;
-          this.v.y = Math.max(this.v.y, 0) * 0.3 + 9.8;
+          this.v.y = Math.max(this.v.y, 0) * 0.3 + 9.8 * stats.jump;
           // The air jump also redirects momentum toward the keys.
           if (wl > 0) {
             const sp = Math.max(this.speed, max * 0.8);
@@ -193,11 +260,15 @@ export class Body {
         this.grounded = false;
         this.sliding = false;
         this.dashT = 0;
+        this.pound = null;
         this.events.push({ e: "jump", air: !ground });
       }
     }
 
-    let grav = this.v.y < 0 ? GRAV * 1.18 : GRAV;
+    let grav = (this.v.y < 0 ? GRAV * 1.18 : GRAV) * stats.grav * this.gravity;
+    // The leap hangs for a moment, then drops like a bell.
+    if (this.pound?.skill && this.v.y < 3) this.v.y = -46;
+    this.gliding = stats.glide > 0 && !this.grounded && !this.hook && !this.pound && this.dashT <= 0 && this.lungeT <= 0 && this.v.y < 0 && !!input?.down("jump");
     if (this.hook) {
       const h = this.hook;
       h.t += dt;
@@ -222,7 +293,11 @@ export class Body {
         if (arrived || h.t > 2.4 || !input?.down("hook")) this.endHook(arrived, stats);
       }
     }
-    if (this.dashT <= 0) this.v.y = Math.max(this.v.y - grav * dt, -48);
+    if (this.dashT <= 0 && this.lungeT <= 0) this.v.y = Math.max(this.v.y - grav * dt, -48);
+    if (this.gliding) {
+      this.v.y = Math.max(this.v.y, damp(this.v.y, -1.9, 9, dt));
+      this.accelerate(wx, wz, max * 1.25, 3, dt);
+    }
 
     this.move(dt, w);
     this.pads(w, stats);
@@ -301,7 +376,7 @@ export class Body {
         }
       }
       const g = w.ground(this.p.x, this.p.z, Math.max(oy, this.p.y), STEP);
-      const snap = was && this.v.y <= 0.01 && this.dashT <= 0 ? 0.55 : 0;
+      const snap = was && this.v.y <= 0.01 && this.dashT <= 0 && this.lungeT <= 0 ? 0.55 : 0;
       if (this.p.y <= g || (snap && this.p.y - g < snap && g > -20)) {
         fall = Math.min(fall, this.v.y);
         this.p.y = g;
@@ -311,7 +386,8 @@ export class Body {
     }
     if (this.grounded) {
       this.jumpsLeft = Math.max(this.jumpsLeft, 1);
-      if (!was && this.air > 0.12) this.events.push({ e: "land", speed: -fall });
+      if (!was && this.air > 0.12) this.events.push({ e: "land", speed: -fall, pound: this.pound });
+      this.pound = null;
       this.air = 0;
     } else {
       if (was) this.jumpsLeft = Math.max(this.jumpsLeft, 1);
@@ -323,7 +399,9 @@ export class Body {
     if (this.padCd > 0) return;
     for (const q of w.pads) {
       if (Math.hypot(q.x - this.p.x, q.z - this.p.z) > 1.7 || Math.abs(this.p.y - q.y) > 1) continue;
-      this.v = { x: q.vx, y: q.vy, z: q.vz };
+      // The same arc under any pull.
+      const k = Math.sqrt(this.gravity * stats.grav);
+      this.v = { x: q.vx * k, y: q.vy * k, z: q.vz * k };
       this.p.y += 0.2;
       this.grounded = this.sliding = false;
       this.jumpsLeft = stats.jumps - 1;

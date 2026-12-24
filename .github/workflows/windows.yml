@@ -1,0 +1,52 @@
+name: Windows app
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - public/**
+      - desktop/**
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - .github/workflows/windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run pc:dist
+      - name: Play the packaged game
+        run: node desktop/smoke.mjs desktop/dist/release/win-unpacked/Vastro.exe
+        timeout-minutes: 15
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-screenshots
+          path: desktop/dist/smoke/*.png
+          if-no-files-found: ignore
+      - name: Upload the installer and the portable build
+        uses: actions/upload-artifact@v7
+        with:
+          name: vastro-windows
+          path: desktop/dist/release/Vastro-*.exe
+          compression-level: 0
+          if-no-files-found: error

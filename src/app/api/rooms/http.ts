@@ -8,6 +8,8 @@ export interface CodeContext {
 export const SMALL_BODY = 4 * 1024;
 /** A 16 KB message can double when its quotes and line breaks are escaped. */
 export const SIGNAL_BODY = 36 * 1024;
+/** Three 64 KB batches would never come at once: the limit only has to pass one full batch and its escapes. */
+export const RELAY_BODY = 160 * 1024;
 
 const STATUS: Record<RoomErrorCode, number> = {
   bad_request: 400,
@@ -22,16 +24,47 @@ const STATUS: Record<RoomErrorCode, number> = {
   too_many_rooms: 503,
 };
 
+const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+
 function reply(body: unknown, status: number): Response {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+  return Response.json(body, { status, headers: HEADERS });
+}
+
+/**
+ * Streams each value as a line of JSON. The first one is awaited here, so an error before it
+ * still becomes an ordinary error response.
+ */
+export async function respondLines(lines: AsyncGenerator<unknown>, onCancel: () => void): Promise<Response> {
+  const encoder = new TextEncoder();
+  let next: IteratorResult<unknown> | null = await lines.next();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const step = next ?? (await lines.next());
+        next = null;
+        if (step.done) controller.close();
+        else controller.enqueue(encoder.encode(`${JSON.stringify(step.value)}\n`));
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    cancel: onCancel,
+  });
+  return new Response(body, {
+    headers: {
+      ...HEADERS,
+      "Cache-Control": "no-store, no-transform",
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      // Asks nginx-like proxies to pass each line on at once.
+      "X-Accel-Buffering": "no",
+    },
   });
 }
 
 export async function respond(action: () => Promise<unknown>): Promise<Response> {
   try {
-    return reply(await action(), 200);
+    const result = await action();
+    return result instanceof Response ? result : reply(result, 200);
   } catch (error) {
     if (error instanceof RoomError) return reply({ error: error.code }, STATUS[error.code]);
     // Database errors can quote row values, so only their type and SQLSTATE are logged.

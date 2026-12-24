@@ -1,17 +1,21 @@
 import type { V3 } from "../core/util";
 import { BIOMES } from "../data/biomes";
+import { isClass } from "../data/classes";
 import { ENEMY_IDS } from "../data/enemies";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELL_IDS } from "../data/spells";
+import { QUESTS } from "../data/story";
 import { ELEMENTS, WEAPON_IDS } from "../data/weapons";
-import { MAX_PLAYERS, type ClientMsg, type HostMsg, type Phase, type PlayerFx, type ProjKind } from "./protocol";
+import { MAX_PLAYERS, type ClientMsg, type Cue, type HostMsg, type Phase, type PlayerFx, type ProjKind, type ZoneKind } from "./protocol";
 
 type Fields = Record<string, unknown>;
 type Check = (v: unknown) => boolean;
 type Checks<K extends string> = Record<K, (m: Fields) => boolean>;
 
 const PHASES: readonly Phase[] = ["beacons", "gate", "boss", "depart"];
-const PROJ_KINDS: readonly ProjKind[] = ["orb", "spit", "queen", "eclipse"];
+const PROJ_KINDS: readonly ProjKind[] = ["orb", "spit", "queen", "eclipse", "spark", "rock", "blade"];
+const ZONES: readonly ZoneKind[] = ["fire", "shock", "void"];
+const CUES: readonly Cue[] = ["charge", "rev", "bounce", "crash", "scream", "crack", "thread", "throw", "unward", "elite", "pearl", "valve", "forge", "bow"];
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const within = (v: unknown, lo: number, hi: number) => num(v) && v >= lo && v <= hi;
@@ -33,17 +37,22 @@ const difficulty: Check = (v) => int(v, 0, DIFFICULTIES.length - 1);
 const stage: Check = (v) => int(v, 0, BIOMES.length - 1);
 const weapons: Check = (v) => Array.isArray(v) && v.length === 2 && v.every((w) => oneOf(WEAPON_IDS, w));
 
+const cls: Check = (v) => v === undefined || isClass(v);
+
 const FX: Checks<PlayerFx["f"]> = {
   shot: (f) => oneOf(WEAPON_IDS, f.w) && vec(f.a) && list(f.b, 8, vec),
   nade: (f) => vec(f.p) && vec(f.v),
+  throw: (f) => oneOf(WEAPON_IDS, f.w) && vec(f.p) && vec(f.v),
   fireball: (f) => vec(f.p) && vec(f.v),
   dash: (f) => vec(f.p),
   hook: (f) => f.p === null || vec(f.p),
   swarm: (f) => vec(f.p) && list(f.ids, 32, id),
+  skill: (f) => isClass(f.c) && vec(f.p) && list(f.b, 24, vec),
+  slam: (f) => vec(f.p) && within(f.r, 0, 40),
 };
 
 const CLIENT: Checks<ClientMsg["k"]> = {
-  hello: (m) => typeof m.name === "string" && int(m.color, 0, 255) && level(m.level) && weapons(m.weapons),
+  hello: (m) => typeof m.name === "string" && int(m.color, 0, 255) && level(m.level) && weapons(m.weapons) && cls(m.cls),
   hit: (m) => list(m.list, 256, (h) => Array.isArray(h) && h.length === 4 && h.every(num) && within(h[1], 0, 1e6) && int(h[3], 0, ELEMENTS.length - 1)),
   boom: (m) => vec(m.p) && within(m.r, 0, 40) && damage(m.dmg) && num(m.kb) && num(m.rx) && oneOf(ELEMENTS, m.el) && bool(m.fx),
   cast: (m) => oneOf(SPELL_IDS, m.s) && vec(m.p) && vec(m.d) && within(m.pow, 0, 1e6) && within(m.r, 0, 80) && num(m.rx),
@@ -55,20 +64,29 @@ const CLIENT: Checks<ClientMsg["k"]> = {
   fx: (m) => obj(m.fx) && known(FX, m.fx.f, m.fx),
 };
 
+const quest: Check = (v) => v === null || (obj(v) && oneOf(QUESTS, v.q) && id(v.id) && within(v.n, 0, 1000) && within(v.max, 0, 1000) && within(v.t, 0, 1000)
+  && list(v.pts, 12, (p) => Array.isArray(p) && p.length === 4 && p.every((x) => within(x, -1000, 1000))));
+
 const HOST: Checks<HostMsg["k"]> = {
   welcome: (m) => int(m.slot, 1, MAX_PLAYERS - 1),
-  lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons))
+  lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons) && cls(p.cls))
     && difficulty(m.difficulty) && bool(m.inRun) && typeof m.code === "string" && /^[A-Z0-9]{0,8}$/.test(m.code),
   stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500),
   hud: (m) => oneOf(PHASES, m.phase) && within(m.time, 0, 1e6) && num(m.threat) && level(m.level) && num(m.xp)
     && Array.isArray(m.beacons) && m.beacons.length === 3 && m.beacons.every((b) => within(b, 0, 1)) && int(m.active, -1, 2)
     && (m.boss === null || (obj(m.boss) && oneOf(ENEMY_IDS, m.boss.type) && within(m.boss.hp, 0, 1)))
+    && obj(m.power) && int(m.power.on, 0, 2) && within(m.power.t, 0, 1000) && quest(m.quest)
     && list(m.used, 256, id) && list(m.ready, MAX_PLAYERS, slot) && list(m.kills, MAX_PLAYERS, id),
   die: (m) => id(m.id) && by(m.by) && oneOf(ENEMY_IDS, m.t) && vec(m.p) && bool(m.elite) && bool(m.crit) && within(m.sp, 0, 1000),
   proj: (m) => oneOf(PROJ_KINDS, m.kind) && damage(m.dmg) && num(m.home)
     && list(m.list, 256, (p) => Array.isArray(p) && p.length === 6 && p.every((v) => within(v, -1000, 1000))),
   tele: (m) => vec(m.p) && within(m.r, 0, 100) && within(m.delay, 0, 60) && damage(m.dmg) && color(m.color) && bool(m.big),
   ring: (m) => vec(m.p) && within(m.speed, 0.1, 500) && within(m.max, 0, 500) && damage(m.dmg) && color(m.color),
+  line: (m) => vec(m.a) && vec(m.b) && within(m.w, 0, 20) && within(m.delay, 0, 60) && within(m.run, 0, 20) && damage(m.dmg) && color(m.color),
+  snipe: (m) => id(m.id) && vec(m.a) && vec(m.b) && within(m.delay, 0, 10) && damage(m.dmg),
+  zone: (m) => oneOf(ZONES, m.kind) && vec(m.p) && within(m.r, 0, 40) && within(m.dur, 0, 60) && damage(m.dmg),
+  cue: (m) => oneOf(CUES, m.c) && vec(m.p),
+  quest: (m) => oneOf(QUESTS, m.q) && oneOf(["start", "done", "fail"], m.state) && id(m.id),
   beams: (m) => id(m.id) && int(m.n, 1, 32) && num(m.a0) && num(m.w) && within(m.wind, 0, 60) && within(m.dur, 0, 60) && within(m.len, 0, 500) && damage(m.dmg),
   pull: (m) => id(m.id) && within(m.dur, 0, 60) && within(m.force, 0, 500),
   boom: (m) => vec(m.p) && within(m.r, 0, 40) && oneOf(ELEMENTS, m.el) && by(m.by),
@@ -84,7 +102,7 @@ const HOST: Checks<HostMsg["k"]> = {
   revive: (m) => slot(m.slot) && by(m.by),
   respawn: () => true,
   end: ({ result: r }) => obj(r) && bool(r.win) && within(r.time, 0, 1e6) && stage(r.stage) && list(r.kills, MAX_PLAYERS, id)
-    && int(r.beacons, 0, BIOMES.length * 3) && int(r.bosses, 0, BIOMES.length) && difficulty(r.difficulty),
+    && int(r.beacons, 0, BIOMES.length * 3) && int(r.bosses, 0, BIOMES.length) && int(r.quests, 0, BIOMES.length * 2) && difficulty(r.difficulty),
   fx: (m) => slot(m.by) && obj(m.fx) && known(FX, m.fx.f, m.fx),
   leave: (m) => slot(m.slot),
 };

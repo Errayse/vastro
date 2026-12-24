@@ -537,12 +537,12 @@ FORMANTS = {
 
 
 @functools.lru_cache(2000)
-def choir(m, dur, vel=1.0, vowel="ah", att=.5, rel=.9):
+def choir(m, dur, vel=1.0, vowel="ah", att=.5, rel=.9, breath=.05):
     n = secs(dur)
     e = adsr(n, att, 2, .9, rel)
     n = len(e)
     s = _unison(mtof(m), n, 6, 9, int(m) + 211, vib=16, vib_hz=5.1, vib_delay=.1)
-    s = s + pan(white(n, int(m) + 1), 0) * .05
+    s = s + pan(white(n, int(m) + 1), 0) * breath
     out = np.zeros_like(s)
     for f, bw, a in FORMANTS[vowel]:
         f2 = max(f, mtof(m) * 1.02) if f < 800 else f
@@ -678,6 +678,42 @@ def tick(vel=1.0, tock=False):
             ((1870, .8, .012), (2890, .7, .009), (4310, .5, .007), (6240, .35, .004), (640, .4, .010)))
     s += hp(white(n, 7), 3000) * np.exp(-t / .0015) * .5
     return pan(fade(s, .0003, .02) * .22 * vel, 0)
+
+
+@functools.lru_cache(4000)
+def marimba(m, vel=1.0, dec=None):
+    """Rosewood bar over a tube: tuned 1:4 partial, a dull 1:9.2 knock and a soft mallet."""
+    f = mtof(m)
+    dec = dec or np.clip(.34 * (261 / f) ** .6, .07, .6)
+    n = secs(dec * 4.5)
+    t = tt(n)
+    s = np.sin(TAU * f * t) * np.exp(-t / dec)
+    for ratio, a, k in ((3.99, .30, .24), (9.2, .13, .08)):
+        if f * ratio < 16000:
+            s += a * vel * np.sin(TAU * f * ratio * t) * np.exp(-t / (dec * k))
+    th = bp(white(secs(.015), int(m) + 3), 400, 3200) * exp_env(secs(.015), .003, .0003)
+    s[:len(th)] += th * .22
+    return pan(fade(s, .0008, dec) * .5 * vel, 0)
+
+
+@functools.lru_cache(500)
+def woodblock(vel=1.0, f=920):
+    n = secs(.11)
+    t = tt(n)
+    s = sum(a * np.sin(TAU * f * r * t) * np.exp(-t / d) for r, a, d in ((1, 1, .017), (1.52, .55, .011), (2.74, .3, .006)))
+    s += bp(white(n, 171), 900, 5000) * np.exp(-t / .002) * .35
+    return pan(fade(s, .0004, .03) * .4 * vel, 0)
+
+
+@functools.lru_cache(500)
+def cog(vel=1.0, f=640, dec=.06):
+    """Brass gear tooth: a clanking plate with inharmonic modes."""
+    n = secs(dec * 5)
+    t = tt(n)
+    s = sum(a * np.sin(TAU * f * r * t + r) * np.exp(-t / (dec * d)) for r, a, d in
+            ((.42, .5, .7), (1, 1, 1), (1.71, .8, .8), (2.63, .55, .55), (3.9, .35, .35), (5.6, .2, .2)))
+    s += hp(white(n, 173), 2500) * np.exp(-t / .002) * .5
+    return pan(fade(s, .0004, dec * 1.5) * .26 * vel, 0)
 
 
 @functools.lru_cache(500)

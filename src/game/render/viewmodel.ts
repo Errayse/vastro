@@ -16,6 +16,10 @@ const POSE: Record<WeaponId, Pose> = {
   rail: { x: 0.2, y: -0.21, z: -0.5, s: 0.75 },
   launcher: { x: 0.23, y: -0.23, z: -0.46, s: 0.8 },
   tesla: { x: 0.21, y: -0.2, z: -0.46, s: 0.8 },
+  bow: { x: 0.2, y: -0.2, z: -0.5, s: 0.8 },
+  flame: { x: 0.22, y: -0.22, z: -0.46, s: 0.85 },
+  disc: { x: 0.21, y: -0.21, z: -0.46, s: 0.85 },
+  needle: { x: 0.2, y: -0.19, z: -0.44, s: 0.9 },
 };
 
 /** The gun in the player's hands: sway, bob, recoil spring, reload and swap motion. */

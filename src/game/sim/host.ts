@@ -1,13 +1,21 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
-import { ENEMIES, STAGE_BOSS, type EnemyDef, type EnemyId } from "../data/enemies";
+import { AFFIXES, ENEMIES, FROZEN_DOLL, NEST_GUARDS, ROSTER, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELLS, type ReactionId } from "../data/spells";
 import { ELEMENTS, type Element, type WeaponId } from "../data/weapons";
-import { ABYSS_Y, ARENA_R, World, type Poi } from "../world/world";
+import { ABYSS_Y, World, type Poi } from "../world/world";
+import { aiEclipse, aiQueen, aiRinger } from "./bosses";
+import { aiBrute, aiCog, aiCrab, aiDoll, aiDuelist, aiGunner, aiJelly, aiMoth, aiMourner, aiShade, aiWeaver, aiWick } from "./brains";
+import { Island } from "./island";
 import {
   encodeSnapshot, ES, PF, SF, type ClientMsg, type EnemyState, type HostMsg, type HudState, type LobbyPlayer, type Phase,
-  type PlayerState, type RunResult,
+  type PlayerState, type ProjKind, type RunResult,
 } from "./protocol";
+
+/** A boss outlives any build: damage faster than its whole health in `BOSS_TIME` seconds, past a first burst of `BOSS_ROOM`, counts for `BOSS_OVER`. */
+const BOSS_TIME = 30;
+const BOSS_ROOM = 0.12;
+const BOSS_OVER = 0.15;
 
 export interface Enemy extends V3 {
   id: number;
@@ -38,6 +46,8 @@ export interface Enemy extends V3 {
   shock: number;
   voided: number;
   reactCd: number;
+  /** Share of health a boss can still lose at full price; see `BOSS_ROOM`. */
+  room: number;
   phase: number;
   /** Boss script position and scratch values. */
   move: number;
@@ -46,6 +56,13 @@ export interface Enemy extends V3 {
   goal: V3;
   nest: boolean;
   dead: boolean;
+  affix: Affix | null;
+  /** The veil of an elite still holds. */
+  veil: boolean;
+  /** Seconds the weaver's thread keeps protecting it. */
+  thread: number;
+  /** Time to the next fiery footprint. */
+  trail: number;
 }
 
 export interface SimPlayer {
@@ -76,6 +93,8 @@ const ENEMY_CAP = 58;
 
 export class HostSim {
   world!: World;
+  island!: Island;
+  private quests = 0;
   readonly players = new Map<number, SimPlayer>();
   readonly enemies = new Map<number, Enemy>();
   phase: Phase = "beacons";
@@ -87,7 +106,7 @@ export class HostSim {
   active = -1;
   ended = false;
   private seed = 1;
-  private rng: Rng = Math.random;
+  rng: Rng = Math.random;
   private nextId = 1;
   private credits = 0;
   private spawnT = 4;
@@ -107,7 +126,7 @@ export class HostSim {
   private nestId = -1;
   private nestAwake = false;
 
-  constructor(private readonly emit: (m: HostMsg, to?: number) => void, readonly difficulty: number) {}
+  constructor(readonly emit: (m: HostMsg, to?: number) => void, readonly difficulty: number) {}
 
   addPlayer(p: LobbyPlayer) {
     this.players.set(p.slot, {
@@ -140,6 +159,8 @@ export class HostSim {
   loadStage(stage: number) {
     this.stage = stage;
     this.world = new World(this.seed, stage);
+    this.quests += this.island?.done ?? 0;
+    this.island = new Island(this, stage);
     this.enemies.clear();
     this.wells = [];
     this.drops.clear();
@@ -165,7 +186,7 @@ export class HostSim {
   get threat() {
     return 1 + this.stage * 1.15 + (this.time / 60) * 0.13 + this.lit * 0.16;
   }
-  private alive() {
+  alive() {
     return [...this.players.values()].filter((p) => p.seen && !(p.s.flags & (PF.down | PF.dead)));
   }
 
@@ -232,11 +253,12 @@ export class HostSim {
         this.emit({ k: "beacon", i, state: "start" });
         break;
       }
+      case "quest":
+        this.island.start(poi);
+        break;
       case "chest":
       case "altar":
-        this.used.add(id);
-        this.emit({ k: "used", id, by: p.slot });
-        break;
+      case "mailbox":
       case "well":
         this.used.add(id);
         this.emit({ k: "used", id, by: p.slot });
@@ -256,6 +278,11 @@ export class HostSim {
       default:
         assertNever(poi.kind);
     }
+  }
+
+  markUsed(id: number) {
+    this.used.add(id);
+    this.emit({ k: "used", id, by: -1 });
   }
 
   private startBoss() {
@@ -281,14 +308,20 @@ export class HostSim {
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
-      elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0,
+      elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
       phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: false, dead: false,
+      affix: null, veil: false, thread: 0, trail: 0,
     };
+    if (elite && !def.boss) {
+      e.affix = AFFIXES[Math.floor(this.rng() * AFFIXES.length)];
+      e.veil = e.affix === "ward";
+      this.emit({ k: "cue", c: "elite", p: { x, y: e.y, z } });
+    }
     this.enemies.set(e.id, e);
     return e;
   }
 
-  private dmgOut(e: Enemy) {
+  dmgOut(e: Enemy) {
     return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + (this.time / 60) * 0.013) * (e.elite ? 1.35 : 1));
   }
 
@@ -296,12 +329,23 @@ export class HostSim {
 
   damage(e: Enemy, dmg: number, by: number, crit: boolean, el: Element, rx: number, silent: boolean) {
     if (e.dead || (e.state === ES.spawn && e.def.boss)) return;
+    // Hits found by a client already account for the veil: it saw the same one.
+    if (!silent) dmg *= (e.veil || e.thread > 0 ? WARD : 1) * (e.type === "doll" && e.state === ES.idle ? FROZEN_DOLL : 1);
     if (e.shock > 0) dmg *= 1.15;
     if (e.frozen > 0) dmg *= 1.2;
+    if (e.def.boss) {
+      const full = Math.min(dmg, e.room * e.maxHp);
+      e.room -= full / e.maxHp;
+      dmg = full + (dmg - full) * BOSS_OVER;
+    }
     e.hp -= dmg;
     if (!silent) this.queueDn(by, e.id, dmg, crit, el);
     if (el !== "none") this.applyElement(e, el, by, dmg, rx);
     if (e.hp <= 0) this.kill(e, by, crit);
+    else if (e.veil && e.hp < e.maxHp * 0.5) {
+      e.veil = false;
+      this.emit({ k: "cue", c: "unward", p: this.center(e) });
+    }
   }
 
   private queueDn(by: number, id: number, dmg: number, crit: boolean, el: Element) {
@@ -369,15 +413,15 @@ export class HostSim {
     }
   }
 
-  private push(e: Enemy, dx: number, dz: number, k: number) {
-    if (e.def.boss) return;
+  push(e: Enemy, dx: number, dz: number, k: number) {
+    if (e.def.boss || e.type === "anchor") return;
     const l = Math.hypot(dx, dz) || 1;
-    const m = e.type === "brute" ? 0.3 : 1;
+    const m = e.type === "brute" ? 0.3 : e.type === "crab" || e.type === "duelist" ? 0.45 : 1;
     e.kx += (dx / l) * k * m;
     e.kz += (dz / l) * k * m;
   }
 
-  private kill(e: Enemy, by: number, crit: boolean) {
+  kill(e: Enemy, by: number, crit: boolean) {
     if (e.dead) return;
     e.dead = true;
     this.enemies.delete(e.id);
@@ -390,6 +434,8 @@ export class HostSim {
     if (this.active >= 0) this.charge(0.006 + e.def.cost * 0.002);
     if (e.type === "wick" && by >= 0) this.explode(c, 4.6, 70 * (1 + this.stage * 0.5), "fire", 9, by, 1);
     if (e.type === "wick") this.emit({ k: "boom", p: c, r: 4.6, el: "void", by: -1 });
+    this.island.onKill(e, by);
+    if (e.affix === "blaze") this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 3.6, dur: 5, dmg: Math.round(this.dmgOut(e) * 0.25) });
     if (e.def.boss) this.bossDown(c);
     else if (by >= 0 && (e.elite || this.rng() < 0.055 + e.def.cost * 0.008)) {
       const n = e.elite ? 2 : 1;
@@ -406,7 +452,7 @@ export class HostSim {
     this.emit({ k: "drop", id, p });
   }
 
-  private addXp(v: number) {
+  addXp(v: number) {
     this.xp += v;
     while (this.xp >= xpNeed(this.level)) {
       this.xp -= xpNeed(this.level);
@@ -483,7 +529,7 @@ export class HostSim {
       k: "hud", phase: this.phase, time: this.time, threat: this.threat, level: this.level, xp: this.xp / xpNeed(this.level),
       beacons: this.beacons.map((b) => Math.round(b * 1000) / 1000), active: this.active,
       boss: this.boss ? { type: this.boss.type, hp: Math.max(0, this.boss.hp / this.boss.maxHp) } : null,
-      used: [...this.used], ready: [...this.ready], kills: Array.from(kills, (k) => k ?? 0),
+      ...this.island.hud(), used: [...this.used], ready: [...this.ready], kills: Array.from(kills, (k) => k ?? 0),
     };
   }
 
@@ -495,7 +541,8 @@ export class HostSim {
         id: e.id, type: e.type, x: e.x, y: e.y, z: e.z, yaw: e.yaw, hp: e.hp / e.maxHp,
         state: e.frozen > 0 && !e.def.boss ? ES.frozen : e.state,
         status: (e.burn > 0 ? SF.burn : 0) | (e.chill > 0 || e.frozen > 0 ? SF.chill : 0) | (e.shock > 0 ? SF.shock : 0)
-          | (e.elite ? SF.elite : 0) | (e.voided > 0 ? SF.void : 0),
+          | (e.elite ? SF.elite : 0) | (e.voided > 0 ? SF.void : 0)
+          | (e.veil || e.thread > 0 ? SF.ward : 0) | (e.affix === "blaze" ? SF.blaze : 0) | (e.affix === "haste" ? SF.haste : 0),
       })),
     });
   }
@@ -503,6 +550,7 @@ export class HostSim {
   private tick(dt: number) {
     this.time += dt;
     this.objectives(dt);
+    this.island.tick(dt);
     this.director(dt);
     this.wellsTick(dt);
     for (const e of [...this.enemies.values()]) if (!e.dead) this.enemyTick(e, dt);
@@ -527,7 +575,7 @@ export class HostSim {
     const kills: number[] = [];
     for (const p of this.players.values()) kills[p.slot] = p.kills;
     const result: RunResult = {
-      win, time: this.time, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses,
+      win, time: this.time, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses, quests: this.quests + this.island.done,
       difficulty: this.difficulty,
     };
     this.emit({ k: "end", result });
@@ -537,7 +585,7 @@ export class HostSim {
     return this.world.pois.filter((p) => p.kind === "beacon");
   }
 
-  private charge(v: number) {
+  charge(v: number) {
     if (this.active < 0) return;
     this.beacons[this.active] = clamp01(this.beacons[this.active] + v);
     if (this.beacons[this.active] >= 1) this.beaconDone(this.active);
@@ -584,17 +632,15 @@ export class HostSim {
 
   private wakeNest(n: Poi) {
     this.nestAwake = true;
-    const guards: [EnemyId, boolean][] = this.stage === 0
-      ? [["mourner", true], ["shade", false], ["shade", false], ["shade", false], ["shade", false]]
-      : [["brute", true], ["mourner", false], ["mourner", false], ["shade", false], ["shade", false], ["shade", false]];
-    guards.forEach(([t, elite], i) => {
+    const guards = NEST_GUARDS[this.stage % NEST_GUARDS.length];
+    guards.forEach((t, i) => {
       const a = (i / guards.length) * TAU;
-      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, elite).nest = true;
+      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0).nest = true;
     });
   }
 
   private director(dt: number) {
-    if (this.phase === "depart" || this.phase === "gate") return;
+    if (this.phase === "depart" || (this.phase === "gate" && !this.island.quest)) return;
     const alive = this.alive();
     if (!alive.length) return;
     const n = this.players.size;
@@ -615,13 +661,8 @@ export class HostSim {
     let spent = 0;
     let guard = 0;
     while (spent < budget && this.enemies.size < cap && guard++ < 10) {
-      const options = (["shade", "wick", "moth", "mourner", "brute"] as const).filter(
-        (t) => ENEMIES[t].cost <= budget - spent + 0.5 && ENEMIES[t].minThreat <= this.threat,
-      );
-      if (!options.length) break;
-      const weights = options.map((t) => ({ shade: 5, wick: 1.5, moth: 2, mourner: 1.7, brute: 1.6 })[t]);
-      let roll = this.rng() * weights.reduce((a, b) => a + b, 0);
-      const type = options[Math.max(0, weights.findIndex((w) => (roll -= w) < 0))];
+      const type = this.pick(budget - spent + 0.5);
+      if (ENEMIES[type].cost > budget - spent + 0.5) break;
       const elite = this.rng() < eliteChance && budget - spent > ENEMIES[type].cost * 2;
       const x = at.x + range(this.rng, -4, 4);
       const z = at.z + range(this.rng, -4, 4);
@@ -630,6 +671,31 @@ export class HostSim {
       spent += ENEMIES[type].cost * (elite ? 2.5 : 1);
     }
     this.credits = Math.max(0, this.credits - spent);
+  }
+
+  /** One of this island's own, by weight, no dearer than the price when there is a choice. */
+  pick(price: number): EnemyId {
+    const all = ROSTER[this.stage % ROSTER.length];
+    const fits = all.filter(([t]) => ENEMIES[t].cost <= price && ENEMIES[t].minThreat <= this.threat);
+    if (!fits.length) return all[0][0];
+    let roll = this.rng() * fits.reduce((a, [, w]) => a + w, 0);
+    return (fits.find(([, w]) => (roll -= w) < 0) ?? fits[0])[0];
+  }
+
+  /** Is anybody looking at it with nothing in between? */
+  watched(e: Enemy): boolean {
+    const c = this.center(e);
+    return this.alive().some(({ s }) => {
+      const eye = { x: s.x, y: s.y + 1.6, z: s.z };
+      const dx = c.x - eye.x;
+      const dy = c.y - eye.y;
+      const dz = c.z - eye.z;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      if (d > 48) return false;
+      const flat = Math.cos(s.pitch);
+      const dot = (dx * Math.sin(s.yaw) * flat + dy * Math.sin(s.pitch) + dz * Math.cos(s.yaw) * flat) / d;
+      return dot > 0.8 && this.world.clear(eye, c);
+    });
   }
 
   private spawnPoint(p: V3 & { yaw: number }, center: V3 | null) {
@@ -666,7 +732,7 @@ export class HostSim {
         const d = Math.hypot(dx, dz);
         if (d > w.r + e.def.r || Math.abs(c.y - w.y) > w.r) continue;
         if (!e.def.boss) {
-          const k = (e.type === "brute" ? 9 : 26) * dt;
+          const k = (e.type === "anchor" ? 0 : e.type === "brute" ? 9 : 26) * dt;
           e.kx += (dx / (d || 1)) * k * Math.min(1, d / 2) - e.kx * 3 * dt;
           e.kz += (dz / (d || 1)) * k * Math.min(1, d / 2) - e.kz * 3 * dt;
         }
@@ -678,7 +744,7 @@ export class HostSim {
 
   // ---------------------------------------------------------------- enemies
 
-  private targetOf(e: Enemy): PlayerState | null {
+  targetOf(e: Enemy): PlayerState | null {
     const cur = this.players.get(e.target);
     const ok = cur && cur.seen && !(cur.s.flags & (PF.down | PF.dead));
     if (ok && e.retarget > 0) return cur.s;
@@ -696,7 +762,7 @@ export class HostSim {
     return best?.s ?? null;
   }
 
-  private set(e: Enemy, s: EnemyState, t = 0) {
+  set(e: Enemy, s: EnemyState, t = 0) {
     e.state = s;
     e.t = t;
   }
@@ -704,9 +770,11 @@ export class HostSim {
   private enemyTick(e: Enemy, dt: number) {
     e.retarget -= dt;
     e.reactCd -= dt;
+    e.room = Math.min(BOSS_ROOM, e.room + dt / BOSS_TIME);
     e.chill -= dt;
     e.shock -= dt;
     e.voided -= dt;
+    e.thread -= dt;
     if (e.burn > 0) {
       e.burn -= dt;
       e.burnTick -= dt;
@@ -715,6 +783,12 @@ export class HostSim {
         this.damage(e, e.burnDps * 0.5, e.burnBy, false, "none", 1, false);
         if (e.dead) return;
       }
+    }
+    if (e.type === "anchor") {
+      e.frozen -= dt;
+      e.t -= dt;
+      if (e.state === ES.spawn && e.t <= 0) this.set(e, ES.move);
+      return;
     }
     e.kx *= Math.exp(-5 * dt);
     e.kz *= Math.exp(-5 * dt);
@@ -735,22 +809,43 @@ export class HostSim {
       if (!e.def.flying) this.settle(e, dt);
       return;
     }
-    const slow = e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1;
+    if (e.affix === "blaze" && !e.def.flying && (e.trail -= dt) <= 0) {
+      e.trail = 1.3;
+      this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 1.9, dur: 3.2, dmg: Math.round(this.dmgOut(e) * 0.18) });
+    }
+    const slow = (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
     switch (e.type) {
-      case "shade": this.aiShade(e, target, dt, slow); break;
-      case "wick": this.aiWick(e, target, dt, slow); break;
-      case "moth": this.aiMoth(e, target, dt, slow); break;
-      case "mourner": this.aiMourner(e, target, dt, slow); break;
-      case "brute": this.aiBrute(e, target, dt, slow); break;
-      case "mothqueen": this.aiQueen(e, target, dt, slow); break;
-      case "ringer": this.aiRinger(e, target, dt, slow); break;
-      case "eclipse": this.aiEclipse(e, target, dt, slow); break;
+      case "shade": aiShade(this, e, target, dt, slow); break;
+      case "wick": aiWick(this, e, target, dt, slow); break;
+      case "moth": aiMoth(this, e, target, dt, slow); break;
+      case "mourner": aiMourner(this, e, target, dt, slow); break;
+      case "brute": aiBrute(this, e, target, dt, slow); break;
+      case "crab": aiCrab(this, e, target, dt, slow); break;
+      case "jelly": aiJelly(this, e, target, dt, slow); break;
+      case "cog": aiCog(this, e, target, dt, slow); break;
+      case "gunner": aiGunner(this, e, target, dt, slow); break;
+      case "doll": aiDoll(this, e, target, dt, slow); break;
+      case "weaver": aiWeaver(this, e, target, dt, slow); break;
+      case "duelist": aiDuelist(this, e, target, dt, slow); break;
+      case "mothqueen": aiQueen(this, e, target, dt, slow); break;
+      case "ringer": aiRinger(this, e, target, dt, slow); break;
+      case "eclipse": aiEclipse(this, e, target, dt, slow); break;
       default: assertNever(e.type);
     }
+    this.island.hold(e);
+  }
+
+  /** The sea is home for some and a burden for the rest. */
+  private wade(e: Enemy) {
+    if (this.stage !== 0 || e.def.boss) return 1;
+    const level = this.island.tide;
+    if (e.type === "jelly") return this.island.power.on === 2 ? 1.25 : 1;
+    if (e.def.flying || e.y > level - 0.4) return 1;
+    return e.type === "crab" ? 1.3 : 0.72;
   }
 
   /** Moves on the ground, sliding around obstacles and climbing any slope. */
-  private walk(e: Enemy, dx: number, dz: number, speed: number, dt: number) {
+  walk(e: Enemy, dx: number, dz: number, speed: number, dt: number) {
     const l = Math.hypot(dx, dz) || 1;
     e.vx += ((dx / l) * speed - e.vx) * Math.min(1, 7 * dt);
     e.vz += ((dz / l) * speed - e.vz) * Math.min(1, 7 * dt);
@@ -758,8 +853,8 @@ export class HostSim {
     e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 9, dt);
   }
 
-  private settle(e: Enemy, dt: number) {
-    const still = e.frozen > 0 || (e.state !== ES.move && e.state !== ES.leap);
+  settle(e: Enemy, dt: number) {
+    const still = e.frozen > 0 || (e.state !== ES.move && e.state !== ES.leap && e.state !== ES.roll);
     if (still) {
       e.vx *= Math.exp(-9 * dt);
       e.vz *= Math.exp(-9 * dt);
@@ -792,7 +887,7 @@ export class HostSim {
   }
 
   /** Ballistic arc toward a point. */
-  private leapTo(e: Enemy, p: V3, time: number) {
+  leapTo(e: Enemy, p: V3, time: number) {
     e.vx = (p.x - e.x) / time;
     e.vz = (p.z - e.z) / time;
     e.vy = (p.y - e.y) / time + 13 * time;
@@ -800,7 +895,7 @@ export class HostSim {
     this.set(e, ES.leap, time);
   }
 
-  private flyLeap(e: Enemy, dt: number) {
+  flyLeap(e: Enemy, dt: number) {
     e.vy -= 26 * dt;
     e.x += (e.vx + e.kx) * dt;
     e.z += (e.vz + e.kz) * dt;
@@ -816,62 +911,11 @@ export class HostSim {
     return false;
   }
 
-  private lead(t: PlayerState, time: number): V3 {
+  lead(t: PlayerState, time: number): V3 {
     return { x: t.x + t.vx * time * 0.8, y: t.y, z: t.z + t.vz * time * 0.8 };
   }
 
-  private aiShade(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const dx = t.x - e.x;
-    const dz = t.z - e.z;
-    const d = Math.hypot(dx, dz);
-    if (e.state === ES.leap) {
-      if (this.flyLeap(e, dt)) {
-        this.set(e, ES.move);
-        e.cd = range(this.rng, 1, 2);
-      }
-      return;
-    }
-    if (e.state === ES.wind) {
-      this.settle(e, dt);
-      e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 12, dt);
-      if (e.t <= 0) this.leapTo(e, this.lead(t, 0.4), clamp(d / 17, 0.34, 0.75));
-      return;
-    }
-    e.state = ES.move;
-    if (d < 9.5 && e.cd <= 0) {
-      this.set(e, ES.wind, 0.32);
-      return;
-    }
-    // Weave while closing in: a straight line is a boring target.
-    const w = Math.sin(this.time * 2.4 + e.phase) * (d > 6 ? 0.55 : 0.1);
-    const back = d < 3 ? -0.5 : 1;
-    this.walk(e, dx * back + dz * w, dz * back - dx * w, e.def.speed * slow * (e.elite ? 1.15 : 1), dt);
-  }
-
-  private aiWick(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const dx = t.x - e.x;
-    const dz = t.z - e.z;
-    const d = Math.hypot(dx, dz);
-    if (e.state === ES.fuse) {
-      e.state = ES.move;
-      this.walk(e, dx, dz, e.def.speed * 0.45, dt);
-      e.state = ES.fuse;
-      if (e.t <= 0) {
-        const c = this.center(e);
-        this.emit({ k: "tele", p: { ...c, y: e.y }, r: 4.4, delay: 0, dmg: this.dmgOut(e), color: 0xff5fae, big: false });
-        this.kill(e, -1, false);
-      }
-      return;
-    }
-    e.state = ES.move;
-    if (d < 3.4) {
-      this.set(e, ES.fuse, 0.7);
-      return;
-    }
-    this.walk(e, dx, dz, e.def.speed * slow, dt);
-  }
-
-  private hover(e: Enemy, gx: number, gy: number, gz: number, speed: number, accel: number, dt: number) {
+  hover(e: Enemy, gx: number, gy: number, gz: number, speed: number, accel: number, dt: number) {
     const dx = gx - e.x;
     const dy = gy - e.y;
     const dz = gz - e.z;
@@ -888,7 +932,7 @@ export class HostSim {
     e.y = Math.max(e.y, this.world.height(e.x, e.z) + e.def.r + 0.4);
   }
 
-  private shoot(e: Enemy, kind: "orb" | "spit" | "queen" | "eclipse", dirs: V3[], speed: number, home: number, from?: V3) {
+  shoot(e: Enemy, kind: ProjKind, dirs: V3[], speed: number, home: number, from?: V3) {
     const c = from ?? this.center(e);
     this.emit({
       k: "proj", kind, dmg: this.dmgOut(e), home,
@@ -896,7 +940,7 @@ export class HostSim {
     });
   }
 
-  private aim(from: V3, t: PlayerState, speed: number, lead: number): V3 {
+  aim(from: V3, t: PlayerState, speed: number, lead: number): V3 {
     const time = (Math.hypot(t.x - from.x, t.z - from.z) / speed) * lead;
     const x = t.x + t.vx * time - from.x;
     const y = t.y + 1 - from.y;
@@ -905,400 +949,8 @@ export class HostSim {
     return { x: x / l, y: y / l, z: z / l };
   }
 
-  private aiMoth(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const face = Math.atan2(t.x - e.x, t.z - e.z);
-    if (e.state === ES.leap) {
-      e.x += e.vx * dt;
-      e.y += e.vy * dt;
-      e.z += e.vz * dt;
-      const low = e.y < this.world.height(e.x, e.z) + 0.8;
-      if (e.t <= 0 || low) {
-        e.vy = 8;
-        this.set(e, ES.move);
-        e.cd = range(this.rng, 1.8, 3.2);
-      }
-      return;
-    }
-    if (e.state === ES.wind) {
-      e.vx *= 0.9;
-      e.vz *= 0.9;
-      e.y += dt * 1.5;
-      e.yaw = dampAngle(e.yaw, face, 12, dt);
-      if (e.t > 0) return;
-      if (e.sub === 1) {
-        const d = this.aim(e, t, 19, 0.6);
-        e.vx = d.x * 19;
-        e.vy = d.y * 19;
-        e.vz = d.z * 19;
-        this.set(e, ES.leap, 1.1);
-      } else {
-        this.shoot(e, "spit", [this.aim(e, t, 20, 0.7)], 20, 0);
-        this.set(e, ES.move);
-        e.cd = range(this.rng, 1.6, 2.8);
-      }
-      return;
-    }
-    e.state = ES.move;
-    e.a += dt * 0.7;
-    const r = 8 + Math.sin(e.phase) * 2.5;
-    this.hover(e, t.x + Math.cos(e.a + e.phase) * r, t.y + 4.5 + Math.sin(this.time * 1.7 + e.phase) * 1.4, t.z + Math.sin(e.a + e.phase) * r, e.def.speed * slow, 3, dt);
-    e.yaw = dampAngle(e.yaw, face, 7, dt);
-    if (e.cd <= 0 && Math.hypot(t.x - e.x, t.z - e.z) < 17) {
-      e.sub = this.rng() < 0.45 ? 1 : 0;
-      this.set(e, ES.wind, e.sub ? 0.5 : 0.35);
-    }
-  }
-
-  private aiMourner(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const dx = t.x - e.x;
-    const dz = t.z - e.z;
-    const d = Math.hypot(dx, dz);
-    if (e.state === ES.cast) {
-      this.settle(e, dt);
-      e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 8, dt);
-      if (e.t <= 0) {
-        const from = { x: e.x + Math.sin(e.yaw) * 0.8, y: e.y + 1.4 * e.scale, z: e.z + Math.cos(e.yaw) * 0.8 };
-        const base = this.aim(from, t, 15, 0.5);
-        const n = e.elite ? 5 : 3;
-        const dirs = Array.from({ length: n }, (_, i) => rotY(base, (i - (n - 1) / 2) * 0.17));
-        this.shoot(e, "orb", dirs, 15, 1.1, from);
-        this.set(e, ES.move);
-        e.cd = range(this.rng, 2.2, 3.4);
-      }
-      return;
-    }
-    e.state = ES.move;
-    if (e.cd <= 0 && d < 34 && this.world.clear({ x: e.x, y: e.y + 1.8, z: e.z }, { x: t.x, y: t.y + 1.3, z: t.z })) {
-      this.set(e, ES.cast, 0.85);
-      return;
-    }
-    const want = d > 21 ? 1 : d < 13 ? -1 : 0;
-    const side = Math.sin(this.time * 0.35 + e.phase) > 0 ? 1 : -1;
-    this.walk(e, dx * want + (dz * side * 0.7), dz * want - dx * side * 0.7, e.def.speed * slow * (d > 30 ? 1.7 : 1), dt);
-    e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 10, dt);
-  }
-
-  private aiBrute(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const dx = t.x - e.x;
-    const dz = t.z - e.z;
-    const d = Math.hypot(dx, dz);
-    if (e.state === ES.leap) {
-      if (this.flyLeap(e, dt)) {
-        this.set(e, ES.attack, 0.6);
-        e.cd = range(this.rng, 1.8, 2.8);
-      }
-      return;
-    }
-    if (e.state === ES.attack) {
-      this.settle(e, dt);
-      if (e.t <= 0) this.set(e, ES.move);
-      return;
-    }
-    e.state = ES.move;
-    if (e.cd <= 0 && d < 5.4) {
-      const p = { x: e.x + (dx / (d || 1)) * 2.6, y: e.y, z: e.z + (dz / (d || 1)) * 2.6 };
-      e.yaw = Math.atan2(dx, dz);
-      this.emit({ k: "tele", p, r: 4.6 * e.scale, delay: 0.72, dmg: this.dmgOut(e), color: 0x58f0ff, big: true });
-      this.set(e, ES.attack, 1.35);
-      e.cd = 2.2;
-      return;
-    }
-    if (e.cd <= 0 && d > 11 && d < 30 && this.rng() < dt * 0.9) {
-      const time = clamp(d / 19, 0.75, 1.3);
-      const p = this.lead(t, time * 0.7);
-      p.y = this.world.height(p.x, p.z);
-      if (p.y > -3) {
-        this.emit({ k: "tele", p, r: 5.4 * e.scale, delay: time, dmg: this.dmgOut(e), color: 0x58f0ff, big: true });
-        this.leapTo(e, p, time);
-        return;
-      }
-    }
-    this.walk(e, dx, dz, e.def.speed * slow * (d > 18 ? 1.5 : 1), dt);
-  }
-
-  // ---------------------------------------------------------------- bosses
-
-  /** Picks the next boss move without repeating the last one. */
-  private nextMove(e: Enemy, count: number) {
-    e.move = (e.move + 1 + Math.floor(this.rng() * (count - 1))) % count;
-    e.sub = 0;
-  }
-  private arenaPlayers() {
-    return this.alive().map((p) => p.s);
-  }
-
-  private aiQueen(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const rage = e.hp / e.maxHp < 0.5;
-    const A = this.world.arena;
-    const face = Math.atan2(t.x - e.x, t.z - e.z);
-    if (e.state === ES.leap) {
-      e.x += e.vx * dt;
-      e.z += e.vz * dt;
-      const g = Math.max(this.world.height(e.x, e.z), A.y);
-      const k = Math.abs(e.t / e.a - 0.5) * 2;
-      e.y += (g + 2.4 + k * k * 9 - e.y) * Math.min(1, 7 * dt);
-      if (e.t <= 0) {
-        e.sub++;
-        if (rage && e.sub < 3) this.queenSwoop(e, t, 0.45);
-        else {
-          this.set(e, ES.move);
-          e.cd = rage ? 1.1 : 1.8;
-        }
-      }
-      return;
-    }
-    if (e.state === ES.wind) {
-      e.yaw = dampAngle(e.yaw, face, 8, dt);
-      e.vx *= 0.92;
-      e.vz *= 0.92;
-      e.y += dt * 2;
-      if (e.t <= 0) {
-        const time = 1.5;
-        const l = Math.hypot(t.x - e.x, t.z - e.z) || 1;
-        const reach = l + 16;
-        e.vx = ((t.x - e.x) / l) * (reach / time);
-        e.vz = ((t.z - e.z) / l) * (reach / time);
-        e.a = time;
-        e.yaw = face;
-        this.set(e, ES.leap, time);
-      }
-      return;
-    }
-    if (e.state === ES.cast) {
-      e.yaw = dampAngle(e.yaw, face, 4, dt);
-      this.hover(e, A.x + Math.cos(this.time * 0.4) * 5, A.y + 11, A.z + Math.sin(this.time * 0.4) * 5, 7, 2, dt);
-      e.sub -= dt;
-      if (e.sub <= 0) {
-        e.sub = rage ? 0.2 : 0.28;
-        e.a += 0.36;
-        const n = rage ? 7 : 5;
-        const from = { x: e.x, y: e.y - 0.5, z: e.z };
-        const dirs = Array.from({ length: n }, (_, i) => {
-          const a = e.a + (i / n) * TAU;
-          return norm({ x: Math.cos(a), y: -0.42 - 0.18 * Math.sin(e.a * 2.3), z: Math.sin(a) });
-        });
-        this.shoot(e, "queen", dirs, 13, 0, from);
-      }
-      if (e.t <= 0) {
-        this.set(e, ES.move);
-        e.cd = 1.6;
-      }
-      return;
-    }
-    if (e.state === ES.roar) {
-      if (e.t <= 0) this.set(e, ES.move);
-      return;
-    }
-    e.state = ES.move;
-    this.hover(e, A.x + Math.cos(this.time * 0.35) * 14, A.y + 10 + Math.sin(this.time) * 1.5, A.z + Math.sin(this.time * 0.35) * 14, e.def.speed * slow, 2, dt);
-    e.yaw = dampAngle(e.yaw, face, 4, dt);
-    if (e.cd > 0) return;
-    this.nextMove(e, 4);
-    switch (e.move) {
-      case 0:
-        this.set(e, ES.cast, rage ? 4.2 : 3.2);
-        break;
-      case 1:
-        this.queenSwoop(e, t, 0.8);
-        break;
-      case 2:
-        for (const p of this.arenaPlayers()) {
-          for (let i = 0; i < (rage ? 9 : 6); i++) {
-            const a = this.rng() * TAU;
-            const d = i === 0 ? 0 : range(this.rng, 2, 10);
-            const q = { x: p.x + Math.cos(a) * d + p.vx * 0.5, y: 0, z: p.z + Math.sin(a) * d + p.vz * 0.5 };
-            q.y = this.world.height(q.x, q.z);
-            this.emit({ k: "tele", p: q, r: 3.4, delay: 1 + i * 0.16, dmg: this.dmgOut(e), color: 0xff6fe0, big: false });
-          }
-        }
-        this.set(e, ES.roar, 1.4);
-        e.cd = 2;
-        break;
-      default:
-        for (let i = 0; i < 3 + this.players.size; i++) this.spawn("moth", e.x + range(this.rng, -5, 5), e.z + range(this.rng, -5, 5), false);
-        for (let i = 0; i < 3; i++) this.spawn("shade", A.x + range(this.rng, -20, 20), A.z + range(this.rng, -20, 20), false);
-        this.set(e, ES.roar, 1.2);
-        e.cd = 3;
-    }
-  }
-  private queenSwoop(e: Enemy, t: PlayerState, wind: number) {
-    const l = Math.hypot(t.x - e.x, t.z - e.z) || 1;
-    for (let i = 0; i < 6; i++) {
-      const d = l - 9 + i * 4.4;
-      const p = { x: e.x + ((t.x - e.x) / l) * d, y: 0, z: e.z + ((t.z - e.z) / l) * d };
-      p.y = this.world.height(p.x, p.z);
-      this.emit({ k: "tele", p, r: 3, delay: wind + 0.35 + (d / (l + 16)) * 1.2, dmg: 0, color: 0xff6fe0, big: false });
-    }
-    this.set(e, ES.wind, wind);
-  }
-
-  private aiRinger(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const rage = e.hp / e.maxHp < 0.5;
-    const A = this.world.arena;
-    const dx = t.x - e.x;
-    const dz = t.z - e.z;
-    const d = Math.hypot(dx, dz);
-    const dmg = this.dmgOut(e);
-    const ring = (delayless = 15) =>
-      this.emit({ k: "ring", p: { x: e.x, y: e.y, z: e.z }, speed: delayless, max: 38, dmg: Math.round(dmg * 0.8), color: 0xff7ad0 });
-    if (e.state === ES.leap) {
-      if (this.flyLeap(e, dt)) {
-        ring(17);
-        this.set(e, ES.attack, 0.9);
-        e.cd = rage ? 0.7 : 1.3;
-      }
-      return;
-    }
-    if (e.state === ES.slam || e.state === ES.swing || e.state === ES.roar || e.state === ES.attack) {
-      this.settle(e, dt);
-      if (e.state === ES.slam && e.sub === 0 && e.t < 1.1) {
-        e.sub = 1;
-        ring();
-      }
-      if (e.state === ES.slam && rage && e.sub === 1 && e.t < 0.65) {
-        e.sub = 2;
-        ring(20);
-      }
-      if (e.state === ES.roar) {
-        const beat = Math.floor((3 - e.t) / 0.75);
-        if (beat > e.sub && beat <= (rage ? 4 : 3)) {
-          e.sub = beat;
-          ring(13);
-          if (rage) {
-            const n = 12;
-            const from = { x: e.x, y: e.y + 1.5, z: e.z };
-            this.shoot(e, "queen", Array.from({ length: n }, (_, i) => ({ x: Math.cos((i / n) * TAU + beat * 0.26), y: 0, z: Math.sin((i / n) * TAU + beat * 0.26) })), 12, 0, from);
-          }
-        }
-      }
-      if (e.t <= 0) {
-        this.set(e, ES.move);
-        e.cd = rage ? 0.8 : 1.5;
-      }
-      return;
-    }
-    e.state = ES.move;
-    this.walk(e, dx, dz, e.def.speed * slow * (rage ? 1.3 : 1) * (d < 5 ? 0.2 : 1), dt);
-    const away = Math.hypot(e.x - A.x, e.z - A.z);
-    if (away > ARENA_R + 14) {
-      e.x += ((A.x - e.x) / away) * 4 * dt;
-      e.z += ((A.z - e.z) / away) * 4 * dt;
-    }
-    if (e.cd > 0) return;
-    if (d > 19) {
-      const time = clamp(d / 24, 0.9, 1.5);
-      const p = this.lead(t, time * 0.5);
-      p.y = this.world.height(p.x, p.z);
-      if (p.y > -2) {
-        this.emit({ k: "tele", p, r: 7.5, delay: time, dmg, color: 0xff7ad0, big: true });
-        this.leapTo(e, p, time);
-        return;
-      }
-    }
-    this.nextMove(e, 4);
-    const fx = dx / (d || 1);
-    const fz = dz / (d || 1);
-    switch (e.move) {
-      case 0:
-        e.yaw = Math.atan2(dx, dz);
-        this.emit({ k: "tele", p: { x: e.x + fx * 5, y: e.y, z: e.z + fz * 5 }, r: 6.5, delay: 0.95, dmg, color: 0xff7ad0, big: true });
-        this.set(e, ES.slam, 2);
-        break;
-      case 1:
-        e.yaw = Math.atan2(dx, dz);
-        for (const a of [-0.9, 0, 0.9]) {
-          const v = rotY({ x: fx, y: 0, z: fz }, a);
-          this.emit({ k: "tele", p: { x: e.x + v.x * 7, y: e.y, z: e.z + v.z * 7 }, r: 5, delay: 0.8 + (a + 0.9) * 0.12, dmg, color: 0xff7ad0, big: false });
-        }
-        this.set(e, ES.swing, 1.6);
-        break;
-      case 2:
-        this.set(e, ES.roar, 3);
-        break;
-      default:
-        for (let i = 0; i < 3 + this.players.size + (rage ? 2 : 0); i++) {
-          const a = this.rng() * TAU;
-          this.spawn(i % 3 === 2 ? "mourner" : "wick", A.x + Math.cos(a) * 22, A.z + Math.sin(a) * 22, false);
-        }
-        this.set(e, ES.roar, 1.2);
-        e.sub = 9;
-        e.cd = 2;
-    }
-  }
-
-  private aiEclipse(e: Enemy, t: PlayerState, dt: number, slow: number) {
-    const f = e.hp / e.maxHp;
-    const stage = f < 0.33 ? 2 : f < 0.66 ? 1 : 0;
-    const A = this.world.arena;
-    const face = Math.atan2(t.x - e.x, t.z - e.z);
-    const busy = e.state === ES.cast || e.state === ES.roar || e.state === ES.slam;
-    const lift = e.state === ES.slam ? 5 : 8.5;
-    this.hover(e, A.x + Math.cos(this.time * 0.25) * (busy ? 2 : 11), A.y + lift + Math.sin(this.time * 0.9), A.z + Math.sin(this.time * 0.25) * (busy ? 2 : 11), e.def.speed * slow, 1.6, dt);
-    e.yaw = dampAngle(e.yaw, face, 3.5, dt);
-    if (e.state === ES.cast) {
-      e.sub -= dt;
-      if (e.sub <= 0) {
-        e.sub = 0.17;
-        e.a += 0.5 + stage * 0.12;
-        const from = { x: e.x, y: e.y - 1, z: e.z };
-        const n = 3 + stage;
-        const dirs = Array.from({ length: n }, (_, i) => {
-          const a = e.a + (i / n) * TAU;
-          return norm({ x: Math.cos(a), y: -0.36 - 0.14 * Math.sin(e.a * 0.7), z: Math.sin(a) });
-        });
-        this.shoot(e, "eclipse", dirs, 15, 0, from);
-        if (Math.floor(e.t * 6) % 5 === 0) this.shoot(e, "eclipse", [this.aim(from, t, 24, 0.7)], 24, 0, from);
-      }
-    }
-    if (busy) {
-      if (e.t <= 0) {
-        this.set(e, ES.move);
-        e.cd = [1.7, 1.2, 0.8][stage];
-      }
-      return;
-    }
-    e.state = ES.move;
-    if (e.cd > 0) return;
-    this.nextMove(e, 5);
-    const dmg = this.dmgOut(e);
-    switch (e.move) {
-      case 0:
-        this.set(e, ES.cast, 3.4 + stage * 0.6);
-        break;
-      case 1: {
-        const w = (this.rng() < 0.5 ? -1 : 1) * (0.5 + stage * 0.12);
-        this.emit({ k: "beams", id: e.id, n: 3 + stage, a0: this.rng() * TAU, w, wind: 1.3, dur: 5.5, len: 46, dmg: Math.round(dmg * 0.7) });
-        this.set(e, ES.slam, 6.9);
-        break;
-      }
-      case 2:
-        this.emit({ k: "pull", id: e.id, dur: 2.6, force: 15 + stage * 3 });
-        this.emit({ k: "tele", p: { ...A }, r: 15, delay: 2.9, dmg: Math.round(dmg * 1.6), color: 0xffb03c, big: true });
-        this.set(e, ES.roar, 3.2);
-        break;
-      case 3:
-        for (const p of this.arenaPlayers()) {
-          for (let i = 0; i < 7 + stage * 2; i++) {
-            const time = 0.8 + i * 0.28;
-            const q = { x: p.x + p.vx * time * 0.7 + range(this.rng, -3, 3), y: 0, z: p.z + p.vz * time * 0.7 + range(this.rng, -3, 3) };
-            q.y = this.world.height(q.x, q.z);
-            this.emit({ k: "tele", p: q, r: 3.8, delay: time, dmg, color: 0xffb03c, big: false });
-          }
-        }
-        this.set(e, ES.roar, 1.6);
-        break;
-      default:
-        for (let i = 0; i < 4 + this.players.size + stage; i++) {
-          const a = this.rng() * TAU;
-          const kind = (["shade", "moth", "mourner", "wick"] as const)[i % 4];
-          this.spawn(kind, A.x + Math.cos(a) * 22, A.z + Math.sin(a) * 22, i === 0 && stage > 0);
-        }
-        this.set(e, ES.roar, 1.2);
-    }
-  }
-
   private separate() {
-    const list = [...this.enemies.values()].filter((e) => !e.def.boss && e.state !== ES.leap);
+    const list = [...this.enemies.values()].filter((e) => !e.def.boss && e.state !== ES.leap && e.state !== ES.roll);
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       for (let j = i + 1; j < list.length; j++) {
@@ -1318,14 +970,4 @@ export class HostSim {
       }
     }
   }
-}
-
-function rotY(v: V3, a: number): V3 {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return { x: v.x * c + v.z * s, y: v.y, z: -v.x * s + v.z * c };
-}
-function norm(v: V3): V3 {
-  const l = Math.hypot(v.x, v.y, v.z) || 1;
-  return { x: v.x / l, y: v.y / l, z: v.z / l };
 }

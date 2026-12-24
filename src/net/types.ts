@@ -1,11 +1,16 @@
 /** Transport contract between the game and the network layer. */
 export type Payload = ArrayBuffer | string;
 
+/** How a session travels now: "stalled" means nothing arrives and the link looks for another way. */
+export type LinkState = "direct" | "relay" | "stalled";
+
 export interface NetEvents {
   onPeerJoin?(peerId: string): void;
   onPeerLeave?(peerId: string): void;
   /** `peerId` is "host" for messages a client receives. */
   onMessage(peerId: string, data: Payload): void;
+  /** For clients only. */
+  onLink?(state: LinkState): void;
   /** The session is over: host left, connection lost, room closed. Fired once. */
   onClosed(reason: string): void;
 }
@@ -35,6 +40,7 @@ export interface ClientNet {
   readonly id: string;
   /** Smoothed round trip in ms, 0 until measured. */
   readonly rtt: number;
+  readonly link: LinkState;
   send(data: Payload, reliable: boolean): void;
   close(): void;
 }

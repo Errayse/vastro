@@ -1,5 +1,11 @@
-export type EnemyId = "shade" | "moth" | "mourner" | "wick" | "brute" | "mothqueen" | "ringer" | "eclipse";
-export const ENEMY_IDS: readonly EnemyId[] = ["shade", "moth", "mourner", "wick", "brute", "mothqueen", "ringer", "eclipse"];
+export type EnemyId =
+  | "shade" | "moth" | "mourner" | "wick" | "brute" | "mothqueen" | "ringer" | "eclipse"
+  | "crab" | "jelly" | "cog" | "gunner" | "doll" | "weaver" | "anchor" | "duelist";
+/** The order is the wire format: new kinds go to the end. */
+export const ENEMY_IDS: readonly EnemyId[] = [
+  "shade", "moth", "mourner", "wick", "brute", "mothqueen", "ringer", "eclipse",
+  "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor", "duelist",
+];
 
 export interface EnemyDef {
   id: EnemyId;
@@ -24,14 +30,35 @@ export interface EnemyDef {
 
 export const ENEMIES: Record<EnemyId, EnemyDef> = {
   shade: { id: "shade", name: "Шорох", hp: 46, speed: 9.2, dmg: 11, r: 0.6, h: 1.1, weak: { y: 0.8, z: 0.45, r: 0.3 }, flying: false, boss: false, xp: 5, sparks: 1, cost: 1, minThreat: 0, color: 0x57e6ff },
-  wick: { id: "wick", name: "Фитилеед", hp: 32, speed: 10.5, dmg: 32, r: 0.6, h: 1.2, weak: { y: 1.1, z: 0.1, r: 0.32 }, flying: false, boss: false, xp: 6, sparks: 1, cost: 1.6, minThreat: 1.2, color: 0xff5fae },
+  wick: { id: "wick", name: "Фитилеед", hp: 32, speed: 10.5, dmg: 28, r: 0.6, h: 1.2, weak: { y: 1.1, z: 0.1, r: 0.32 }, flying: false, boss: false, xp: 6, sparks: 1, cost: 1.6, minThreat: 1.2, color: 0xff5fae },
   moth: { id: "moth", name: "Моль", hp: 38, speed: 8.5, dmg: 10, r: 0.75, h: 0.9, weak: { y: 0.1, z: 0.35, r: 0.32 }, flying: true, boss: false, xp: 6, sparks: 1, cost: 1.5, minThreat: 0.5, color: 0xff6fe0 },
   mourner: { id: "mourner", name: "Плакальщик", hp: 95, speed: 4.6, dmg: 15, r: 0.7, h: 2.3, weak: { y: 1.95, z: 0.15, r: 0.34 }, flying: false, boss: false, xp: 12, sparks: 2, cost: 3, minThreat: 0.9, color: 0x6fd8ff },
   brute: { id: "brute", name: "Глыба", hp: 480, speed: 5.4, dmg: 34, r: 1.25, h: 3.3, weak: { y: 2.3, z: 0.8, r: 0.6 }, flying: false, boss: false, xp: 34, sparks: 6, cost: 9, minThreat: 1.8, color: 0x58f0ff },
+  crab: { id: "crab", name: "Панцирник", hp: 210, speed: 5.2, dmg: 24, r: 1, h: 1.6, weak: { y: 0.95, z: -0.85, r: 0.55 }, flying: false, boss: false, xp: 17, sparks: 3, cost: 4, minThreat: 1, color: 0x5fffd0 },
+  jelly: { id: "jelly", name: "Гроздь", hp: 78, speed: 4.4, dmg: 14, r: 0.7, h: 2, weak: { y: 0.05, z: 0, r: 0.3 }, flying: true, boss: false, xp: 11, sparks: 2, cost: 2.4, minThreat: 1.12, color: 0x9affe0 },
+  cog: { id: "cog", name: "Катун", hp: 120, speed: 6.4, dmg: 18, r: 0.9, h: 1.9, weak: { y: 0.95, z: 0, r: 0.34 }, flying: false, boss: false, xp: 13, sparks: 2, cost: 3, minThreat: 1.4, color: 0xffc46a },
+  gunner: { id: "gunner", name: "Дальнозор", hp: 92, speed: 6, dmg: 30, r: 0.65, h: 2.5, weak: { y: 2.1, z: 0.2, r: 0.36 }, flying: false, boss: false, xp: 15, sparks: 3, cost: 3.6, minThreat: 1.9, color: 0xff7a4a },
+  doll: { id: "doll", name: "Замершая", hp: 120, speed: 13.5, dmg: 24, r: 0.6, h: 1.8, weak: { y: 1.5, z: 0.1, r: 0.3 }, flying: false, boss: false, xp: 13, sparks: 2, cost: 2.8, minThreat: 0, color: 0xf0e8ff },
+  weaver: { id: "weaver", name: "Пряха", hp: 170, speed: 8, dmg: 20, r: 0.95, h: 1.9, weak: { y: 0, z: 0.3, r: 0.42 }, flying: true, boss: false, xp: 22, sparks: 4, cost: 5, minThreat: 3.4, color: 0xc9a2ff },
+  anchor: { id: "anchor", name: "Якорь", hp: 260, speed: 0, dmg: 0, r: 0.8, h: 3, weak: { y: 2.2, z: 0, r: 0.6 }, flying: false, boss: false, xp: 14, sparks: 4, cost: 0, minThreat: 0, color: 0xffb03c },
+  duelist: { id: "duelist", name: "Гость в круге", hp: 760, speed: 8.6, dmg: 26, r: 0.55, h: 1.85, weak: { y: 1.6, z: 0.05, r: 0.28 }, flying: false, boss: false, xp: 70, sparks: 20, cost: 0, minThreat: 0, color: 0xb088ff },
   mothqueen: { id: "mothqueen", name: "Мать Моли", hp: 3700, speed: 13, dmg: 28, r: 2.6, h: 4, weak: { y: 0.6, z: 2.6, r: 1.1 }, flying: true, boss: true, xp: 260, sparks: 60, cost: 0, minThreat: 0, color: 0xff6fe0 },
   ringer: { id: "ringer", name: "Звонарь", hp: 9200, speed: 6.2, dmg: 38, r: 2.2, h: 9, weak: { y: 7.6, z: 0.5, r: 1.35 }, flying: false, boss: true, xp: 340, sparks: 80, cost: 0, minThreat: 0, color: 0xff7ad0 },
   eclipse: { id: "eclipse", name: "Затмение", hp: 17500, speed: 7, dmg: 34, r: 4, h: 8, weak: { y: 0, z: 3.2, r: 1.7 }, flying: true, boss: true, xp: 500, sparks: 120, cost: 0, minThreat: 0, color: 0xffb03c },
 };
+
+/** Who comes out of the dark on each island, and how often. */
+export const ROSTER: readonly (readonly (readonly [EnemyId, number])[])[] = [
+  [["shade", 5], ["moth", 2.2], ["crab", 1.7], ["jelly", 1.9]],
+  [["shade", 2.6], ["wick", 2.4], ["cog", 2.4], ["gunner", 1.5], ["brute", 1.3]],
+  [["doll", 3.4], ["shade", 2], ["mourner", 2], ["moth", 1.2], ["weaver", 1.4], ["brute", 0.7]],
+];
+/** Guards of the nest: the first one is an elite. */
+export const NEST_GUARDS: readonly (readonly EnemyId[])[] = [
+  ["crab", "shade", "shade", "shade", "jelly", "jelly"],
+  ["brute", "gunner", "gunner", "cog", "cog", "wick"],
+  ["weaver", "doll", "doll", "doll", "mourner", "mourner"],
+];
 
 export const STAGE_BOSS: readonly EnemyId[] = ["mothqueen", "ringer", "eclipse"];
 
@@ -40,3 +67,12 @@ export const BOSS_TITLES: Partial<Record<EnemyId, string>> = {
   ringer: "Он отбивает час, которого больше нет",
   eclipse: "Веко над мёртвой звездой",
 };
+
+export type Affix = "ward" | "blaze" | "haste";
+export const AFFIXES: readonly Affix[] = ["ward", "blaze", "haste"];
+export const AFFIX_NAMES: Record<Affix, string> = { ward: "Под покровом", blaze: "Горящий", haste: "Быстрый" };
+/** What passes through the front plate of a crab. */
+export const PLATE = 0.12;
+/** Share of damage that gets through a veil, and through the porcelain of a doll that is being watched. */
+export const WARD = 0.4;
+export const FROZEN_DOLL = 0.5;

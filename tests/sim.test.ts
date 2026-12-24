@@ -142,10 +142,10 @@ describe("client messages", () => {
     for (const good of [{ f: "dash", p }, { f: "hook", p: null }, { f: "hook", p }, { f: "shot", w: "rail", a: p, b: [p] }, { f: "swarm", p, ids: [] }]) expect(fx(good)).not.toBeNull();
   });
   it("rejects forged run results and unknown host messages", () => {
-    const result = { win: true, time: 500, stage: 2, kills: [10, 20], beacons: 9, bosses: 3, difficulty: 0 };
+    const result = { win: true, time: 500, stage: 2, kills: [10, 20], beacons: 9, bosses: 3, quests: 4, difficulty: 0 };
     const end = (r: object) => parseHostMsg(JSON.stringify({ k: "end", result: { ...result, ...r } }));
     expect(end({})).not.toBeNull();
-    for (const bad of [{ kills: [0, -5000] }, { kills: [0, 1.5] }, { kills: ["9", 1] }, { beacons: 1e9 }, { bosses: -1 }, { time: null }, { difficulty: 99 }, { stage: 3 }]) expect(end(bad)).toBeNull();
+    for (const bad of [{ kills: [0, -5000] }, { kills: [0, 1.5] }, { kills: ["9", 1] }, { beacons: 1e9 }, { bosses: -1 }, { quests: -2 }, { time: null }, { difficulty: 99 }, { stage: 3 }]) expect(end(bad)).toBeNull();
     for (const bad of ["{", "null", '{"k":"nope"}', '{"k":"constructor"}', '{"k":"stage","seed":1,"stage":-1,"difficulty":0,"level":1}', '{"k":"beacon","i":7,"state":"done"}', '{"k":"react","r":"toString","p":{"x":0,"y":0,"z":0}}']) expect(parseHostMsg(bad)).toBeNull();
   });
 });
@@ -177,6 +177,7 @@ describe("host session", () => {
       onMsg: (m) => { if (m.k === "lobby") seen.push(m.inRun); },
       onSnapshot: () => {},
       onClosed: () => {},
+      onLink: () => {},
     });
     s.start();
     s.update(1 / 30);

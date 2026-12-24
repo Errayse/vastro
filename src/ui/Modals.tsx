@@ -1,5 +1,8 @@
 import { useState } from "react";
+import { CLASSES } from "@/game/data/classes";
 import { RARITY } from "@/game/data/perks";
+import { LETTERS } from "@/game/data/story";
+import { ELEMENT_COLOR, WEAPONS, type Element } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Icon, Spark } from "./icons";
@@ -11,6 +14,10 @@ export function Modals({ game, s }: { game: Game; s: UiState }) {
       return null;
     case "perks":
       return <Cards game={game} s={s} />;
+    case "trophy":
+      return <Trophies game={game} s={s} />;
+    case "letter":
+      return <LetterSheet game={game} s={s} />;
     case "shop":
       return <Shop game={game} s={s} />;
     case "pause":
@@ -28,15 +35,17 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className="modal modal-cards">
       <h2>{c.title}</h2>
+      {c.style && <p className="lead">Одна карточка на каждый остров. Она меняет то, как ты двигаешься и дерёшься, и берёт за это плату.</p>}
       <div className="cards" key={c.list.map((p) => p.id).join() + c.left}>
         {c.list.map((p, i) => {
           const n = game.build[p.id] ?? 0;
           return (
-            <button key={p.id} className={`card card-${p.rarity}`} style={{ "--c": RARITY[p.rarity].color, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
+            <button key={p.id} className={`card card-${c.style ? "style" : p.rarity}`} style={{ "--c": RARITY[p.rarity].color, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
               <span className="card-art"><Icon name={p.icon} /></span>
-              <small>{RARITY[p.rarity].name}</small>
+              <small>{c.style ? "Стиль" : p.cls ? `${RARITY[p.rarity].name}, ${CLASSES[p.cls].name}` : RARITY[p.rarity].name}</small>
               <b>{p.name}</b>
               <span>{p.desc}</span>
+              {"price" in p && typeof p.price === "string" && <span className="price">{p.price}</span>}
               <em>{n > 0 ? `Уже есть: ${n} из ${p.max}` : ""}</em>
               <kbd>{i + 1}</kbd>
             </button>
@@ -48,6 +57,52 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
         <button className="secondary" onClick={() => game.resume()}><kbd>Tab</kbd> Позже{c.left > 1 ? `, в очереди ${c.left}` : ""}</button>
       </div>
       <BuildRow s={s} />
+    </div>
+  );
+}
+
+const SEAL_NAME: Record<Element, string> = { none: "", fire: "Печать огня", frost: "Печать льда", shock: "Печать грозы", void: "Печать пустоты", light: "Печать света" };
+const SEAL_ICON: Record<Element, string> = { none: "star", fire: "flame", frost: "frost", shock: "bolt", void: "well", light: "sun" };
+
+function Trophies({ game, s }: { game: Game; s: UiState }) {
+  const t = s.trophy;
+  if (!t) return null;
+  const now = game.combat?.weapon.name ?? "";
+  return (
+    <div className="modal modal-cards">
+      <h2>Работа мастера Горна</h2>
+      <p className="lead">Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место оружия «{now}» до конца рейса.</p>
+      <div className="cards">
+        {t.list.map((a, i) => {
+          const w = WEAPONS[a.id];
+          return (
+            <button key={a.id} className="card card-epic" style={{ "--c": `#${ELEMENT_COLOR[a.seal].toString(16).padStart(6, "0")}`, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
+              <span className="card-art"><Icon name={SEAL_ICON[a.seal]} /></span>
+              <small>{SEAL_NAME[a.seal]}</small>
+              <b>{w.name}</b>
+              <span>{w.desc}</span>
+              <em>{w.tag}</em>
+              <kbd>{i + 1}</kbd>
+            </button>
+          );
+        })}
+      </div>
+      <div className="actions">
+        <button className="secondary" onClick={() => game.skipArms()}>Оставить своё, взять 60 искр</button>
+        <button className="secondary" onClick={() => game.resume()}><kbd>Tab</kbd> Позже</button>
+      </div>
+    </div>
+  );
+}
+
+function LetterSheet({ game, s }: { game: Game; s: UiState }) {
+  const l = s.letter;
+  if (!l) return null;
+  return (
+    <div className="modal modal-letter">
+      <article className="letter"><h2>{l.title}</h2><p>{l.text}</p></article>
+      <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>F</kbd> Убрать в карман</button></div>
+      <p className="muted">Найдено писем: {game.profile.letters.length} из {LETTERS.length}. Перечитать можно в меню, раздел «История».</p>
     </div>
   );
 }
@@ -92,7 +147,7 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
 
 const KEYS: [string, string][] = [
   ["WASD", "Бег"], ["Пробел", "Прыжок, дважды в воздухе"], ["Shift", "Рывок"], ["C", "Подкат"], ["ЛКМ", "Огонь"], ["ПКМ", "Гарпун"],
-  ["Q, E", "Заклинания"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"],
+  ["Q, E", "Заклинания"], ["V", "Способность класса, ещё нажатие колеса мыши"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"], ["M", "Карта острова"],
 ];
 
 function Pause({ game, s }: { game: Game; s: UiState }) {

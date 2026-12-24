@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { masteryLevel, PLAYER_COLORS, UPGRADES } from "@/game/data/meta";
+import { masteryLevel, PLAYER_COLORS } from "@/game/data/meta";
 import { SPELL_IDS, SPELLS, type SpellId } from "@/game/data/spells";
 import { ELEMENT_COLOR, WEAPON_IDS, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import { Ember, Icon } from "./icons";
 import { Panel } from "./Menu";
+import { Tree } from "./Tree";
 
 type Tab = "gear" | "upgrades" | "look";
 const css = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
@@ -17,13 +18,13 @@ export function Workshop({ game, back }: { game: Game; back: () => void }) {
       <div className="tabs">
         <div className="seg" role="tablist">
           <button role="tab" aria-selected={tab === "gear"} onClick={() => setTab("gear")}>Снаряжение</button>
-          <button role="tab" aria-selected={tab === "upgrades"} onClick={() => setTab("upgrades")}>Прокачка</button>
+          <button role="tab" aria-selected={tab === "upgrades"} onClick={() => setTab("upgrades")}>Дерево</button>
           <button role="tab" aria-selected={tab === "look"} onClick={() => setTab("look")}>Фонарщик</button>
         </div>
         <span className="purse"><Ember />{p.embers}</span>
       </div>
       {tab === "gear" && <Gear game={game} />}
-      {tab === "upgrades" && <Upgrades game={game} />}
+      {tab === "upgrades" && <Tree game={game} />}
       {tab === "look" && <Look game={game} />}
     </Panel>
   );
@@ -89,32 +90,6 @@ function Gear({ game }: { game: Game }) {
         })}
       </ul>
     </div>
-  );
-}
-
-function Upgrades({ game }: { game: Game }) {
-  const p = game.profile;
-  return (
-    <ul className="ups scroll">
-      {UPGRADES.map((u) => {
-        const l = p.upgrades[u.id] ?? 0;
-        const full = l >= u.max;
-        const cost = u.cost(l);
-        return (
-          <li key={u.id}>
-            <div>
-              <b>{u.name}</b>
-              <span>{u.desc}</span>
-              <span className="lv" aria-label={`Уровень ${l} из ${u.max}`}>{Array.from({ length: u.max }, (_, i) => <i key={i} className={i < l ? "on" : ""} />)}</span>
-            </div>
-            <span className="val">{l > 0 || u.id === "reroll" || u.id === "spare" ? u.value(l) : ""}</span>
-            <button className="secondary" disabled={full || p.embers < cost} onClick={() => { game.audio.play("buy"); game.updateProfile((q) => { q.embers -= cost; q.upgrades[u.id] = l + 1; }); }}>
-              {full ? "Готово" : <><Ember />{cost}</>}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 
