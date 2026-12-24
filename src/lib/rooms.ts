@@ -11,6 +11,9 @@ export const MAX_QUEUED_PER_ROUTE = 32;
 export const MAX_QUEUED_BYTES_PER_ROOM = 256 * 1024;
 export const CREATE_PER_MINUTE = 10;
 export const JOIN_PER_MINUTE = 30;
+/** Ceilings for all callers together: they hold even when a caller can forge its address. */
+export const CREATE_PER_MINUTE_TOTAL = 120;
+export const JOIN_PER_MINUTE_TOTAL = 900;
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 5;
@@ -175,7 +178,14 @@ async function dailySalt(): Promise<string> {
 
 /** `client` is the network address; only its salted hash reaches the database. */
 export async function checkRate(action: "create" | "join", client: string): Promise<void> {
-  const bucket = sha256(`${await dailySalt()}|${action}|${client}`);
+  const [own, total] = action === "create" ? [CREATE_PER_MINUTE, CREATE_PER_MINUTE_TOTAL] : [JOIN_PER_MINUTE, JOIN_PER_MINUTE_TOTAL];
+  const salt = await dailySalt();
+  // A caller over its own limit is refused first, so it cannot use up the shared one.
+  await countHit(sha256(`${salt}|${action}|${client}`), own);
+  await countHit(sha256(`${salt}|${action}-total`), total);
+}
+
+async function countHit(bucket: string, limit: number): Promise<void> {
   const [row] = await sql<{ hits: number }>(
     `insert into rate_hits (bucket, window_start, hits)
      values ($1, date_trunc('minute', now()), 1)
@@ -183,7 +193,6 @@ export async function checkRate(action: "create" | "join", client: string): Prom
      returning hits`,
     [bucket],
   );
-  const limit = action === "create" ? CREATE_PER_MINUTE : JOIN_PER_MINUTE;
   if (!row || row.hits > limit) throw new RoomError("rate_limited");
 }
 

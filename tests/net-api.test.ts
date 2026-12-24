@@ -4,7 +4,7 @@ import { GET, POST as create } from "../src/app/api/rooms/route";
 import { POST as join } from "../src/app/api/rooms/[code]/join/route";
 import { POST as poll } from "../src/app/api/rooms/[code]/poll/route";
 import { sql } from "../src/lib/db";
-import { JOIN_PER_MINUTE } from "../src/lib/rooms";
+import { JOIN_PER_MINUTE, JOIN_PER_MINUTE_TOTAL } from "../src/lib/rooms";
 
 process.env.PGLITE_DIR = "memory://";
 
@@ -60,6 +60,15 @@ describe("rooms api", () => {
     for (let i = 0; i < JOIN_PER_MINUTE; i++) expect((await guess()).status).toBe(404);
     expect((await guess()).status).toBe(429);
   });
+
+  it("limits code guessing from forged addresses", async () => {
+    let limited = 0;
+    for (let i = 0; i <= JOIN_PER_MINUTE_TOTAL; i++) {
+      const { status } = await join(post({}, { "X-Real-IP": `10.0.${i >> 8}.${i & 255}` }), at("ZZZZZ"));
+      if (status === 429) limited++;
+    }
+    expect(limited).toBeGreaterThan(0);
+  }, 30_000);
 
   it("uses the proxy's own address entry and groups IPv6 by /64", () => {
     const address = (headers: Record<string, string>) => clientAddress(post({}, headers));
