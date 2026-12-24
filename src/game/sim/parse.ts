@@ -1,5 +1,6 @@
 import type { V3 } from "../core/util";
 import { BIOMES } from "../data/biomes";
+import { isClass } from "../data/classes";
 import { ENEMY_IDS } from "../data/enemies";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELL_IDS } from "../data/spells";
@@ -33,6 +34,8 @@ const difficulty: Check = (v) => int(v, 0, DIFFICULTIES.length - 1);
 const stage: Check = (v) => int(v, 0, BIOMES.length - 1);
 const weapons: Check = (v) => Array.isArray(v) && v.length === 2 && v.every((w) => oneOf(WEAPON_IDS, w));
 
+const cls: Check = (v) => v === undefined || isClass(v);
+
 const FX: Checks<PlayerFx["f"]> = {
   shot: (f) => oneOf(WEAPON_IDS, f.w) && vec(f.a) && list(f.b, 8, vec),
   nade: (f) => vec(f.p) && vec(f.v),
@@ -40,10 +43,12 @@ const FX: Checks<PlayerFx["f"]> = {
   dash: (f) => vec(f.p),
   hook: (f) => f.p === null || vec(f.p),
   swarm: (f) => vec(f.p) && list(f.ids, 32, id),
+  skill: (f) => isClass(f.c) && vec(f.p) && list(f.b, 24, vec),
+  slam: (f) => vec(f.p) && within(f.r, 0, 40),
 };
 
 const CLIENT: Checks<ClientMsg["k"]> = {
-  hello: (m) => typeof m.name === "string" && int(m.color, 0, 255) && level(m.level) && weapons(m.weapons),
+  hello: (m) => typeof m.name === "string" && int(m.color, 0, 255) && level(m.level) && weapons(m.weapons) && cls(m.cls),
   hit: (m) => list(m.list, 256, (h) => Array.isArray(h) && h.length === 4 && h.every(num) && within(h[1], 0, 1e6) && int(h[3], 0, ELEMENTS.length - 1)),
   boom: (m) => vec(m.p) && within(m.r, 0, 40) && damage(m.dmg) && num(m.kb) && num(m.rx) && oneOf(ELEMENTS, m.el) && bool(m.fx),
   cast: (m) => oneOf(SPELL_IDS, m.s) && vec(m.p) && vec(m.d) && within(m.pow, 0, 1e6) && within(m.r, 0, 80) && num(m.rx),
@@ -57,7 +62,7 @@ const CLIENT: Checks<ClientMsg["k"]> = {
 
 const HOST: Checks<HostMsg["k"]> = {
   welcome: (m) => int(m.slot, 1, MAX_PLAYERS - 1),
-  lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons))
+  lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons) && cls(p.cls))
     && difficulty(m.difficulty) && bool(m.inRun) && typeof m.code === "string" && /^[A-Z0-9]{0,8}$/.test(m.code),
   stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500),
   hud: (m) => oneOf(PHASES, m.phase) && within(m.time, 0, 1e6) && num(m.threat) && level(m.level) && num(m.xp)

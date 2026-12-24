@@ -6,6 +6,7 @@ import { SPELLS, type SpellId } from "../data/spells";
 import { ELEMENT_COLOR, ELEMENTS, WEAPONS, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { weakPoint, type EnemyView } from "../render/actors";
+import { SHAPE } from "../render/fx";
 import { ES, SF, type HitTuple } from "../sim/protocol";
 
 interface Slot {
@@ -72,8 +73,10 @@ export class Combat {
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
+        const empty = 1 - slot.ammo / this.magOf(slot.id);
         slot.ammo = this.magOf(slot.id);
         audio.play("reload_end", { vol: 0.8 });
+        this.g.skills.reloaded(empty);
       }
     }
     if (active) {
@@ -115,7 +118,7 @@ export class Combat {
 
   private rate() {
     const { stats, build } = this.g;
-    return stats.fireRate * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
+    return stats.fireRate * this.g.skills.rate() * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
   }
 
   swap() {
@@ -125,6 +128,7 @@ export class Combat {
     this.swapT = 0.24;
     this.queued = false;
     this.g.audio.play("weapon_swap", { vol: 0.7 });
+    this.g.skills.swapped();
   }
 
   reload() {
@@ -141,6 +145,13 @@ export class Combat {
       const m = this.magOf(s.id);
       s.ammo = Math.min(m, s.ammo + Math.ceil(m * f));
     }
+    this.reloadT = 0;
+  }
+
+  /** Loads the weapon in hand at once. */
+  refill() {
+    const s = this.slots[this.cur];
+    s.ammo = this.magOf(s.id);
     this.reloadT = 0;
   }
 
@@ -164,13 +175,13 @@ export class Combat {
     if (this.hookT > 0) m += 0.3 * (build.hook ?? 0);
     if (build.perpetual) m += Math.min(1.2, this.perpetual * 0.006);
     if (this.g.inDome) m += 0.2;
-    return m;
+    return m + this.g.skills.damage();
   }
 
   private fire(def: WeaponDef, slot: Slot) {
-    const { body, stats, build, audio, vm, fx } = this.g;
+    const { body, stats, build, audio, vm, fx, skills } = this.g;
     const last = slot.ammo === 1 && !!build.last;
-    slot.ammo--;
+    if (!skills.shot(body.look(), def.kick)) slot.ammo--;
     this.fireT = 60 / (def.rpm * this.rate());
     this.fired = 0.15;
     const mastery = 1 + 0.02 * masteryLevel(this.g.profile.mastery[def.id] ?? 0);
@@ -180,8 +191,13 @@ export class Combat {
     const muzzle = this.muzzle();
     const ends: V3[] = [];
     for (let i = 0; i < volleys; i++) this.volley(def, mul, i > 0 ? 0.025 : 0, muzzle, ends);
+    skills.afterShot();
     vm.shot(def.kick, last ? 0xfff0a0 : def.color);
-    audio.play(`shot_${def.id}`, { vary: 0.06, vol: def.id === "smg" || def.id === "tesla" ? 0.7 : 0.95 });
+    const mag = this.magOf(def.id);
+    audio.shot(def.id, { vol: def.id === "smg" || def.id === "tesla" ? 0.7 : 0.95, weight: Math.min(1, def.kick * (last ? 1.6 : 0.8)) });
+    // The magazine is heard running out: the last rounds ring higher and higher.
+    if (mag > 3 && slot.ammo > 0 && slot.ammo <= Math.max(2, mag * 0.25)) audio.play("ammo_low", { vol: 0.5, rate: 1.35 - (0.35 * slot.ammo) / (mag * 0.25), vary: 0, gap: 0.05 });
+    this.eject(def);
     this.g.kick(def.kick * (last ? 1.6 : 1));
     this.bloom = Math.min(0.05, this.bloom + def.kick * (def.auto ? 0.0032 : 0.004));
     if (def.id === "shotgun" && !body.grounded) {
@@ -193,6 +209,20 @@ export class Combat {
     fx.light(muzzle, def.color, 14, 0.07);
     if (ends.length) this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 8).map(round) } });
     if (slot.ammo <= 0) this.g.later(0.12, () => this.slots[this.cur] === slot && this.reload());
+  }
+
+  /** Spent brass and a wisp of smoke. */
+  private eject(def: WeaponDef) {
+    const { body, fx } = this.g;
+    const m = this.muzzle();
+    const look = body.look();
+    fx.burst(m, { n: def.auto ? 1 : 3, color: 0xb9c0d8, color2: 0x7d84a4, speed: 0.5, up: 0.7, size: 0.14, grow: 0.7, life: 0.55, drag: 2, add: 0, shape: SHAPE.puff, dir: { x: look.x * 1.6 + body.v.x * 0.8, y: look.y * 1.6, z: look.z * 1.6 + body.v.z * 0.8 } });
+    fx.burst(m, { n: def.auto ? 2 : 6, color: 0xffffff, color2: def.color, speed: 3, size: 0.05, life: 0.22, streak: 1, gravity: 9, dir: { x: look.x * 9 + body.v.x, y: look.y * 9, z: look.z * 9 + body.v.z } });
+    if (def.kind !== "hitscan" || def.id === "revolver" || def.id === "rail") return;
+    const eye = body.eyePos();
+    const right = { x: -Math.cos(body.yaw), z: Math.sin(body.yaw) };
+    const k = 2 + Math.random() * 1.4;
+    fx.casings.add({ x: eye.x + right.x * 0.24 + look.x * 0.45, y: eye.y - 0.16 + look.y * 0.45, z: eye.z + right.z * 0.24 + look.z * 0.45 }, { x: right.x * k + body.v.x, y: 2 + Math.random() + Math.max(body.v.y, 0), z: right.z * k + body.v.z }, def.id === "shotgun" ? 0.075 : 0.045, def.id === "shotgun" ? 0xff7a5c : 0xffc46a, 1.5);
   }
 
   private volley(def: WeaponDef, mul: number, extra: number, muzzle: V3, ends: V3[]) {
@@ -226,6 +256,8 @@ export class Combat {
   private rollElement(def: WeaponDef): Element {
     const s = this.g.stats;
     const k = clamp(def.dmg / 26, 0.45, 1.6);
+    const forced = this.g.skills.element();
+    if (forced && forced !== "none") return forced;
     if (Math.random() < s.burn * k) return "fire";
     if (Math.random() < s.frost * k) return "frost";
     if (Math.random() < s.shock * k || (def.kind === "arc" && Math.random() < 0.06)) return "shock";
@@ -346,6 +378,7 @@ export class Combat {
     audio.play(crit ? "hit_crit" : "hit", { vol: crit ? 0.8 : 0.6, vary: 0.08, gap: 0.045 });
     if (stats.lifesteal > 0) this.g.heal(Math.min(dmg * stats.lifesteal, 7), true);
     if (!proc) return;
+    this.g.skills.hit(v);
     if (build.nova && ++this.novaN >= 12) {
       this.novaN = 0;
       this.g.boom(p, 4.2, 95 * build.nova * stats.dmg * spellScale(this.g.stage), "light", 5);
@@ -355,6 +388,7 @@ export class Combat {
       if (n) {
         const c = center(n);
         fx.beam(p, c, 0xffd9a0, 0.05, 0.12);
+        audio.play("ricochet", { at: p, vol: 0.45, vary: 0.15, gap: 0.09 });
         this.hit(n, dmg * 0.45 * build.ricochet, false, "none", c, false);
       }
     }
@@ -376,7 +410,8 @@ export class Combat {
   private cast(i: number) {
     const { body, stats, build, audio, vm, world, fx } = this.g;
     const s = this.spells[i];
-    if (s.cd > 0) {
+    const blood = s.cd > 0.6 && !!build.blood;
+    if (s.cd > 0 && !(blood && this.g.canBleed(0.14))) {
       audio.play("denied", { vol: 0.5, gap: 0.2 });
       return;
     }
@@ -441,7 +476,9 @@ export class Combat {
       default:
         assertNever(s.id);
     }
+    if (blood) this.g.bleed(0.14);
     vm.cast(ELEMENT_COLOR[def.element]);
+    this.g.skills.cast(def.element);
     audio.play(`spell_${s.id}`);
     this.g.shake(0.18);
     if (Math.random() < 0.35 * (build.echo ?? 0)) {

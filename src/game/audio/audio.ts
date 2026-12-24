@@ -10,6 +10,50 @@ interface Entry {
 }
 export type MusicMode = "menu" | "run" | "boss" | "victory" | "defeat" | "none";
 
+interface PlayOptions {
+  vol?: number;
+  rate?: number;
+  vary?: number;
+  at?: V3;
+  gap?: number;
+  reach?: number;
+  /** Share sent to the shared room; by default it grows with distance. */
+  echo?: number;
+}
+
+const OPEN = 20000;
+const VOICES = 48;
+/** Sounds that push the music aside, and how hard. */
+const DUCK: Record<string, number> = {
+  explosion_big: 0.45, slam: 0.5, boss_death: 0.8, boss_roar: 0.65, beacon_done: 0.5, skill_gunner: 0.4, skill_runner: 0.35, skill_tank: 0.35, skill_star: 0.35, downed: 0.6, shot_rail: 0.3,
+};
+
+function lowpass(ctx: AudioContext, f: number) {
+  const n = ctx.createBiquadFilter();
+  n.type = "lowpass";
+  n.frequency.value = f;
+  n.Q.value = 0.4;
+  return n;
+}
+/** Generated room: a few early slaps, then darkening noise. */
+function impulse(ctx: AudioContext) {
+  const rate = ctx.sampleRate;
+  const n = Math.floor(rate * 1.9);
+  const buf = ctx.createBuffer(2, n, rate);
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    let low = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / rate;
+      const k = 0.55 * Math.exp(-t * 2.2) + 0.03;
+      low += (Math.random() * 2 - 1 - low) * k;
+      d[i] = low * Math.exp(-t * 3.4) * Math.min(1, t * 60);
+    }
+    for (const [at, v] of [[0.021, 0.5], [0.043, 0.36], [0.071, 0.26], [0.113, 0.18]]) d[Math.floor((at + c * 0.006) * rate)] += v;
+  }
+  return buf;
+}
+
 interface Loop {
   src: AudioBufferSourceNode;
   gain: GainNode;
@@ -26,6 +70,15 @@ export class AudioSys {
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly loops = new Map<string, Loop>();
   private readonly last = new Map<string, number>();
+  private echo!: GainNode;
+  private muffle!: BiquadFilterNode;
+  private duckBus!: GainNode;
+  private musicTone!: BiquadFilterNode;
+  private voices = 0;
+  private pitch = 1;
+  private peak = 0;
+  /** Tells whether something solid stands between the ear and a point. */
+  blocked: ((p: V3) => boolean) | null = null;
   private music: { name: string; loop: Loop }[] = [];
   private mode: MusicMode = "none";
   private vol = { master: 0.8, music: 0.6, sfx: 0.9 };
@@ -78,8 +131,18 @@ export class AudioSys {
     this.master.connect(comp);
     this.musicBus = ctx.createGain();
     this.sfxBus = ctx.createGain();
-    this.musicBus.connect(this.master);
-    this.sfxBus.connect(this.master);
+    this.musicTone = lowpass(ctx, OPEN);
+    this.duckBus = ctx.createGain();
+    this.musicBus.connect(this.musicTone).connect(this.duckBus).connect(this.master);
+    this.muffle = lowpass(ctx, OPEN);
+    this.sfxBus.connect(this.muffle).connect(this.master);
+    // One shared room: sounds send into it by distance, so far fights sound far.
+    this.echo = ctx.createGain();
+    const room = ctx.createConvolver();
+    room.buffer = impulse(ctx);
+    const wet = ctx.createGain();
+    wet.gain.value = 0.9;
+    this.echo.connect(room).connect(wet).connect(this.sfxBus);
     this.setVolumes(this.vol);
     // The first click can land while the files are still downloading.
     await this.loaded;
@@ -110,7 +173,7 @@ export class AudioSys {
     this.yaw = yaw;
   }
 
-  play(name: string, o: { vol?: number; rate?: number; vary?: number; at?: V3; gap?: number; reach?: number } = {}) {
+  play(name: string, o: PlayOptions = {}) {
     const ctx = this.ctx;
     const buf = this.buffers.get(name);
     if (!ctx || !buf) return;
@@ -118,6 +181,8 @@ export class AudioSys {
     if (now - (this.last.get(name) ?? -1) < (o.gap ?? 0.028)) return;
     let gain = (o.vol ?? 1) * (this.manifest[name]?.gain ?? 1);
     let pan = 0;
+    let far = 0;
+    let cut = OPEN;
     if (o.at) {
       const dx = o.at.x - this.ear.x;
       const dz = o.at.z - this.ear.z;
@@ -125,22 +190,79 @@ export class AudioSys {
       const reach = o.reach ?? 60;
       if (d > reach) return;
       gain *= (1 - d / reach) ** 1.6;
+      far = d / reach;
+      // Air eats the highs first, walls eat most of the rest.
+      cut = OPEN * Math.exp(-2.4 * far);
+      if (gain > 0.06 && d > 5 && this.blocked?.(o.at)) {
+        cut = Math.min(cut, 1100);
+        gain *= 0.7;
+      }
       // Right vector of the listener is (-cos, sin) for forward (sin, cos).
       if (d > 0.5) pan = clamp((-dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw)) / d, -1, 1) * 0.75;
     }
-    if (gain < 0.008) return;
+    if (gain < 0.008 || (this.voices > VOICES && gain < 0.3)) return;
     this.last.set(name, now);
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() - 0.5) * 2 * (o.vary ?? 0.05));
+    src.playbackRate.value = (o.rate ?? 1) * this.pitch * (1 + (Math.random() - 0.5) * 2 * (o.vary ?? 0.05));
     const g = ctx.createGain();
     g.gain.value = gain;
+    const nodes: AudioNode[] = [src, g];
+    let out: AudioNode = src.connect(g);
+    if (cut < OPEN * 0.8) {
+      const f = lowpass(ctx, cut);
+      out = out.connect(f);
+      nodes.push(f);
+    }
     if (pan) {
       const p = ctx.createStereoPanner();
       p.pan.value = pan;
-      src.connect(g).connect(p).connect(this.sfxBus);
-    } else src.connect(g).connect(this.sfxBus);
+      out = out.connect(p);
+      nodes.push(p);
+    }
+    out.connect(this.sfxBus);
+    const send = o.echo ?? (o.at ? 0.1 + 0.5 * far : 0);
+    if (send > 0.02) {
+      const e = ctx.createGain();
+      e.gain.value = send;
+      out.connect(e).connect(this.echo);
+      nodes.push(e);
+    }
+    this.voices++;
+    src.onended = () => {
+      this.voices--;
+      for (const n of nodes) n.disconnect();
+    };
     src.start();
+    const push = DUCK[name];
+    if (push) this.duck(push * Math.min(1, gain * 1.6), Math.min(0.9, buf.duration * 0.5));
+  }
+
+  /** A shot in layers: the weapon itself, a chest thump by weight and a tail that rolls over the island. */
+  shot(id: string, o: { at?: V3; vol: number; weight: number }) {
+    this.play(`shot_${id}`, { at: o.at, vol: o.vol, vary: 0.06, echo: 0.1 + 0.16 * o.weight });
+    if (o.weight > 0.25) this.play("shot_sub", { at: o.at, vol: o.vol * o.weight * 0.8, rate: 1.25 - 0.4 * o.weight, vary: 0.05 });
+    this.play("shot_tail", { at: o.at, vol: o.vol * (0.16 + 0.4 * o.weight), vary: 0.1, gap: 0.16, echo: 0.3 });
+  }
+
+  /** Big hits push the music down for a moment. */
+  duck(k: number, time: number) {
+    if (!this.ctx || k < 0.05) return;
+    const t = this.ctx.currentTime;
+    const g = this.duckBus.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(1 - k, t, 0.02);
+    g.setTargetAtTime(1, t + time * 0.4, time * 0.5);
+  }
+
+  /** Near death the world goes dull; in slow motion everything sinks in pitch. */
+  mood(hurt: number, slow: number) {
+    this.pitch += (1 - slow * 0.3 - this.pitch) * 0.2;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const f = OPEN * Math.exp(-3.1 * hurt - 1.5 * slow);
+    this.muffle.frequency.setTargetAtTime(f, t, 0.12);
+    this.musicTone.frequency.setTargetAtTime(OPEN * Math.exp(-3.4 * hurt - 1.8 * slow), t, 0.15);
   }
 
   private startLoop(name: string, bus: GainNode, vol: number, at = 0): Loop | null {
@@ -174,7 +296,7 @@ export class AudioSys {
     }
     const t = this.ctx.currentTime;
     l.gain.gain.setTargetAtTime(vol * (this.manifest[name]?.gain ?? 1), t, 0.06);
-    l.src.playbackRate.setTargetAtTime(rate, t, 0.05);
+    l.src.playbackRate.setTargetAtTime(rate * this.pitch, t, 0.05);
     if (vol <= 0) {
       l.src.stop(t + 0.4);
       this.loops.delete(name);
@@ -209,6 +331,7 @@ export class AudioSys {
         const at = t + 0.06;
         add("music_calm", 1, at);
         add("music_combat", 0, at);
+        add("music_peak", 0, at);
         add("amb_wind", 0.45);
         break;
       }
@@ -223,8 +346,9 @@ export class AudioSys {
     }
   }
 
-  /** 0 = calm layer, 1 = full combat layer. */
-  setHeat(v: number, dt: number) {
+  /** `v` moves from the calm layer to the combat layer, `top` adds the third one over it. */
+  setHeat(v: number, top: number, dt: number) {
+    this.peak += (top - this.peak) * (1 - Math.exp(-(top > this.peak ? 1.4 : 0.3) * dt));
     this.heat += (v - this.heat) * (1 - Math.exp(-(v > this.heat ? 1.6 : 0.35) * dt));
     if (this.mode !== "run" || !this.ctx) return;
     const t = this.ctx.currentTime;
@@ -232,6 +356,7 @@ export class AudioSys {
       const g = this.manifest[m.name]?.gain ?? 1;
       if (m.name === "music_calm") m.loop.gain.gain.setTargetAtTime(g * Math.cos(this.heat * 1.35), t, 0.15);
       if (m.name === "music_combat") m.loop.gain.gain.setTargetAtTime(g * Math.sin(this.heat * 1.57), t, 0.15);
+      if (m.name === "music_peak") m.loop.gain.gain.setTargetAtTime(g * this.peak * this.heat, t, 0.2);
     }
   }
 }

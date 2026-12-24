@@ -1,4 +1,5 @@
 import { formatTime } from "@/game/core/util";
+import { CLASSES } from "@/game/data/classes";
 import { BOSS_TITLES, ENEMIES } from "@/game/data/enemies";
 import { SPELLS } from "@/game/data/spells";
 import { ELEMENT_COLOR, WEAPONS } from "@/game/data/weapons";
@@ -50,12 +51,16 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               <b>{Math.ceil(h.hp)}</b>
               <div className={h.hp / h.maxHp < 0.3 ? "bar low" : "bar"}>
                 <i style={{ transform: `scaleX(${Math.max(0, h.hp / h.maxHp)})` }} />
-                {h.maxShield > 0 && <u style={{ transform: `scaleX(${h.shield / h.maxShield})` }} />}
+                {(h.maxShield > 0 || h.shield > 0) && <u className={h.shield > h.maxShield + 1 ? "over" : ""} style={{ transform: `scaleX(${Math.min(1, h.shield / Math.max(h.maxShield, 1))})` }} />}
               </div>
             </div>
           </div>
           <div className="hud-br">
             <div className="spells">
+              <div className={h.skill.cd > 0 ? "spell skill" : "spell skill ready"} style={{ "--p": h.skill.cd / Math.max(h.skill.max, 0.01), "--a": h.skill.active, color: css(CLASSES[h.skill.cls].color) } as React.CSSProperties}>
+                <Icon name={CLASSES[h.skill.cls].skill.icon} /><kbd>V</kbd>{h.skill.cd > 0 && h.skill.active <= 0 && <span>{Math.ceil(h.skill.cd)}</span>}
+                {h.skill.pips && <u aria-hidden="true">{Array.from({ length: h.skill.pips.max }, (_, i) => <i key={i} className={i < (h.skill.pips?.n ?? 0) ? "on" : ""} />)}</u>}
+              </div>
               {h.spells.map((sp, i) => (
                 <div key={sp.id} className={sp.cd > 0 ? "spell" : "spell ready"} style={{ "--p": sp.cd / Math.max(sp.max, 0.01), color: css(ELEMENT_COLOR[SPELLS[sp.id].element]) } as React.CSSProperties}>
                   <Icon name={SPELLS[sp.id].glyph} /><kbd>{i ? "E" : "Q"}</kbd>{sp.cd > 0 && <span>{Math.ceil(sp.cd)}</span>}

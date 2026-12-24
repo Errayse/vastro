@@ -1,5 +1,7 @@
 import type { Settings } from "@/game/data/meta";
+import { useEffect, useState } from "react";
 import type { Game } from "@/game/game";
+import { pc } from "@/lib/platform";
 
 type NumKey = "sensitivity" | "fov" | "master" | "music" | "sfx" | "shake";
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -31,6 +33,16 @@ export function SettingsPanel({ game }: { game: Game }) {
         </div>
       </div>
       <label className="check"><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /> Перевернуть ось Y</label>
+      {pc && <Fullscreen />}
     </div>
   );
+}
+
+function Fullscreen() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    void pc?.isFullscreen().then(setOn);
+    return pc?.onFullscreen(setOn);
+  }, []);
+  return <label className="check"><input type="checkbox" checked={on} onChange={(e) => pc?.setFullscreen(e.target.checked)} /> Во весь экран <kbd>F11</kbd></label>;
 }

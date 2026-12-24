@@ -1,3 +1,4 @@
+import type { ClassId } from "./data/classes";
 import type { EnemyId } from "./data/enemies";
 import type { PerkDef, Rarity } from "./data/perks";
 import type { SpellId } from "./data/spells";
@@ -32,6 +33,7 @@ export interface HudUi {
   other: WeaponId;
   charge: number;
   spells: { id: SpellId; cd: number; max: number }[];
+  skill: { cls: ClassId; cd: number; max: number; active: number; pips: { n: number; max: number } | null };
   dashes: number;
   maxDashes: number;
   dashFill: number;
@@ -60,7 +62,7 @@ export interface UiState {
   hud: HudUi | null;
   toasts: Toast[];
   banner: { id: number; title: string; sub: string; tone: "stage" | "boss" | "good" } | null;
-  cards: { list: PerkDef[]; floor: Rarity; title: string; rerolls: number; left: number } | null;
+  cards: { list: PerkDef[]; floor: Rarity; title: string; style: boolean; rerolls: number; left: number } | null;
   shop: { items: ShopItem[]; sparks: number } | null;
   build: { perk: PerkDef; n: number }[];
   lobby: { players: LobbyPlayer[]; difficulty: number; code: string; isHost: boolean; mySlot: number; inRun: boolean } | null;

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CLASSES } from "@/game/data/classes";
 import { RARITY } from "@/game/data/perks";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
@@ -28,15 +29,17 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className="modal modal-cards">
       <h2>{c.title}</h2>
+      {c.style && <p className="lead">Одна карточка на каждый остров. Она меняет то, как ты двигаешься и дерёшься, и берёт за это плату.</p>}
       <div className="cards" key={c.list.map((p) => p.id).join() + c.left}>
         {c.list.map((p, i) => {
           const n = game.build[p.id] ?? 0;
           return (
-            <button key={p.id} className={`card card-${p.rarity}`} style={{ "--c": RARITY[p.rarity].color, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
+            <button key={p.id} className={`card card-${c.style ? "style" : p.rarity}`} style={{ "--c": RARITY[p.rarity].color, "--i": i } as React.CSSProperties} onClick={() => game.choose(i)}>
               <span className="card-art"><Icon name={p.icon} /></span>
-              <small>{RARITY[p.rarity].name}</small>
+              <small>{c.style ? "Стиль" : p.cls ? `${RARITY[p.rarity].name}, ${CLASSES[p.cls].name}` : RARITY[p.rarity].name}</small>
               <b>{p.name}</b>
               <span>{p.desc}</span>
+              {"price" in p && typeof p.price === "string" && <span className="price">{p.price}</span>}
               <em>{n > 0 ? `Уже есть: ${n} из ${p.max}` : ""}</em>
               <kbd>{i + 1}</kbd>
             </button>
@@ -92,7 +95,7 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
 
 const KEYS: [string, string][] = [
   ["WASD", "Бег"], ["Пробел", "Прыжок, дважды в воздухе"], ["Shift", "Рывок"], ["C", "Подкат"], ["ЛКМ", "Огонь"], ["ПКМ", "Гарпун"],
-  ["Q, E", "Заклинания"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"],
+  ["Q, E", "Заклинания"], ["V", "Способность класса, ещё нажатие колеса мыши"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"],
 ];
 
 function Pause({ game, s }: { game: Game; s: UiState }) {

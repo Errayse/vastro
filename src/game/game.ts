@@ -4,26 +4,29 @@ import { AudioSys } from "./audio/audio";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
 import { BIOMES } from "./data/biomes";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { DIFFICULTIES, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, UPGRADES, type Profile, type Settings } from "./data/meta";
-import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { DIFFICULTIES, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, type Profile, type Settings } from "./data/meta";
+import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
+import { UPGRADES } from "./data/tree";
 import { ELEMENT_COLOR, ELEMENTS, type Element } from "./data/weapons";
 import { Body } from "./player/body";
 import { center, Combat, hex, spellScale } from "./player/combat";
 import { Hazards } from "./player/hazards";
 import { Input } from "./player/input";
 import { Shots } from "./player/shots";
+import { Skills } from "./player/skills";
 import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
 import { loadModels } from "./render/assets";
 import { Environment, QUALITY } from "./render/env";
-import { Fx } from "./render/fx";
+import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
 import { Overlay, type Marker } from "./render/overlay";
 import { View } from "./render/view";
 import { ViewModel } from "./render/viewmodel";
 import { ClientSession, HostSession, type Me, type Session } from "./session";
 import {
-  ES, PF, type ClientMsg, type HostMsg, type HudState, type LobbyPlayer, type PlayerFx, type PlayerSnap, type RunResult, type Snapshot,
+  ES, PF, SF, type ClientMsg, type HostMsg, type HudState, type LobbyPlayer, type PlayerFx, type PlayerSnap, type RunResult, type Snapshot,
 } from "./sim/protocol";
 import { Store, type ShopItem } from "./store";
 import { World, type Poi } from "./world/world";
@@ -35,6 +38,8 @@ interface Pick {
   floor: Rarity;
   title: string;
   list: PerkDef[] | null;
+  /** Offers style cards instead of ordinary ones. */
+  style?: boolean;
 }
 interface Zone {
   p: V3;
@@ -43,6 +48,7 @@ interface Zone {
 }
 
 const DOWN_TIME = 40;
+const DENSITY = { low: 0.45, medium: 0.75, high: 1 } as const;
 const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, used: [], ready: [], kills: [] };
 
 /** Owns the frame loop and glues session, simulation views, player and UI together. */
@@ -60,6 +66,7 @@ export class Game {
   readonly avatars: Avatars;
   enemies!: Enemies;
   combat: Combat | null = null;
+  skills: Skills;
   world!: World;
   profile: Profile;
   stats: Stats = baseStats();
@@ -78,7 +85,11 @@ export class Game {
   private playing = false;
   private hp = 100;
   private shield = 0;
+  /** Ceiling of a temporary shield above the ordinary one. */
+  private overCap = 0;
   private lastHurt = 0;
+  private readonly ailing = new Map<number, number>();
+  private stepT = 0;
   private downT = 0;
   private downed = false;
   private dead = false;
@@ -103,6 +114,8 @@ export class Game {
   private hurtFx = 0;
   private flashFx = 0;
   private slowmo = 0;
+  private rush = 0;
+  private warm = 0;
   private timers: { t: number; f: () => void }[] = [];
   private orbitT = 0;
   private orbs: V3[] = [];
@@ -136,6 +149,10 @@ export class Game {
     this.overlay = new Overlay(hud);
     this.fx = new Fx(this.view.scene);
     this.vm = new ViewModel(this.view.gunScene);
+    this.fx.density = DENSITY[this.profile.settings.quality];
+    this.fx.casings.onTouch = (p) => this.audio.play(Math.random() < 0.5 ? "casing_1" : "casing_2", { at: p, vol: 0.4, vary: 0.15, gap: 0.05 });
+    this.fx.shards.onTouch = (p) => this.audio.play("shard_break", { at: p, vol: 0.3, vary: 0.25, gap: 0.09 });
+    this.skills = new Skills(this);
     this.shots = new Shots(this);
     this.hazards = new Hazards(this);
     this.avatars = new Avatars(this.view.scene, this.profile.settings.quality !== "low");
@@ -257,6 +274,8 @@ export class Game {
     this.stage = w.stage;
     this.fx.clear();
     this.fx.world = w;
+    this.ailing.clear();
+    this.audio.blocked = (p) => !w.clear(this.view.camera.position, p);
     this.shots.clear();
     this.hazards.clear();
     this.enemies.clear();
@@ -275,16 +294,19 @@ export class Game {
   }
 
   private refreshKeepers() {
-    for (const k of this.keepers) this.view.scene.remove(k.root);
+    for (const k of this.keepers) {
+      this.view.scene.remove(k.root);
+      k.dispose();
+    }
     this.keepers = [];
     if (this.playing) return;
     const crew = this.store.state.screen !== "menu" && this.lobbyPlayers.length > 0;
     const won = this.store.state.end?.win === true;
-    const list: { color: number }[] = crew ? this.lobbyPlayers : [{ color: this.profile.color }];
+    const list: { color: number; cls?: ClassId }[] = crew ? this.lobbyPlayers : [{ color: this.profile.color, cls: this.profile.cls }];
     const t = this.world.spawn;
     const a = this.world.tramYaw;
     list.forEach((p, i) => {
-      const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], true);
+      const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], true, p.cls ?? CLASS_IDS[0]);
       const side = (i - (list.length - 1) / 2) * 1.7;
       const x = t.x - Math.sin(a) * side - Math.cos(a) * 1.5;
       const z = t.z + Math.cos(a) * side - Math.sin(a) * 1.5;
@@ -321,13 +343,17 @@ export class Game {
     this.view.grade.put("uFlash", 0);
     this.view.grade.put("uFocus", 0);
     this.view.grade.put("uSpeed", 0);
+    this.view.grade.put("uWarm", 0);
+    this.view.grade.put("uSlow", 0);
+    this.view.setRipples(this.fx.ripples);
+    this.audio.mood(0, 0);
   }
 
   // ---------------------------------------------------------------- lobby
 
   private me(): Me {
     const p = this.profile;
-    return { name: p.name, color: p.color, level: levelFromXp(p.xp), weapons: p.loadout.w };
+    return { name: p.name, color: p.color, level: levelFromXp(p.xp), weapons: p.loadout.w, cls: p.cls };
   }
   private readonly events = {
     onMsg: (m: HostMsg) => this.onMsg(m),
@@ -441,6 +467,7 @@ export class Game {
     this.audio.setVolumes(this.profile.settings);
     if (p.quality && p.quality !== q) {
       this.view.setQuality(QUALITY[p.quality]);
+      this.fx.density = DENSITY[p.quality];
       const used = this.hud.used;
       this.env?.dispose(this.view.scene);
       this.env = new Environment(this.world, this.view.scene, QUALITY[p.quality]);
@@ -465,15 +492,22 @@ export class Game {
       this.hp = this.stats.maxHp;
       this.shield = this.stats.shield;
       this.vm.root.visible = true;
+      this.skills = new Skills(this);
+      this.overCap = 0;
       this.combat = new Combat(this, this.profile.loadout.w, this.profile.loadout.s);
       // Joining late: catch up on the levels the crew already earned.
       for (let i = 1; i < m.level; i++) this.picks.push({ floor: "common", title: "Новый уровень", list: null });
+      if (this.profile.upgrades.kit) this.picks.push({ floor: "rare", title: "Дорожный сундучок", list: null });
+      for (let i = 0; i < m.stage; i++) this.offerStyle();
       this.hint = this.profile.stats.runs === 0 ? 1 : 0;
       this.hintT = 0;
     }
     this.hud = { ...EMPTY_HUD, level: m.level, time: first ? 0 : this.hud.time };
     this.playing = true;
-    for (const k of this.keepers) this.view.scene.remove(k.root);
+    for (const k of this.keepers) {
+      this.view.scene.remove(k.root);
+      k.dispose();
+    }
     this.keepers = [];
     this.loadWorld(new World(m.seed, m.stage));
     this.snaps = [];
@@ -495,6 +529,15 @@ export class Game {
     this.audio.play("tram_arrive");
     this.audio.setMusic("run");
     this.sendXp();
+    this.offerStyle();
+    this.later(1.6, () => {
+      if (this.store.state.modal === "none" && !this.downed) this.openPicks();
+    });
+  }
+
+  /** Every island opens with a card that changes how the character fights. */
+  private offerStyle() {
+    this.picks.unshift({ floor: "common", title: "Стиль боя", list: null, style: true });
   }
 
   private stopPlaying() {
@@ -568,6 +611,9 @@ export class Game {
   }
   private colorOf(slot: number) {
     return PLAYER_COLORS[this.lobbyPlayers.find((p) => p.slot === slot)?.color ?? 0] ?? PLAYER_COLORS[0];
+  }
+  private clsOf(slot: number): ClassId {
+    return this.lobbyPlayers.find((p) => p.slot === slot)?.cls ?? CLASS_IDS[0];
   }
   private get slot() {
     return this.session?.slot ?? 0;
@@ -729,6 +775,7 @@ export class Game {
       fx.explosion(m.p, 14, def.color);
     }
     if (!mine || !this.combat) return;
+    this.skills.kill(m.id);
     this.overlay.kill();
     audio.play("kill", { vol: 0.75, vary: 0.08 });
     if (m.elite || m.t === "brute") this.slowmo = Math.max(this.slowmo, 0.09);
@@ -786,7 +833,7 @@ export class Game {
     const at = this.avatars.muzzle(by);
     switch (f.f) {
       case "shot":
-        audio.play(`shot_${f.w}`, { at: f.a, vol: 0.5 });
+        audio.shot(f.w, { at: f.a, vol: 0.5, weight: 0.4 });
         for (const b of f.b) {
           if (f.w === "tesla") fx.lightning(at ?? f.a, b, 0xc08bff, 0.08, 0.1);
           else fx.beam(at ?? f.a, b, f.w === "rail" ? 0x7ef0ff : 0xffcf80, f.w === "rail" ? 0.2 : 0.05, f.w === "rail" ? 0.28 : 0.09);
@@ -812,8 +859,49 @@ export class Game {
         if (f.p) this.mateHook.set(by, f.p);
         else this.mateHook.delete(by);
         break;
+      case "slam":
+        fx.slam(f.p, f.r, CLASSES[this.clsOf(by)].color);
+        audio.play("slam", { at: f.p, vol: 0.8 });
+        this.shakeAt(f.p, 0.6);
+        break;
+      case "skill":
+        this.onMateSkill(f);
+        break;
       default:
         assertNever(f);
+    }
+  }
+
+  private onMateSkill(f: Extract<PlayerFx, { f: "skill" }>) {
+    const { fx, audio } = this;
+    const color = CLASSES[f.c].color;
+    switch (f.c) {
+      case "gunner":
+        fx.shell(f.p, 0.5, 5, 0.5, color);
+        fx.burst(f.p, { n: 20, color: 0xfff0c0, color2: color, speed: 8, up: 3, size: 0.2, life: 1, gravity: -2, drag: 2.5 });
+        audio.play("skill_gunner", { at: f.p, vol: 0.7 });
+        break;
+      case "runner":
+        for (const b of f.b) {
+          fx.lightning(f.p, b, 0xc69bff, 0.3, 0.45);
+          fx.lightning(f.p, b, 0x5fe3d0, 0.16, 0.6);
+        }
+        fx.light(f.p, color, 80, 0.35);
+        audio.play("skill_runner", { at: f.p, vol: 0.7 });
+        break;
+      case "stoker":
+        fx.burst(f.p, { n: 14, color: 0xcfd6ea, color2: 0x8a90ac, speed: 5, size: 0.9, grow: 3, life: 0.9, drag: 3, add: 0, shape: SHAPE.puff });
+        audio.play("skill_tank", { at: f.p, vol: 0.7 });
+        break;
+      case "stargazer":
+        audio.play("skill_star", { at: f.p, vol: 0.7 });
+        f.b.forEach((b, i) => this.later(0.3 + i * 0.09, () => {
+          fx.star(b, 0xffe9a0);
+          audio.play("star_hit", { at: b, vol: 0.7, gap: 0.02 });
+        }));
+        break;
+      default:
+        assertNever(f.c);
     }
   }
 
@@ -914,7 +1002,9 @@ export class Game {
 
   recalc() {
     const s = baseStats();
+    CLASSES[this.profile.cls].apply(s);
     for (const u of UPGRADES) {
+      if (u.cls && u.cls !== this.profile.cls) continue;
       const l = this.profile.upgrades[u.id] ?? 0;
       if (l) u.apply?.(s, l);
     }
@@ -938,12 +1028,32 @@ export class Game {
     }
   }
 
+  /** Share of health lost, for everything that grows with danger. */
+  get wounds() {
+    return clamp01(1 - this.hp / this.stats.maxHp);
+  }
+  /** A shield above the usual limit; the extra part melts away on its own. */
+  addShield(v: number) {
+    if (this.downed || this.dead || v <= 0) return;
+    this.overCap = Math.max(this.stats.shield, this.stats.maxHp * 0.6);
+    this.shield = Math.min(Math.max(this.shield, this.overCap), this.shield + v);
+  }
+  canBleed(share: number) {
+    return this.hp > this.stats.maxHp * share + 1;
+  }
+  bleed(share: number) {
+    this.hp = Math.max(1, this.hp - this.stats.maxHp * share);
+    this.hurtFx = Math.max(this.hurtFx, 0.45);
+    const p = this.body.p;
+    this.fx.burst({ ...p, y: p.y + 1.1 }, { n: 14, color: 0xffb090, color2: 0xff3b5c, speed: 3.5, up: 1, size: 0.14, life: 0.7, gravity: 6 });
+  }
+
   hurt(dmg: number, from: V3, knock = 0) {
     const { body, stats, build } = this;
     if (body.invuln > 0 || this.downed || this.dead || dmg <= 0) return;
     // Choosing a card in co-op cannot pause the world, so it shields instead.
     if (this.store.state.modal === "perks" && this.pickOpen < 8) return;
-    dmg *= 1 - stats.armor;
+    dmg *= (1 - stats.armor) * this.skills.taken();
     if (this.inDome) dmg *= 0.7;
     this.lastHurt = 0;
     const absorbed = Math.min(this.shield, dmg);
@@ -965,6 +1075,7 @@ export class Game {
     }
     if (build.thorns) this.boom({ ...body.p, y: body.p.y + 1 }, 5, 80 * build.thorns * stats.dmg * spellScale(this.stage), "none", 10);
     if (this.hp <= 0) this.fallDown();
+    else this.skills.hurt(this.hp / stats.maxHp);
   }
 
   private fallDown() {
@@ -1053,6 +1164,7 @@ export class Game {
         if (control && input.hit("hook") && body.hookCd <= 0 && !body.hook) this.throwHook();
         body.update(dt, control ? input : null, stats, this.world);
         this.bodyEvents();
+        this.skills.update(dt, control);
       }
       combat.update(dt, control);
       this.zones(dt);
@@ -1061,6 +1173,7 @@ export class Game {
       this.shots.update(dt);
       this.pickups(dt);
       this.enemies.update(dt);
+      this.ailments(dt);
       this.avatars.update(dt);
       this.ropes(dt);
       this.interact(dt, control);
@@ -1080,7 +1193,8 @@ export class Game {
     audio.listener(cam.position, body.yaw);
     let near = 0;
     for (const v of this.enemies.views.values()) if (Math.hypot(v.x - body.p.x, v.z - body.p.z) < 34) near += ENEMIES[v.type].cost;
-    audio.setHeat(clamp01(near / 7 + (this.hud.active >= 0 ? 0.6 : 0)), real);
+    audio.setHeat(clamp01(near / 7 + (this.hud.active >= 0 ? 0.6 : 0)), clamp01((near - 9) / 9 + (this.skills.barrage > 0 ? 0.6 : 0) + this.wounds * 0.3), real);
+    audio.mood(this.downed ? 1 : clamp01((0.3 - this.hp / stats.maxHp) * 2.6), this.slowmo > 0.1 && this.session?.solo ? 1 : 0);
     audio.loop("low_health_loop", !this.downed && !this.dead && this.hp / stats.maxHp < 0.3 ? 0.8 : 0);
     audio.loop("slide_loop", body.sliding && dt > 0 ? 0.6 : 0, clamp(body.speed / 14, 0.7, 1.4));
     const b = this.hud.active >= 0 ? this.world.pois.filter((p) => p.kind === "beacon")[this.hud.active] : null;
@@ -1160,6 +1274,14 @@ export class Game {
         case "land":
           this.dip = Math.min(0.32, e.speed * 0.012);
           audio.play("land", { vol: clamp(e.speed / 22, 0.15, 0.9) });
+          this.skills.land(e.pound, { ...body.p });
+          if (e.speed > 10) {
+            const n = Math.round(clamp(e.speed * 0.5, 5, 14));
+            for (let i = 0; i < n; i++) {
+              const a = (i / n) * Math.PI * 2;
+              fx.burst({ ...body.p, y: body.p.y + 0.12 }, { n: 1, color: 0x8a90ac, speed: 0.4, size: 0.35, grow: 1.5, life: 0.6, drag: 4, add: 0, shape: SHAPE.puff, dir: { x: Math.cos(a) * e.speed * 0.3, y: 0.3, z: Math.sin(a) * e.speed * 0.3 } });
+            }
+          }
           if (e.speed > 24) {
             this.shake(0.3);
             fx.burst(body.p, { n: 18, color: 0xa0b0c8, speed: 7, up: 1, size: 0.7, grow: 1.5, life: 0.6, add: 0.1, drag: 4 });
@@ -1167,6 +1289,7 @@ export class Game {
           break;
         case "dash":
           audio.play("dash");
+          this.skills.dash();
           this.punch.vy -= 0.4;
           this.send({ k: "fx", fx: { f: "dash", p: { ...body.p } } });
           if (this.combat) this.combat.breathT = build.breath ? 2.5 : 0;
@@ -1194,6 +1317,10 @@ export class Game {
         case "hookEnd":
           this.send({ k: "fx", fx: { f: "hook", p: null } });
           if (this.combat && build.hook) this.combat.hookT = 2.5;
+          if (e.arrived && e.enemy >= 0) this.skills.kicked(e.enemy);
+          break;
+        case "lungeEnd":
+          this.skills.lungeEnd();
           break;
         default:
           assertNever(e);
@@ -1219,9 +1346,45 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 ? 5 : 0)) * dt);
-    if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * dt);
-    this.shield = Math.min(this.shield, s.shield);
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 && !this.build.berserk ? 5 : 0)) * dt);
+    if (this.shield > s.shield) this.shield = Math.max(s.shield, this.shield - (this.lastHurt > 3 ? 12 : 4) * dt);
+    else if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * dt);
+  }
+
+  /** Burning, frozen and charged enemies carry their element until it runs out. */
+  private ailments(dt: number) {
+    const { fx, audio } = this;
+    const eye = this.body.p;
+    this.stepT += dt;
+    const beat = this.stepT >= 0.07;
+    if (beat) this.stepT = 0;
+    for (const v of this.enemies.views.values()) {
+      const now = v.status | (v.state === ES.frozen ? 1 << 10 : 0);
+      const was = this.ailing.get(v.id) ?? 0;
+      if (now !== was) this.ailing.set(v.id, now);
+      const c = center(v);
+      if (now & SF.burn && !(was & SF.burn)) audio.play("ignite", { at: c, vol: 0.5, gap: 0.12 });
+      if (now & (1 << 10) && !(was & (1 << 10))) {
+        audio.play("freeze", { at: c, vol: 0.7, gap: 0.1 });
+        fx.burst(c, { n: 9, color: 0xffffff, color2: 0x8fe8ff, speed: 4, up: 1, size: 0.16, life: 0.8, gravity: 9, shape: SHAPE.shard, add: 0.4 });
+      }
+      if (now & SF.shock && !(was & SF.shock)) audio.play("zap", { at: c, vol: 0.4, gap: 0.12 });
+      if (!beat || !now || Math.hypot(v.x - eye.x, v.z - eye.z) > 45) continue;
+      const r = ENEMIES[v.type].r;
+      const at = { x: c.x + (Math.random() - 0.5) * r * 1.8, y: c.y + (Math.random() - 0.4) * r * 1.6, z: c.z + (Math.random() - 0.5) * r * 1.8 };
+      if (now & SF.burn) {
+        fx.burst(at, { n: 1, color: 0xffd070, color2: 0xff5a1e, speed: 0.4, up: 2.6, size: 0.45 + r * 0.35, grow: -0.2, life: 0.5, drag: 1, shape: SHAPE.puff });
+        if (Math.random() < 0.3) fx.burst(at, { n: 1, color: 0xffe0a0, color2: 0xff7a2e, speed: 1, up: 3, size: 0.09, life: 1, gravity: -2 });
+      }
+      if (now & (1 << 10) || (now & SF.chill && Math.random() < 0.35)) {
+        fx.burst(at, { n: 1, color: 0xffffff, color2: 0x9fe8ff, speed: 0.3, up: -0.5, size: 0.24, life: 0.8, drag: 0.5, shape: SHAPE.glint });
+        if (Math.random() < 0.4) fx.burst(at, { n: 1, color: 0xbfeaff, speed: 0.3, up: -0.4, size: 0.4, grow: 0.8, life: 0.9, add: 0.3, shape: SHAPE.puff });
+      }
+      if (now & SF.shock && Math.random() < 0.45) {
+        fx.lightning(at, { x: c.x + (Math.random() - 0.5) * r * 2.4, y: c.y + (Math.random() - 0.5) * r * 2.4, z: c.z + (Math.random() - 0.5) * r * 2.4 }, 0xc69bff, 0.04, 0.12);
+      }
+    }
+    for (const id of this.ailing.keys()) if (!this.enemies.views.has(id)) this.ailing.delete(id);
   }
 
   private zones(dt: number) {
@@ -1315,7 +1478,7 @@ export class Game {
       if (p.slot === this.slot) continue;
       const q = pp.get(p.slot) ?? p;
       const s: PlayerSnap = { ...p, x: lerp(q.x, p.x, t), y: lerp(q.y, p.y, t), z: lerp(q.z, p.z, t), yaw: q.yaw + wrapAngle(p.yaw - q.yaw) * Math.min(t, 1), pitch: lerp(q.pitch, p.pitch, Math.min(t, 1)) };
-      this.avatars.set(p.slot, this.colorOf(p.slot), s);
+      this.avatars.set(p.slot, this.colorOf(p.slot), s, this.clsOf(p.slot));
     }
     for (const slot of this.avatars.list.keys()) if (!b.players.some((p) => p.slot === slot)) this.avatars.remove(slot);
   }
@@ -1349,7 +1512,7 @@ export class Game {
         this.tilt + n(23) * sh * 0.05 + (this.downed ? 0.35 : 0), "YXZ",
       );
     }
-    const boost = clamp((body.speed - 9) * 0.55, 0, 13) + (body.dashT > 0 ? 6 : 0);
+    const boost = clamp((body.speed - 9) * 0.55, 0, 13) + (body.dashT > 0 ? 6 : 0) + (body.lungeT > 0 ? 16 : 0) + (body.gliding ? 4 : 0) + (this.skills.barrage > 0 ? 3 : 0);
     this.fov = damp(this.fov, this.profile.settings.fov + (dt > 0 ? boost : 0), 9, real);
     view.setFov(this.fov);
     cam.updateMatrixWorld();
@@ -1364,7 +1527,13 @@ export class Game {
     g.put("uDead", this.dead ? 1 : this.downed ? 0.6 : 0);
     g.put("uFlash", this.flashFx ** 2);
     g.put("uFocus", this.shield > 0 ? 0.25 * clamp01(this.shield / Math.max(1, this.stats.shield)) : 0);
-    g.put("uSpeed", clamp01((this.body.speed - 13) / 16));
+    const pace = Math.hypot(this.body.v.x, this.body.v.y * 0.7, this.body.v.z);
+    this.rush = damp(this.rush, this.isPaused() ? 0 : clamp01((pace - 12) / 17), pace > 30 ? 20 : 7, dt);
+    this.warm = damp(this.warm, this.skills.barrage > 0 ? 1 : 0, 5, dt);
+    g.put("uSpeed", this.rush);
+    g.put("uWarm", this.warm);
+    g.put("uSlow", clamp01(this.slowmo * 1.5));
+    this.view.setRipples(this.fx.ripples);
   }
 
   // ---------------------------------------------------------------- interaction
@@ -1486,14 +1655,14 @@ export class Game {
       this.resume();
       return;
     }
-    p.list ??= rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor);
+    p.list ??= p.style ? rollStyles(this.rng, this.build, 3) : rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor, this.profile.cls);
     if (!p.list.length) {
       this.picks.shift();
       this.sparks += 50;
       this.showPick();
       return;
     }
-    this.store.set({ cards: { list: p.list, floor: p.floor, title: p.title, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
+    this.store.set({ cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
   }
   choose(i: number) {
     const p = this.picks[0];
@@ -1501,7 +1670,7 @@ export class Game {
     if (!perk) return;
     this.gain(perk);
     this.picks.shift();
-    this.audio.play(perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
+    this.audio.play(p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
     this.pickOpen = 0;
     this.showPick();
   }
@@ -1525,7 +1694,7 @@ export class Game {
 
   openShop() {
     this.shop ??= [
-      ...rollPerks(this.rng, this.build, this.stats.luck + 0.6, 4).map((perk): ShopItem => ({ kind: "perk", perk, price: Math.round(RARITY[perk.rarity].price * (1 + this.stage * 0.35)), sold: false })),
+      ...rollPerks(this.rng, this.build, this.stats.luck + 0.6, 4, "common", this.profile.cls).map((perk): ShopItem => ({ kind: "perk", perk, price: Math.round(RARITY[perk.rarity].price * (1 + this.stage * 0.35)), sold: false })),
       { kind: "heal", price: 25, sold: false },
       { kind: "reroll", price: 20, sold: false },
     ];
@@ -1552,7 +1721,7 @@ export class Game {
         this.heal(this.stats.maxHp);
         break;
       case "reroll": {
-        const fresh = rollPerks(this.rng, this.build, this.stats.luck + 0.6, 4);
+        const fresh = rollPerks(this.rng, this.build, this.stats.luck + 0.6, 4, "common", this.profile.cls);
         this.shop = this.shop.map((s, n) => (s.kind === "perk" && fresh[n] ? { kind: "perk", perk: fresh[n], price: Math.round(RARITY[fresh[n].rarity].price * (1 + this.stage * 0.35)), sold: false } : s));
         it.price = Math.round(it.price * 1.6);
         break;
@@ -1654,6 +1823,7 @@ export class Game {
       ["Shift: рывок. Во время рывка ты неуязвим", () => this.hintT > 5],
       ["Правая кнопка мыши: гарпун. Цепляется за всё, даже за врагов", () => this.hintT > 6],
       ["C: подкат. Со склона он разгоняет, прыжок сохранит скорость", () => this.hintT > 5],
+      ["V или колесо мыши: способность класса", () => this.hintT > 6],
       ["Q и E: заклинания. Огонь по льду даёт паровой взрыв", () => this.hintT > 6],
       ["Найди маяк по оранжевой метке и удерживай F", () => this.hintT > 7],
     ];
@@ -1685,6 +1855,7 @@ export class Game {
         hook: body.hook ? 0 : clamp01(1 - body.hookCd / (3.6 * stats.hookCd)), sparks: this.sparks, level: this.hud.level, xp: this.hud.xp, time: this.hud.time,
         threat: this.hud.threat, phase: this.hud.phase, beacons: this.hud.beacons, active: this.hud.active, boss: this.hud.boss, picks: this.picks.length,
         prompt: this.prompt,
+        skill: { cls: this.profile.cls, cd: Math.max(0, this.skills.cd), max: this.skills.max, active: this.skills.active, pips: this.skills.pips },
         down: this.downed || this.dead ? { t: this.dead ? 0 : this.spareT > 0 ? this.spareT : this.downT, spare: this.spareT > 0, dead: this.dead } : null,
         team: [...this.avatars.list].map(([s, a]) => ({ slot: s, name: this.name(s), color: this.colorOf(s), hp: a.snap.hp, down: !!(a.snap.flags & PF.down), dead: !!(a.snap.flags & PF.dead) })),
         objective: this.objective(), hint: this.hintText(),

@@ -106,7 +106,7 @@ export class HostSession implements Session {
       this.slots.set(peer, slot);
       this.net?.send(peer, JSON.stringify({ k: "welcome", slot } satisfies HostMsg), true);
     }
-    const p: LobbyPlayer = { slot, name: m.name.slice(0, 18) || "Фонарщик", color: m.color & 7, level: m.level, weapons: m.weapons };
+    const p: LobbyPlayer = { slot, name: m.name.slice(0, 18) || "Фонарщик", color: m.color & 7, level: m.level, weapons: m.weapons, cls: m.cls };
     const fresh = !this.lobby.has(slot);
     this.lobby.set(slot, p);
     this.pushLobby();

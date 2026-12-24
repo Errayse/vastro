@@ -33,6 +33,8 @@ interface Foe {
   home: number;
   life: number;
   r: number;
+  /** Already whistled past, or already dodged. */
+  near: boolean;
 }
 
 const CAP = 420;
@@ -82,7 +84,7 @@ export class Shots {
   foe(kind: ProjKind, list: [number, number, number, number, number, number][], dmg: number, home: number) {
     for (const [x, y, z, vx, vy, vz] of list) {
       if (this.foes.length > 260) this.foes.shift();
-      this.foes.push({ kind, p: { x, y, z }, v: { x: vx, y: vy, z: vz }, dmg, home, life: 6, r: FOE[kind].r });
+      this.foes.push({ kind, p: { x, y, z }, v: { x: vx, y: vy, z: vz }, dmg, home, life: 6, r: FOE[kind].r, near: false });
     }
   }
   clear() {
@@ -215,9 +217,16 @@ export class Shots {
         if (body.invuln <= 0) {
           this.g.hurt(f.dmg, f.p);
           gone = true;
+        } else if (body.sinceDash < 0.4 && !f.near) {
+          f.near = true;
+          this.g.skills.dodged(f.p);
         }
       } else if (this.g.domes.some((d) => Math.hypot(f.p.x - d.p.x, f.p.y - d.p.y, f.p.z - d.p.z) < d.r)) gone = true;
       else if (f.p.y < world.height(f.p.x, f.p.z) || world.near(f.p.x, f.p.z).some((c) => c.t === "c" && f.p.y > c.y0 && f.p.y < c.y1 && Math.hypot(f.p.x - c.x, f.p.z - c.z) < c.r)) gone = true;
+      if (!gone && !f.near && Math.hypot(dx, f.p.y - cy, dz) < 1.7) {
+        f.near = true;
+        this.g.audio.play("whiz", { at: f.p, vol: 0.8, vary: 0.14, gap: 0.08 });
+      }
       if (!gone) continue;
       fx.burst(f.p, { n: 5, color: 0xffffff, color2: FOE[f.kind].color, speed: 4, size: 0.28, life: 0.3, streak: 1 });
       this.foes.splice(i, 1);

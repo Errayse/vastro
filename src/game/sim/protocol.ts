@@ -1,4 +1,5 @@
 import { clamp, type V3 } from "../core/util";
+import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
 import type { ReactionId, SpellId } from "../data/spells";
 import { WEAPON_IDS, type Element, type WeaponId } from "../data/weapons";
@@ -55,6 +56,8 @@ export interface LobbyPlayer {
   color: number;
   level: number;
   weapons: [WeaponId, WeaponId];
+  /** Missing from players on a version without classes. */
+  cls?: ClassId;
 }
 export interface HudState {
   k: "hud";
@@ -115,12 +118,15 @@ export type PlayerFx =
   | { f: "dash"; p: V3 }
   | { f: "hook"; p: V3 | null }
   | { f: "swarm"; p: V3; ids: number[] }
-  | { f: "fireball"; p: V3; v: V3 };
+  | { f: "fireball"; p: V3; v: V3 }
+  /** Class ability: `b` is where it goes, or everything it strikes. */
+  | { f: "skill"; c: ClassId; p: V3; b: V3[] }
+  | { f: "slam"; p: V3; r: number };
 
 export type HitTuple = [id: number, dmg: number, crit: 0 | 1, element: number];
 
 export type ClientMsg =
-  | { k: "hello"; name: string; color: number; level: number; weapons: [WeaponId, WeaponId] }
+  | { k: "hello"; name: string; color: number; level: number; weapons: [WeaponId, WeaponId]; cls?: ClassId }
   | { k: "hit"; list: HitTuple[] }
   | { k: "boom"; p: V3; r: number; dmg: number; el: Element; kb: number; fx: boolean; rx: number }
   | { k: "cast"; s: SpellId; p: V3; d: V3; pow: number; r: number; rx: number }

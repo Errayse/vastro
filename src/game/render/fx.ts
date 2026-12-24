@@ -1,11 +1,15 @@
 import * as THREE from "three";
-import { TAU, type V3 } from "../core/util";
+import { assertNever, TAU, type V3 } from "../core/util";
 import { ELEMENT_COLOR, type Element } from "../data/weapons";
 import type { World } from "../world/world";
+import { Bits } from "./bits";
+import { DECAL, Decals, type DecalKind } from "./decals";
 import { shared } from "./materials";
 
-const MAX = 2600;
-const BEAMS = 220;
+const MAX = 3600;
+const BEAMS = 260;
+/** Particle looks understood by the shader. */
+export const SHAPE = { glow: 0, puff: 1, glint: 2, shard: 3 } as const;
 
 export interface ParticleOpts {
   n: number;
@@ -24,6 +28,16 @@ export interface ParticleOpts {
   /** Stretch along velocity. */
   streak?: number;
   dir?: V3;
+  shape?: number;
+}
+
+/** A pressure wave that bends the picture; the view projects it each frame. */
+export interface Ripple {
+  p: V3;
+  r: number;
+  k: number;
+  t: number;
+  dur: number;
 }
 
 /** GPU-billboard particles with a CPU ring buffer, plus beams, shells, telegraphs and flash lights. */
@@ -33,6 +47,7 @@ export class Fx {
   private readonly vel = new Float32Array(MAX * 3);
   private readonly col = new Float32Array(MAX * 4);
   private readonly dat = new Float32Array(MAX * 4);
+  private readonly ext = new Float32Array(MAX * 2);
   private readonly life = new Float32Array(MAX);
   private readonly max = new Float32Array(MAX);
   private readonly grav = new Float32Array(MAX);
@@ -59,6 +74,10 @@ export class Fx {
   private readonly ringGeo = new THREE.CylinderGeometry(1, 1, 1, 72, 1, true);
   private readonly c = new THREE.Color();
   private readonly c2 = new THREE.Color();
+  readonly decals = new Decals();
+  readonly shards = new Bits("shard", 170);
+  readonly casings = new Bits("casing", 46);
+  readonly ripples: Ripple[] = [];
   world: World | null = null;
   density = 1;
 
@@ -73,14 +92,15 @@ export class Fx {
     this.geo.setAttribute("iVel", dyn(this.vel, 3));
     this.geo.setAttribute("iCol", dyn(this.col, 4));
     this.geo.setAttribute("iDat", dyn(this.dat, 4));
+    this.geo.setAttribute("iExt", dyn(this.ext, 2));
     this.geo.instanceCount = MAX;
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `
-        attribute vec3 iPos, iVel; attribute vec4 iCol, iDat; varying vec2 vU; varying vec4 vC; varying float vAdd;
+        attribute vec3 iPos, iVel; attribute vec4 iCol, iDat; attribute vec2 iExt; varying vec2 vU; varying vec4 vC; varying float vAdd; varying vec3 vE;
         void main(){
-          vU = uv * 2.0 - 1.0; vC = iCol; vAdd = iDat.y;
+          vU = uv * 2.0 - 1.0; vC = iCol; vAdd = iDat.y; vE = vec3(iExt, iDat.w);
           float s = iDat.x;
           if (s <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
@@ -96,9 +116,37 @@ export class Fx {
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        varying vec2 vU; varying vec4 vC; varying float vAdd;
+        varying vec2 vU; varying vec4 vC; varying float vAdd; varying vec3 vE;
+        float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + 1.0), f.x), f.y); }
         void main(){
           float r = length(vU);
+          float age = 1.0 - vE.y;
+          if (vE.x > 0.5 && vE.x < 1.5) {
+            // Rolling puff: noise eats the edge away as it ages, fire cools from white to its own colour.
+            vec2 q = vU * 1.7 + vE.z * 9.0;
+            float n = n2(q + age * 0.9) * 0.65 + n2(q * 2.3 - age * 1.4) * 0.35;
+            float body = smoothstep(1.0, 0.15, r);
+            float a = smoothstep(age * 0.85, age * 0.85 + 0.32, n * 0.75 + body * 0.55) * smoothstep(1.0, 0.7, r) * vC.a;
+            float hot = clamp((1.0 - age * 2.4) * body * 1.3, 0.0, 1.0);
+            vec3 lit = vC.rgb * (0.55 + 0.7 * n + 0.25 * vU.y);
+            vec3 c = mix(lit, mix(vC.rgb * 1.5, vec3(1.0, 0.95, 0.82), hot), vAdd);
+            gl_FragColor = vec4(c * a * mix(0.85, 1.5, vAdd), a * mix(0.85, 0.12, vAdd));
+            return;
+          }
+          if (vE.x > 1.5 && vE.x < 2.5) {
+            float g = max(0.0, 1.0 - abs(vU.x) * 9.0 - abs(vU.y)) + max(0.0, 1.0 - abs(vU.y) * 9.0 - abs(vU.x));
+            float a = (g + pow(max(1.0 - r, 0.0), 5.0)) * vC.a;
+            gl_FragColor = vec4((vC.rgb + 0.5 * g) * a * 2.2, 0.0);
+            return;
+          }
+          if (vE.x > 2.5) {
+            float a = step(abs(vU.x) * 1.5 + abs(vU.y), 0.9) * vC.a;
+            float facet = vU.x > 0.0 ? 1.25 : 0.7;
+            gl_FragColor = vec4(vC.rgb * facet * a, a * (1.0 - vAdd * 0.8));
+            return;
+          }
           float core = pow(max(1.0 - r, 0.0), 1.6);
           float soft = smoothstep(1.0, 0.25, r);
           float a = mix(soft * 0.8, core, vAdd) * vC.a;
@@ -142,9 +190,9 @@ export class Fx {
     const beams = new THREE.Mesh(this.bGeo, this.bMat);
     beams.frustumCulled = false;
     beams.renderOrder = 21;
-    this.group.add(mesh, beams);
+    this.group.add(mesh, beams, this.decals.mesh, this.shards.mesh, this.casings.mesh);
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 24, 1.6);
       this.lights.push({ l, t: 1, dur: 1, i: 0 });
       this.group.add(l);
@@ -184,6 +232,8 @@ export class Fx {
       this.dat[k * 4 + 1] = o.add ?? 1;
       this.dat[k * 4 + 2] = o.streak ?? 0;
       this.dat[k * 4 + 3] = Math.random() * TAU;
+      this.ext[k * 2] = o.shape ?? 0;
+      this.ext[k * 2 + 1] = 1;
     }
   }
 
@@ -290,29 +340,109 @@ export class Fx {
 
   // ------------------------------------------------------------ recipes
 
-  explosion(p: V3, r: number, color: number, color2 = 0xffffff) {
+  ripple(p: V3, r: number, k: number, dur = 0.45) {
+    if (this.ripples.length > 7) this.ripples.shift();
+    this.ripples.push({ p: { ...p }, r, k, t: 0, dur });
+  }
+
+  /** Leaves a mark on the ground below, if there is ground close enough. */
+  mark(p: V3, r: number, kind: DecalKind, reach = 3) {
+    if (!this.world) return;
+    const y = this.world.height(p.x, p.z);
+    if (y < -12 || Math.abs(p.y - y) > reach) return;
+    this.decals.add({ x: p.x, y, z: p.z }, this.world.normal(p.x, p.z), Math.min(r, 6), kind);
+  }
+
+  explosion(p: V3, r: number, color: number, color2 = 0xffffff, el: Element = "none") {
     const k = r / 5;
+    const ground = this.world ? this.world.height(p.x, p.z) : p.y - 9;
+    const low = p.y - ground < r * 0.7;
     this.shell(p, r * 0.25, r * 1.02, 0.34, color);
     this.light(p, color, 90 * k + 40, 0.4);
-    this.burst(p, { n: 26 * k + 12, color: color2, color2: color, speed: 17 * k + 7, size: 0.4, life: 0.5, streak: 1, drag: 3.5, gravity: 9 });
-    this.burst(p, { n: 12 * k + 6, color, speed: 5 * k + 3, size: 1.9 * k + 0.6, grow: 3.2, life: 0.42, drag: 4, spread: r * 0.35 });
-    this.burst(p, { n: 9 * k + 4, color: 0x2a2f55, color2: 0x4a4478, speed: 4.5 * k + 2, up: 2, size: 1.7 * k + 0.5, grow: 2.6, life: 1.1, drag: 3, add: 0.05, spread: r * 0.4 });
+    this.ripple(p, r * 1.5, 0.035 + 0.02 * Math.min(k, 2));
+    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: r * 1.5, life: 0.14, drag: 0, shape: SHAPE.glint });
+    this.burst(p, { n: 22 * k + 10, color: color2, color2: color, speed: 18 * k + 7, size: 0.36, life: 0.55, streak: 1, drag: 3.2, gravity: 12 });
+    this.burst(p, { n: 9 * k + 5, color, speed: 6 * k + 3, up: 1.5, size: 1.7 * k + 0.7, grow: 4, life: 0.6, drag: 4, spread: r * 0.35, shape: SHAPE.puff });
+    this.burst(p, { n: 7 * k + 4, color: 0x2a2f55, color2: 0x5a5488, speed: 4 * k + 2, up: 3.2, size: 1.6 * k + 0.6, grow: 2.8, life: 1.7, drag: 2.6, add: 0, spread: r * 0.4, shape: SHAPE.puff });
+    // Slow embers keep the place alive after the flash is gone.
+    this.burst(p, { n: 10 * k + 4, color: color2, color2: color, speed: 5 * k + 2, up: 5, size: 0.13, life: 1.9, gravity: 5, drag: 1.1, spread: r * 0.3 });
+    if (!low) return;
+    const g = { x: p.x, y: ground + 0.25, z: p.z };
+    const n = Math.round((9 * k + 6) * this.density);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      this.burst({ x: g.x + Math.cos(a) * r * 0.3, y: g.y, z: g.z + Math.sin(a) * r * 0.3 }, {
+        n: 1, color: 0x8a90ac, color2: 0x5d6488, speed: 0.8, size: 0.7 * k + 0.4, grow: 2.4, life: 0.8, drag: 3.4, add: 0, shape: SHAPE.puff,
+        dir: { x: Math.cos(a) * (9 * k + 5), y: 0.6, z: Math.sin(a) * (9 * k + 5) },
+      });
+    }
+    this.mark(p, r * 0.62, decalOf(el), r);
+    this.shards.spray(g, Math.round(4 * k + 2), 0x6f7694, 6 * k + 4, 0.14 + 0.05 * k);
   }
 
   death(p: V3, color: number, scale: number) {
-    this.burst(p, { n: 12 * scale, color: 0xfff4e0, color2: color, speed: 9, size: 0.24, life: 0.55, streak: 1, gravity: 16, drag: 1.6 });
-    this.burst(p, { n: 9 * scale, color, speed: 4, up: 2, size: 0.7 * Math.sqrt(scale), grow: 1.5, life: 0.5, drag: 3, spread: scale * 0.5 });
-    this.burst(p, { n: 9 * scale, color: 0x2b1f55, color2: 0x503a80, speed: 3.4, up: 1.6, size: 0.9 * Math.sqrt(scale), grow: 1.6, life: 0.85, drag: 3, add: 0, spread: scale * 0.7 });
+    const q = Math.sqrt(scale);
+    this.burst(p, { n: 12 * scale, color: 0xfff4e0, color2: color, speed: 10, size: 0.24, life: 0.55, streak: 1, gravity: 16, drag: 1.6 });
+    this.burst(p, { n: 6 * scale, color, speed: 4, up: 2, size: 0.8 * q, grow: 2.2, life: 0.55, drag: 3, spread: scale * 0.5, shape: SHAPE.puff });
+    this.burst(p, { n: 7 * scale, color: 0x2b1f55, color2: 0x503a80, speed: 3, up: 2.6, size: 0.9 * q, grow: 1.9, life: 1.25, drag: 2.6, add: 0, spread: scale * 0.7, shape: SHAPE.puff });
+    this.burst(p, { n: 2, color: 0xffffff, color2: color, speed: 0, size: 2.1 * q, life: 0.16, drag: 0, shape: SHAPE.glint });
+    // The light it had stolen drifts up and away.
+    this.burst(p, { n: 5 * q, color: 0xffe9b0, color2: 0xffb45c, speed: 1.2, up: 2.4, size: 0.12, life: 2.2, drag: 0.5, gravity: -1.2, spread: 0.8 * q });
+    this.shards.spray(p, Math.round((5 + 3 * scale) * this.density), color, 7 + scale, 0.13 * q);
     this.light(p, color, 26 * scale, 0.25);
+    if (scale > 2) this.ripple(p, 4 * q, 0.03);
   }
 
   impact(p: V3, n: V3, color: number, enemy: boolean) {
     this.burst(p, { n: enemy ? 5 : 4, color: 0xfff0d0, color2: color, speed: 5, size: 0.17, life: 0.26, streak: 1, gravity: 12, dir: { x: n.x * 4, y: n.y * 4, z: n.z * 4 } });
-    if (!enemy) this.burst(p, { n: 2, color: 0x8a90a8, speed: 1, up: 0.8, size: 0.35, grow: 1.2, life: 0.5, add: 0.1 });
+    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: enemy ? 0.7 : 0.45, life: 0.09, drag: 0, shape: SHAPE.glint });
+    if (enemy) return;
+    this.burst(p, { n: 2, color: 0x8a90a8, speed: 1, up: 0.8, size: 0.32, grow: 1.4, life: 0.75, add: 0, shape: SHAPE.puff, dir: { x: n.x * 1.2, y: n.y * 1.2, z: n.z * 1.2 } });
+    this.burst(p, { n: 2, color: 0x9aa0b8, color2: 0x666c88, speed: 3, size: 0.09, life: 0.6, gravity: 16, drag: 0.6, add: 0, shape: SHAPE.shard, dir: { x: n.x * 3, y: n.y * 3 + 1, z: n.z * 3 } });
   }
 
   element(p: V3, el: Element, r: number) {
-    this.explosion(p, r, ELEMENT_COLOR[el], el === "void" ? 0xffd0ff : 0xfff2c8);
+    this.explosion(p, r, ELEMENT_COLOR[el], el === "void" ? 0xffd0ff : 0xfff2c8, el);
+    switch (el) {
+      case "frost":
+        this.burst(p, { n: 14, color: 0xffffff, color2: 0x8fe8ff, speed: 9, up: 3, size: 0.2, life: 1, gravity: 18, drag: 1, shape: SHAPE.shard, add: 0.4 });
+        break;
+      case "shock":
+        for (let i = 0; i < 5; i++) {
+          const a = Math.random() * TAU;
+          this.lightning(p, { x: p.x + Math.cos(a) * r, y: p.y + (Math.random() - 0.3) * r * 0.6, z: p.z + Math.sin(a) * r }, 0xc69bff, 0.08, 0.2);
+        }
+        break;
+      case "light":
+        this.burst(p, { n: 8, color: 0xffffff, color2: 0xffe9a0, speed: 5, up: 2, size: 0.5, life: 0.7, drag: 2, shape: SHAPE.glint });
+        break;
+      case "fire":
+      case "void":
+      case "none":
+        break;
+      default:
+        assertNever(el);
+    }
+  }
+
+  /** Expanding dust and light at the feet: landings and ground slams. */
+  slam(p: V3, r: number, color: number) {
+    this.explosion({ x: p.x, y: p.y + 0.4, z: p.z }, r, color, 0xfff2c8, "fire");
+    this.ring(p, r * 3.2, r * 1.1, color);
+    this.shards.spray({ ...p, y: p.y + 0.3 }, Math.round(12 * this.density), 0x7d84a4, 11, 0.24);
+  }
+
+  /** One falling star: a column of light, a glint and a chart drawn on the ground. */
+  star(p: V3, color: number) {
+    const top = { x: p.x + (Math.random() - 0.5) * 7, y: p.y + 30, z: p.z + (Math.random() - 0.5) * 7 };
+    this.beam(top, p, color, 0.5, 0.32);
+    this.beam(top, p, 0xffffff, 0.14, 0.22);
+    this.light(p, color, 80, 0.35);
+    this.ripple(p, 3.5, 0.03, 0.35);
+    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: 4.5, life: 0.22, drag: 0, shape: SHAPE.glint });
+    this.burst(p, { n: 12, color: 0xffffff, color2: color, speed: 11, size: 0.24, life: 0.5, streak: 1, gravity: 10, drag: 2 });
+    this.burst(p, { n: 6, color: 0xffffff, color2: color, speed: 2.5, up: 2, size: 0.34, life: 1, drag: 1.5, shape: SHAPE.glint });
+    this.mark(p, 2, DECAL.star, 5);
   }
 
   update(dt: number) {
@@ -332,17 +462,24 @@ export class Fx {
       this.pos[i] += this.vel[i] * dt;
       this.pos[i + 1] += this.vel[i + 1] * dt;
       this.pos[i + 2] += this.vel[i + 2] * dt;
+      this.ext[k * 2 + 1] = f;
       this.size[k] += this.grow[k] * dt;
       this.col[k * 4 + 3] = Math.min(1, f * 1.8);
       this.dat[k * 4] = this.size[k] * (this.grow[k] > 0 ? 1 : 0.35 + 0.65 * f);
     }
-    for (const n of ["iPos", "iVel", "iCol", "iDat"]) this.geo.getAttribute(n).needsUpdate = true;
+    for (const n of ["iPos", "iVel", "iCol", "iDat", "iExt"]) this.geo.getAttribute(n).needsUpdate = true;
     for (let k = 0; k < BEAMS; k++) {
       if (this.bL[k] <= 0) continue;
       this.bL[k] -= dt;
       this.bC[k * 4 + 3] = this.bL[k] <= 0 ? 0 : this.bW[k] * (this.bL[k] / this.bM[k]);
     }
     for (const n of ["iA", "iB", "iC"]) this.bGeo.getAttribute(n).needsUpdate = true;
+    this.decals.update(dt);
+    if (this.world) {
+      this.shards.update(dt, this.world);
+      this.casings.update(dt, this.world);
+    }
+    for (let i = this.ripples.length - 1; i >= 0; i--) if ((this.ripples[i].t += dt) > this.ripples[i].dur) this.ripples.splice(i, 1);
     for (const s of this.lights) {
       s.t += dt;
       s.l.intensity = s.t < s.dur ? s.i * (1 - s.t / s.dur) ** 2 : 0;
@@ -388,6 +525,10 @@ export class Fx {
     this.sweep(this.shells, () => false);
     this.sweep(this.teles, () => false);
     this.sweep(this.rings, () => false);
+    this.ripples.length = 0;
+    this.decals.clear();
+    this.shards.clear();
+    this.casings.clear();
   }
 
   dispose(scene: THREE.Scene) {
@@ -399,5 +540,20 @@ export class Fx {
     this.bMat.dispose();
     this.shellGeo.dispose();
     this.ringGeo.dispose();
+    this.decals.dispose();
+    this.shards.dispose();
+    this.casings.dispose();
+  }
+}
+
+function decalOf(el: Element): DecalKind {
+  switch (el) {
+    case "frost": return DECAL.frost;
+    case "shock": return DECAL.shock;
+    case "void": return DECAL.void;
+    case "light": return DECAL.star;
+    case "fire":
+    case "none": return DECAL.scorch;
+    default: return assertNever(el);
   }
 }
