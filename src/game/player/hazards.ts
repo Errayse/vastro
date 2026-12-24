@@ -175,6 +175,18 @@ export class Hazards {
       else this.bitten.set(id, t - dt);
     }
     for (const v of enemies.views.values()) {
+      // Heavy bodies shove the player aside instead of swallowing the camera.
+      if ((v.type === "brute" || v.type === "ringer") && v.state !== ES.spawn && body.p.y < v.y + ENEMIES[v.type].h * 0.8) {
+        const dx = body.p.x - v.x;
+        const dz = body.p.z - v.z;
+        const d = Math.hypot(dx, dz) || 0.01;
+        const gap = ENEMIES[v.type].r + 0.9 - d;
+        if (gap > 0) {
+          const k = Math.min(gap, 14 * dt) / d;
+          body.p.x += dx * k;
+          body.p.z += dz * k;
+        }
+      }
       if (v.state !== ES.leap || this.bitten.has(v.id)) continue;
       const def = ENEMIES[v.type];
       if (v.type === "brute" || v.type === "ringer") continue;

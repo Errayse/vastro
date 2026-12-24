@@ -90,6 +90,8 @@ export class Fx {
           float a = iDat.w;
           vec2 q = iDat.z > 0.0 ? position.x * vec2(-d.y, d.x) * s * 0.55 + position.y * d * s * (1.0 + st)
                                 : vec2(position.x * cos(a) - position.y * sin(a), position.x * sin(a) + position.y * cos(a)) * s;
+          // Big puffs thin out when they would cover the whole view.
+          vC.a *= s > 0.5 ? mix(0.08, 1.0, smoothstep(s * 0.6, s * 2.6, -mv.z)) : 1.0;
           mv.xy += q;
           gl_Position = projectionMatrix * mv;
         }`,
@@ -226,11 +228,12 @@ export class Fx {
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       uniforms: { uC: { value: new THREE.Color(color) }, uA: { value: 1 }, uTime: shared.uTime },
-      vertexShader: `varying float vF; varying vec3 vP; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position,1.0);
+      vertexShader: `varying float vF; varying float vN; varying vec3 vP; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position,1.0);
+        vN = mix(0.35, 1.0, smoothstep(0.7, 1.5, length(modelViewMatrix[3].xyz) / length(modelMatrix[0].xyz)));
         vF = 1.0 - abs(dot(normalize(normalMatrix * normal), normalize(mv.xyz))); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `varying float vF; varying vec3 vP; uniform vec3 uC; uniform float uA, uTime;
+      fragmentShader: `varying float vF; varying float vN; varying vec3 vP; uniform vec3 uC; uniform float uA, uTime;
         void main(){ float hex = 0.6 + 0.4 * sin(vP.y * 26.0 - uTime * 3.0) * sin(vP.x * 18.0 + vP.z * 18.0);
-          float a = (pow(vF, 2.4) * 1.3 + 0.05 * hex) * uA; gl_FragColor = vec4(uC * a * 1.5, a); }`,
+          float a = (pow(vF, 2.4) * 1.3 + 0.05 * hex) * uA * vN; gl_FragColor = vec4(uC * a * 1.5, a); }`,
     });
     const mesh = new THREE.Mesh(this.shellGeo, m);
     mesh.position.set(p.x, p.y, p.z);

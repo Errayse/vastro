@@ -265,7 +265,7 @@ export class HostSim {
     const n = this.players.size;
     const a = this.world.arena;
     const b = this.spawn(type, a.x, a.z, false);
-    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.75 * (n - 1)) * (1 + (this.time / 60) * 0.018);
+    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.55 * (n - 1)) * (1 + (this.time / 60) * 0.018);
     b.state = ES.spawn;
     b.t = 3.2;
     b.y = a.y + (b.def.flying ? 11 : 0);

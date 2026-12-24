@@ -127,7 +127,7 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.85, 1.0), fx.y * 0.75);
           totalEmissiveRadiance += vec3(0.12, 0.35, 0.5) * fx.y;
           totalEmissiveRadiance += vec3(1.0, 0.36, 0.08) * fx.z * (0.35 + rim) * (0.8 + 0.4 * sin(uTime * 22.0 + vStyleW.y * 7.0));
-          totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(1.5, 1.35, 1.2), clamp(fx.x, 0.0, 1.0) * 0.85);` : ""}
+          totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(1.5, 1.35, 1.2), clamp(fx.x, 0.0, 1.0) * mix(0.28, 0.8, smoothstep(3.0, 14.0, length(vViewPosition))));` : ""}
         }`);
   };
   return mat;
