@@ -3,6 +3,7 @@ import { makeRng } from "../src/game/core/util";
 import { baseStats, PERKS, rollPerks } from "../src/game/data/perks";
 import { HostSim } from "../src/game/sim/host";
 import { decodeSnapshot, parseClientMsg, PF, type HostMsg, type LobbyPlayer, type PlayerState } from "../src/game/sim/protocol";
+import { HostSession } from "../src/game/session";
 import { World } from "../src/game/world/world";
 
 const lobby = (slot: number): LobbyPlayer => ({ slot, name: `P${slot}`, color: slot, level: 1, weapons: ["revolver", "smg"] });
@@ -108,5 +109,22 @@ describe("perks", () => {
       p.apply?.(s, p.max);
       for (const v of Object.values(s)) expect(Number.isFinite(v)).toBe(true);
     }
+  });
+});
+
+describe("host session", () => {
+  it("reports a finished run as joinable lobby, not as a live run", () => {
+    const seen: boolean[] = [];
+    const s = new HostSession({ name: "A", color: 0, level: 1, weapons: ["revolver", "smg"] }, {
+      onMsg: (m) => { if (m.k === "lobby") seen.push(m.inRun); },
+      onSnapshot: () => {},
+      onClosed: () => {},
+    });
+    s.start();
+    s.update(1 / 30);
+    expect(seen.at(-1)).toBe(true);
+    s.sim?.finish(false);
+    s.update(1 / 30);
+    expect(seen.at(-1)).toBe(false);
   });
 });

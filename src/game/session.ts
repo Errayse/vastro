@@ -44,6 +44,7 @@ export class HostSession implements Session {
   private snapT = 0;
   private closed = false;
   private sentCode = "";
+  private sentLive = false;
 
   constructor(me: Me, private readonly ev: SessionEvents) {
     this.lobby.set(0, { ...me, slot: 0 });
@@ -108,7 +109,7 @@ export class HostSession implements Session {
     const fresh = !this.lobby.has(slot);
     this.lobby.set(slot, p);
     this.pushLobby();
-    if (fresh) this.sim?.addPlayer(p);
+    if (fresh && this.live) this.sim?.addPlayer(p);
   }
 
   private dropPeer(peer: string) {
@@ -121,10 +122,16 @@ export class HostSession implements Session {
     this.pushLobby();
   }
 
+  /** A finished run stays in memory for the results screen, but nobody can join it. */
+  private get live() {
+    return !!this.sim && !this.sim.ended;
+  }
+
   private pushLobby() {
     this.sentCode = this.code;
-    this.emit({ k: "lobby", players: [...this.lobby.values()], difficulty: this.difficulty, inRun: !!this.sim, code: this.code });
-    this.net?.setMeta({ players: this.lobby.size, inRun: !!this.sim, stage: this.sim?.stage ?? 0 });
+    this.sentLive = this.live;
+    this.emit({ k: "lobby", players: [...this.lobby.values()], difficulty: this.difficulty, inRun: this.live, code: this.code });
+    this.net?.setMeta({ players: this.lobby.size, inRun: this.live, stage: this.sim?.stage ?? 0 });
   }
 
   private readonly emit = (m: HostMsg, to?: number) => {
@@ -166,7 +173,7 @@ export class HostSession implements Session {
 
   update(dt: number) {
     // The room service hands out a new code when it loses the room.
-    if (this.code !== this.sentCode) this.pushLobby();
+    if (this.code !== this.sentCode || this.live !== this.sentLive) this.pushLobby();
     if (this.sim && !this.paused) {
       this.sim.update(dt);
       this.snapT += dt;
