@@ -35,7 +35,8 @@ const MESSAGES: Record<ApiFailure, string> = {
 };
 
 export class ApiError extends Error {
-  constructor(readonly failure: ApiFailure) {
+  /** `retryAfter` in seconds: the hosting, not the game, refused the request and asks for a pause. */
+  constructor(readonly failure: ApiFailure, readonly retryAfter = 0) {
     super(MESSAGES[failure]);
     this.name = "ApiError";
   }
@@ -47,6 +48,9 @@ const FAILURE_BY_STATUS: Readonly<Record<number, ApiFailure>> = {
   429: "rate",
   503: "busy",
 };
+
+const refusal = (response: Response) =>
+  new ApiError(FAILURE_BY_STATUS[response.status] ?? "other", Number(response.headers.get("retry-after")) || 0);
 
 const REQUEST_TIMEOUT = 8000;
 const BATCH_DELAY = 120;
@@ -64,7 +68,7 @@ async function request<T>(path: string, body?: unknown, keepalive = false): Prom
       keepalive,
       signal: abort.signal,
     });
-    if (!response.ok) throw new ApiError(FAILURE_BY_STATUS[response.status] ?? "other");
+    if (!response.ok) throw refusal(response);
     return (await response.json()) as T;
   } catch (error) {
     throw error instanceof ApiError ? error : new ApiError("network");
@@ -144,7 +148,7 @@ export const relayApi = {
       cache: "no-store",
       signal,
     });
-    if (!response.ok) throw new ApiError(FAILURE_BY_STATUS[response.status] ?? "other");
+    if (!response.ok) throw refusal(response);
     const reader = response.body?.getReader();
     const decoder = new TextDecoder();
     let rest = "";
