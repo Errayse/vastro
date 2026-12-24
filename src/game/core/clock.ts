@@ -1,7 +1,7 @@
 import { clamp } from "./util";
 
 const MIN_DELAY = 0.1;
-const MAX_DELAY = 0.5;
+const MAX_DELAY = 0.7;
 /** A jump this large is a new situation (host stalled, route changed), not jitter. */
 const RESET = 1.2;
 /** Seconds of arrivals that tell how fast the route is now. */
