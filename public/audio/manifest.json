@@ -10,26 +10,26 @@
  "music_calm": {
   "file": "music_calm.mp3",
   "loop": true,
-  "gain": 0.55,
+  "gain": 0.84,
   "loopStart": 0.09288,
-  "loopEnd": 64.09288,
-  "dur": 64.18576
+  "loopEnd": 72.820159,
+  "dur": 72.913039
  },
  "music_combat": {
   "file": "music_combat.mp3",
   "loop": true,
-  "gain": 0.55,
+  "gain": 0.66,
   "loopStart": 0.09288,
-  "loopEnd": 64.09288,
-  "dur": 64.18576
+  "loopEnd": 72.820159,
+  "dur": 72.913039
  },
  "music_peak": {
   "file": "music_peak.mp3",
   "loop": true,
   "gain": 0.55,
   "loopStart": 0.09288,
-  "loopEnd": 64.09288,
-  "dur": 64.18576
+  "loopEnd": 72.820159,
+  "dur": 72.913039
  },
  "music_boss": {
   "file": "music_boss.mp3",
@@ -42,10 +42,10 @@
  "music_victory": {
   "file": "music_victory.mp3",
   "loop": false,
-  "gain": 0.7,
+  "gain": 0.85,
   "loopStart": 0,
-  "loopEnd": 12.9,
-  "dur": 12.9
+  "loopEnd": 16.000771,
+  "dur": 16.000771
  },
  "music_defeat": {
   "file": "music_defeat.mp3",
@@ -90,26 +90,26 @@
  "music_calm_3": {
   "file": "music_calm_3.mp3",
   "loop": true,
-  "gain": 0.55,
+  "gain": 0.84,
   "loopStart": 0.09288,
-  "loopEnd": 60.09288,
-  "dur": 60.18576
+  "loopEnd": 64.09288,
+  "dur": 64.18576
  },
  "music_combat_3": {
   "file": "music_combat_3.mp3",
   "loop": true,
-  "gain": 0.55,
+  "gain": 0.65,
   "loopStart": 0.09288,
-  "loopEnd": 60.09288,
-  "dur": 60.18576
+  "loopEnd": 64.09288,
+  "dur": 64.18576
  },
  "music_peak_3": {
   "file": "music_peak_3.mp3",
   "loop": true,
   "gain": 0.55,
   "loopStart": 0.09288,
-  "loopEnd": 60.09288,
-  "dur": 60.18576
+  "loopEnd": 64.09288,
+  "dur": 64.18576
  },
  "amb_tide": {
   "file": "amb_tide.mp3",
@@ -1414,5 +1414,13 @@
   "loopStart": 0,
   "loopEnd": 0.5,
   "dur": 0.5
+ },
+ "music_boss_3": {
+  "file": "music_boss_3.mp3",
+  "loop": true,
+  "gain": 0.68,
+  "loopStart": 0.09288,
+  "loopEnd": 73.939025,
+  "dur": 74.032086
  }
 }
