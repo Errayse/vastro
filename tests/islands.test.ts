@@ -102,6 +102,17 @@ describe("errands", () => {
     run(sim, 1);
     expect(ended(msgs)).toEqual(["done"]);
   });
+  it("anchors finish appearing and keep burning", () => {
+    const { sim } = start(2, "anchors");
+    run(sim, 3);
+    const anchor = [...sim.enemies.values()].find((e) => e.type === "anchor");
+    if (!anchor) throw new Error("no anchor");
+    expect(anchor.state).not.toBe(ES.spawn);
+    sim.damage(anchor, 10, 0, false, "fire", 1, false);
+    const lit = anchor.hp;
+    run(sim, 2);
+    expect(anchor.hp).toBeLessThan(lit);
+  });
   it("runs out of time, leaves nothing behind and can be taken again", () => {
     const { sim, msgs, poi } = start(2, "anchors");
     run(sim, 71);

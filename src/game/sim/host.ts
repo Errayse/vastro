@@ -775,7 +775,6 @@ export class HostSim {
     e.shock -= dt;
     e.voided -= dt;
     e.thread -= dt;
-    if (e.type === "anchor") return;
     if (e.burn > 0) {
       e.burn -= dt;
       e.burnTick -= dt;
@@ -784,6 +783,12 @@ export class HostSim {
         this.damage(e, e.burnDps * 0.5, e.burnBy, false, "none", 1, false);
         if (e.dead) return;
       }
+    }
+    if (e.type === "anchor") {
+      e.frozen -= dt;
+      e.t -= dt;
+      if (e.state === ES.spawn && e.t <= 0) this.set(e, ES.move);
+      return;
     }
     e.kx *= Math.exp(-5 * dt);
     e.kz *= Math.exp(-5 * dt);
