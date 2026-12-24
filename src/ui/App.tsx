@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Game } from "@/game/game";
+import { pc } from "@/lib/platform";
 import { End } from "./End";
 import { Hud } from "./Hud";
 import { Lobby } from "./Lobby";
@@ -21,7 +22,9 @@ export function App() {
       g = new Game(gl.current, hud.current);
     } catch (e) {
       console.error(e);
-      setFailed("Браузер не дал доступ к WebGL 2. Включи аппаратное ускорение в настройках или открой игру в свежем Chrome, Edge или Firefox.");
+      setFailed(pc
+        ? "Видеокарта не дала доступ к WebGL 2. Обнови её драйвер и перезапусти игру."
+        : "Браузер не дал доступ к WebGL 2. Включи аппаратное ускорение в настройках или открой игру в свежем Chrome, Edge или Firefox.");
       return;
     }
     if (process.env.NODE_ENV !== "production") Object.assign(window, { vastro: g.debug() });
@@ -33,7 +36,7 @@ export function App() {
       void g.joinRoom(code);
     }).catch((e: unknown) => {
       console.error(e);
-      setFailed("Не удалось загрузить игру. Проверь соединение и обнови страницу.");
+      setFailed(pc ? "Не удалось загрузить игру. Перезапусти её." : "Не удалось загрузить игру. Проверь соединение и обнови страницу.");
     });
     return () => g.dispose();
   }, []);

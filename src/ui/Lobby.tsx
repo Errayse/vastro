@@ -10,6 +10,7 @@ import { Workshop } from "./Workshop";
 
 export function Lobby({ game, s }: { game: Game; s: UiState }) {
   const [copied, setCopied] = useState(false);
+  const [byHand, setByHand] = useState(false);
   const [gear, setGear] = useState(false);
   const l = s.lobby;
   if (!l) return null;
@@ -20,7 +21,7 @@ export function Lobby({ game, s }: { game: Game; s: UiState }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      window.prompt("Скопируй ссылку", link);
+      setByHand(true);
     }
   };
   return (
@@ -36,6 +37,7 @@ export function Lobby({ game, s }: { game: Game; s: UiState }) {
               {s.link === "relay" && <span>Прямой путь к хосту закрыт, играем через сервер</span>}
               {s.link === "stalled" && <span className="link-lost" role="status">Связь прервалась. Переподключаемся</span>}
               <button className="secondary" onClick={() => void copy()}>{copied ? "Ссылка скопирована" : "Скопировать ссылку"}</button>
+              {byHand && <span className="link-text">{link}</span>}
             </div>
             <ul className="crew">
               {Array.from({ length: 4 }, (_, i) => {
