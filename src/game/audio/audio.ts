@@ -96,6 +96,8 @@ export class AudioSys {
   private heat = 0;
 
   private loaded: Promise<void> = Promise.resolve();
+  /** Bumped by `hush`, so a line that finishes loading after a stop does not start. */
+  private speak = 0;
 
   preload(onProgress: (f: number) => void) {
     this.loaded = this.fetchAll(onProgress);
@@ -182,12 +184,32 @@ export class AudioSys {
     this.voiceBus.gain.setTargetAtTime(v.voice, t, 0.05);
   }
 
+  /** A refused or broken download is tried again: the hosting limits requests, and a lost line stays silent. */
+  private async fetchVoice(id: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+    for (let i = 0; i < 4; i++) {
+      try {
+        const r = await fetch(`/audio/voice/${id}.mp3`);
+        if (r.ok) return await ctx.decodeAudioData(await r.arrayBuffer());
+        if (r.status !== 429 && r.status < 500) return null;
+        const wait = Math.min(60, Number(r.headers.get("retry-after")) || 2 ** i);
+        await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+      } catch {
+        if (i === 3) return null;
+        await new Promise((resolve) => setTimeout(resolve, 2 ** i * 1000));
+      }
+    }
+    return null;
+  }
+
   loadVoice(id: string): Promise<AudioBuffer | null> {
     const { ctx } = this;
     if (!ctx) return Promise.resolve(null);
     let got = this.lines.get(id);
     if (!got) {
-      got = fetch(`/audio/voice/${id}.mp3`).then(async (r) => (r.ok ? ctx.decodeAudioData(await r.arrayBuffer()) : null)).catch(() => null);
+      got = this.fetchVoice(id, ctx).then((buf) => {
+        if (!buf) this.lines.delete(id);
+        return buf;
+      });
       this.lines.set(id, got);
     }
     return got;
@@ -197,8 +219,10 @@ export class AudioSys {
   async voice(id: string, who: Speaker): Promise<number> {
     const { ctx } = this;
     if (!ctx) return 0;
+    const gen = this.speak;
     const buf = await this.loadVoice(id);
-    if (!buf) return 0;
+    // The line was stopped while its file was still on the way.
+    if (!buf || gen !== this.speak) return 0;
     this.hush();
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -219,6 +243,7 @@ export class AudioSys {
     return buf.duration;
   }
   hush() {
+    this.speak++;
     const was = this.speech;
     this.speech = null;
     if (!this.ctx || !was) return;
