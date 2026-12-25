@@ -3,6 +3,7 @@ import { kitOf } from "@/game/data/meta";
 import { SPELLS } from "@/game/data/spells";
 import { WEAPONS } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
+import { picture } from "@/lib/files";
 import { Art, Face, Gun, Lamps, tone } from "./art";
 
 const GAUGES = ["Здоровье", "Скорость", "Оружие", "Заклинания"] as const;
@@ -24,7 +25,7 @@ export function HeroPicker({ game, action }: { game: Game; action: React.ReactNo
           const h = CLASSES[id];
           return (
             <button key={id} className="poster" role="radio" aria-checked={id === c.id} style={tone(h.color)} onClick={() => pick(game, id)}>
-              <img src={`/ui/class_${id}.webp`} alt="" draggable={false} />
+              <img src={picture(`class_${id}.webp`)} alt="" draggable={false} />
               <span className="poster-name"><b>{h.name}</b><small>{h.tag}</small></span>
             </button>
           );

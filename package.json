@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev -p 3000",
-    "build": "next build && node scripts/migrate.mjs",
+    "dev": "node scripts/pack.mjs && next dev -p 3000",
+    "build": "node scripts/pack.mjs && next build && node scripts/migrate.mjs",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

@@ -1,6 +1,7 @@
 import { clamp, type V3 } from "../core/util";
 import { BIOMES } from "../data/biomes";
 import type { Speaker } from "../data/story";
+import { readFile } from "../../lib/files";
 
 interface Entry {
   file: string;
@@ -95,16 +96,24 @@ export class AudioSys {
   private yaw = 0;
   private heat = 0;
 
-  private loaded: Promise<void> = Promise.resolve();
+  private loaded: Promise<void>;
+  private readonly filesReady: Promise<void>;
+  private markReady = () => {};
+
+  constructor() {
+    // A click can arrive while the files are still on their way. Unlock waits for this.
+    this.filesReady = new Promise((resolve) => { this.markReady = resolve; });
+    this.loaded = this.filesReady;
+  }
 
   preload(onProgress: (f: number) => void) {
-    this.loaded = this.fetchAll(onProgress);
+    this.loaded = this.fetchAll(onProgress).finally(() => this.markReady());
     return this.loaded;
   }
 
   private async fetchAll(onProgress: (f: number) => void) {
     try {
-      this.manifest = (await (await fetch("/audio/manifest.json")).json()) as Record<string, Entry>;
+      this.manifest = JSON.parse(new TextDecoder().decode(await readFile("audio/manifest.json"))) as Record<string, Entry>;
     } catch {
       onProgress(1);
       return;
@@ -113,8 +122,7 @@ export class AudioSys {
     let done = 0;
     await Promise.all(names.map(async (n) => {
       try {
-        const r = await fetch(`/audio/${this.manifest[n].file}`);
-        if (r.ok) this.raw.set(n, await r.arrayBuffer());
+        this.raw.set(n, await readFile(`audio/${this.manifest[n].file}`));
       } catch {
         // A missing sound stays silent.
       }

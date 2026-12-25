@@ -3,6 +3,7 @@ import { CLASS_IDS, CLASSES } from "@/game/data/classes";
 import { PLAYER_COLORS } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
+import { picture } from "@/lib/files";
 import { siteOrigin, type InternetState } from "@/lib/platform";
 import { tone } from "./art";
 import { spaced } from "./Crew";
@@ -38,7 +39,7 @@ export function Lobby({ game, s }: { game: Game; s: UiState }) {
                 const c = CLASSES[p.cls ?? CLASS_IDS[0]];
                 return (
                   <li key={p.slot} className={`seat ${p.slot === l.mySlot ? "seat-mine" : ""}`} style={tone(c.color)}>
-                    <img src={`/ui/class_${c.id}.webp`} alt="" draggable={false} />
+                    <img src={picture(`class_${c.id}.webp`)} alt="" draggable={false} />
                     <div><b style={{ color: `#${(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0]).toString(16).padStart(6, "0")}` }}>{p.name}</b><span>{c.name}, уровень {p.level}</span></div>
                   </li>
                 );
