@@ -96,6 +96,8 @@ export class AudioSys {
   private heat = 0;
 
   private loaded: Promise<void> = Promise.resolve();
+  /** Bumped by `hush`, so a line that finishes loading after a stop does not start. */
+  private speak = 0;
 
   preload(onProgress: (f: number) => void) {
     this.loaded = this.fetchAll(onProgress);
@@ -217,8 +219,10 @@ export class AudioSys {
   async voice(id: string, who: Speaker): Promise<number> {
     const { ctx } = this;
     if (!ctx) return 0;
+    const gen = this.speak;
     const buf = await this.loadVoice(id);
-    if (!buf) return 0;
+    // The line was stopped while its file was still on the way.
+    if (!buf || gen !== this.speak) return 0;
     this.hush();
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -239,6 +243,7 @@ export class AudioSys {
     return buf.duration;
   }
   hush() {
+    this.speak++;
     const was = this.speech;
     this.speech = null;
     if (!this.ctx || !was) return;
