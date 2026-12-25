@@ -96,10 +96,18 @@ export class AudioSys {
   private yaw = 0;
   private heat = 0;
 
-  private loaded: Promise<void> = Promise.resolve();
+  private loaded: Promise<void>;
+  private readonly filesReady: Promise<void>;
+  private markReady = () => {};
+
+  constructor() {
+    // A click can arrive while the files are still on their way. Unlock waits for this.
+    this.filesReady = new Promise((resolve) => { this.markReady = resolve; });
+    this.loaded = this.filesReady;
+  }
 
   preload(onProgress: (f: number) => void) {
-    this.loaded = this.fetchAll(onProgress);
+    this.loaded = this.fetchAll(onProgress).finally(() => this.markReady());
     return this.loaded;
   }
 
