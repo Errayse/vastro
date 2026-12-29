@@ -33,7 +33,7 @@ export function End({ game, s }: { game: Game; s: UiState }) {
     <div className={`end ${e.win ? "end-win" : "end-lose"}`}>
       <section>
         <h1>{e.win ? dawn?.title ?? "Рассвет" : "Фонари погасли"}</h1>
-        <p className="lead">{e.win ? (said ? undefined : dawn?.before) ?? dawn?.text ?? "Дурной сон кончился. Вастро проснулась, Кроха светит ей с крыши трамвая." : "Тишь сомкнулась, но маяки помнят тепло. Трамвай уйдёт снова."}</p>
+        <p className="lead">{e.win ? (said ? undefined : dawn?.before) ?? dawn?.text ?? "Опять ей снилась та ночь. Мы приехали, разбудили и посидели рядом, пока не отпустило. А Кроха светил ей с крыши трамвая: здесь я, здесь." : "Я всех подобрала, все тут, сопят под одним одеялом. Отогреемся и поедем снова. Подумаешь, темно. Нам не привыкать."}</p>
         {dawn && <p className="rivets">Рассвет {e.dawn} из {DAWNS.length}<span>{e.dawn < DAWNS.length ? `Заклёпок в крышке: ${RIVETS - e.dawn * RIVETS_PER_DAWN}` : "Крышки больше нет"}</span></p>}
         <div className="plate gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.parts > 0 && <><Part /><b>+{e.parts}</b><span>деталей</span></>}{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}. Дерево ждёт в мастерской</em>}</div>
         <dl className="stats">

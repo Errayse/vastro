@@ -319,6 +319,7 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 @keyframes deal-letter { from { opacity: 0; translate: 0 2rem; rotate: 2deg; } }
 
 .end { position: absolute; inset: 0; display: grid; align-items: center; padding: 0 7vw; } .end-win { background: linear-gradient(90deg, rgb(46 24 16 / 0.92), rgb(46 24 16 / 0.5) 55%, transparent); } .end-lose { background: linear-gradient(90deg, rgb(9 13 27 / 0.94), rgb(9 13 27 / 0.66) 55%, transparent); }
+.end .lead, .diary p { white-space: pre-line; }
 .rivets { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; font-weight: 600; color: #ffd9a0; } .rivets span { font-weight: 400; color: inherit; opacity: 0.8; }
 .end section { display: grid; gap: 1.5rem; width: min(40rem, 100%); } .end h1 { font-size: clamp(3.5rem, 7vw, 6.5rem); } .end-win h1 { color: #ffd9a0; }
 .gain { display: flex; align-items: baseline; gap: 0.7rem; justify-self: start; } .gain b { font: 400 2.8rem/1 var(--display); color: var(--brass-lit); } .gain .ember { width: 1.8rem; height: 1.8rem; align-self: center; } .gain em { font-style: normal; color: var(--mint); margin-left: 1rem; }
