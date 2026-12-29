@@ -25,7 +25,7 @@ import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
 import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
 import { loadModels, PROP_MODELS } from "./render/assets";
-import { drawChart } from "./render/chart";
+import { drawChart, type ChartImage } from "./render/chart";
 import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
@@ -102,7 +102,7 @@ export class Game {
   inDome = false;
   domes: Zone[] = [];
   private wells: Zone[] = [];
-  private chart: HTMLCanvasElement | null = null;
+  private chart: ChartImage | null = null;
   private mapOpen = false;
   private readonly found = new Set<number>();
   private readonly fallen = new Set<number>();
@@ -891,7 +891,8 @@ export class Game {
     this.island.end(m.q, m.id, win);
     const info = QUEST_INFO[m.q];
     if (!win) {
-      this.toast("Поручение сорвалось", "bad", "Его можно взять снова");
+      if (m.q === "star") this.toast("Искра погасла", "info", "Упадёт ещё одна");
+      else this.toast("Поручение сорвалось", "bad", "Его можно взять снова");
       return;
     }
     this.quests++;
@@ -899,17 +900,24 @@ export class Game {
     switch (m.q) {
       case "fireflies":
       case "valves":
+      case "bells":
         this.picks.push({ floor: "rare", title: info.name, list: null });
         break;
       case "anchors":
         this.picks.push({ floor: "epic", title: info.name, list: null });
         break;
       case "pearls":
+      case "race":
         this.sparks += 60;
         this.heal(this.stats.maxHp * 0.6);
         break;
+      case "star":
+        this.sparks += 30;
+        this.picks.push({ floor: "common", title: info.name, list: null });
+        break;
       case "forge":
       case "duel":
+      case "hunt":
         this.picks.push({ floor: "common", title: info.name, list: null, arms: this.rollArms() });
         break;
       default:
@@ -1845,7 +1853,7 @@ export class Game {
           return { key: `p${p.id}`, text: "Войти в вагон", hold: 0.2, run: () => this.openShop() };
         case "quest": {
           if (!p.quest || p.id === this.island.questId || (this.hud.phase !== "beacons" && this.hud.phase !== "gate")) break;
-          const busy = this.hud.quest !== null;
+          const busy = this.hud.quest !== null && !(this.hud.quest.q === "star" && this.hud.quest.n <= 0);
           return { key: `p${p.id}`, text: busy ? "Сначала закончите начатое поручение" : `${QUEST_INFO[p.quest].name}: взяться`, hold: 0.45, bad: busy, run: use };
         }
         case "mailbox":
@@ -2134,7 +2142,7 @@ export class Game {
 
   /** Everything the map knows right now. */
   private sheet(): Chart {
-    this.chart ??= drawChart(this.world);
+    const map = (this.chart ??= drawChart(this.world));
     const marks: ChartMark[] = [];
     const { phase, active } = this.hud;
     let beacon = 0;
@@ -2167,7 +2175,7 @@ export class Game {
       marks.push({ x: a.snap.x, z: a.snap.z, color: down ? "#ff4d6d" : hex(this.colorOf(slot)), icon: "mate", label: this.name(slot), major: true });
     }
     const foes = [...this.enemies.views.values()].filter((v) => v.type !== "anchor").map((v) => ({ x: v.x, z: v.z, big: ENEMIES[v.type].boss === true || (v.status & SF.elite) !== 0 }));
-    return { img: this.chart, x: this.body.p.x, z: this.body.p.z, yaw: this.body.yaw, marks, foes, title: this.world.biome.name, sub: this.objective(), open: this.mapOpen };
+    return { map, x: this.body.p.x, z: this.body.p.z, yaw: this.body.yaw, marks, foes, title: this.world.biome.name, sub: this.objective(), open: this.mapOpen };
   }
 
   private objective() {

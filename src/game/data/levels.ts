@@ -1,11 +1,11 @@
 import { makeRng } from "../core/util";
 import { ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
-import { QUESTS, type Quest } from "./story";
+import { PLACED, type Quest } from "./story";
 
 /** The lie of the land: it decides how the level plays, not only how it looks. */
 export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring"] as const;
 export type LandType = (typeof LANDS)[number];
-export const SIZES = ["small", "medium", "large"] as const;
+export const SIZES = ["small", "medium", "large", "huge"] as const;
 export const RELIEFS = ["low", "normal", "high"] as const;
 export const AMOUNTS = ["few", "normal", "many"] as const;
 export const RULES = ["tide", "geysers", "gaze"] as const;
@@ -26,6 +26,7 @@ export interface Level {
   /** One or two sentences under the name on arrival. */
   lore: string;
   land: LandType;
+  /** From about 300 metres across to 800. */
   size?: (typeof SIZES)[number];
   /** How high the hills, walls and peaks are. */
   relief?: (typeof RELIEFS)[number];
@@ -38,7 +39,7 @@ export interface Level {
   rule: Rule;
   /** Who comes out of the dark, and how often against the others. */
   enemies: Partial<Record<EnemyId, number>>;
-  /** Two different side errands. */
+  /** Two side errands that are always there. A wide island adds others by itself. */
   events: readonly [Quest, Quest];
 }
 
@@ -51,7 +52,7 @@ export const LEVELS: readonly Level[] = [
     enemies: { shade: 5, moth: 2.2, crab: 1.7, jelly: 1.9 }, events: ["fireflies", "pearls"],
   },
   {
-    id: "shoals", chapter: 0, name: "Россыпь", land: "archipelago", rule: "tide", secrets: 2,
+    id: "shoals", chapter: 0, name: "Россыпь", land: "archipelago", size: "large", rule: "tide", secrets: 2,
     lore: "Большой остров однажды выдохнул и распался. Куски до сих пор держатся за руки.",
     enemies: { shade: 4, moth: 3, jelly: 2.6, crab: 1 }, events: ["pearls", "valves"],
   },
@@ -61,7 +62,7 @@ export const LEVELS: readonly Level[] = [
     enemies: { shade: 5, moth: 1.4, crab: 1.6, jelly: 1.6, wick: 0.8 }, events: ["fireflies", "forge"],
   },
   {
-    id: "lagoon", chapter: 0, name: "Пустая лагуна", land: "ring", rule: "geysers", secrets: 2,
+    id: "lagoon", chapter: 0, name: "Пустая лагуна", land: "ring", size: "large", rule: "geysers", secrets: 2,
     lore: "Посреди лагуны не осталось воды. Не осталось и дна.",
     enemies: { shade: 4.4, moth: 2.6, crab: 1.6, jelly: 2 }, events: ["pearls", "anchors"],
   },
@@ -72,7 +73,7 @@ export const LEVELS: readonly Level[] = [
   },
   // ---------------------------------------------------------------- chapter 1: the amber terraces
   {
-    id: "terraces", chapter: 1, name: "Янтарные террасы", land: "hills", rule: "geysers", secrets: 1,
+    id: "terraces", chapter: 1, name: "Янтарные террасы", land: "hills", size: "large", rule: "geysers", secrets: 1,
     lore: "Здесь варили свет в медных котлах. Котлы остыли, а механизмы всё ещё видят сны о полудне.",
     enemies: { shade: 2.6, wick: 2.4, cog: 2.4, gunner: 1.5, brute: 1.3 }, events: ["valves", "forge"],
   },
@@ -82,7 +83,7 @@ export const LEVELS: readonly Level[] = [
     enemies: { shade: 2.6, wick: 2.6, cog: 3, gunner: 1, brute: 1.4 }, events: ["valves", "duel"],
   },
   {
-    id: "furnace-peak", chapter: 1, name: "Гора Полдень", land: "mountains", rule: "geysers", secrets: 1,
+    id: "furnace-peak", chapter: 1, name: "Гора Полдень", land: "mountains", size: "large", rule: "geysers", secrets: 1,
     lore: "На вершине когда-то держали полдень. К нему ведут две дороги, и обе вверх.",
     enemies: { shade: 2.8, wick: 2, cog: 1.8, gunner: 2.2, brute: 1.2 }, events: ["forge", "pearls"],
   },
@@ -92,33 +93,33 @@ export const LEVELS: readonly Level[] = [
     enemies: { shade: 2.8, wick: 3, cog: 1.8, brute: 1.4, mourner: 1 }, events: ["fireflies", "forge"],
   },
   {
-    id: "broken-works", chapter: 1, name: "Разбитый цех", land: "archipelago", rule: "geysers", mood: "mist", secrets: 2,
+    id: "broken-works", chapter: 1, name: "Разбитый цех", land: "archipelago", size: "huge", rule: "geysers", mood: "mist", secrets: 2,
     lore: "Котёл рванул в конце смены. Цех разлетелся, но работу никто не отменял.",
     enemies: { shade: 2.8, moth: 2, wick: 2, cog: 1.4, gunner: 2 }, events: ["valves", "pearls"],
   },
   // ---------------------------------------------------------------- chapter 2: the porcelain waste
   {
-    id: "porcelain", chapter: 2, name: "Фарфоровая пустошь", land: "hills", rule: "gaze", secrets: 1,
+    id: "porcelain", chapter: 2, name: "Фарфоровая пустошь", land: "hills", size: "huge", rule: "gaze", secrets: 1,
     lore: "Тут упал самый большой осколок. Всё живое побелело и застыло, глядя на небо.",
     enemies: { doll: 3.4, shade: 2, mourner: 2, moth: 1.2, weaver: 1.4, brute: 0.7 }, events: ["anchors", "duel"],
   },
   {
-    id: "white-peak", chapter: 2, name: "Белый пик", land: "mountains", rule: "gaze", relief: "high", secrets: 1,
+    id: "white-peak", chapter: 2, name: "Белый пик", land: "mountains", size: "huge", rule: "gaze", relief: "high", secrets: 1,
     lore: "Они лезли поближе к звезде, чтобы согреться. Так и остались на склоне.",
     enemies: { doll: 3, shade: 2.4, mourner: 2, weaver: 1.4, brute: 1 }, events: ["anchors", "forge"],
   },
   {
-    id: "crater-crown", chapter: 2, name: "Венец", land: "ring", rule: "geysers", mood: "night", secrets: 2,
+    id: "crater-crown", chapter: 2, name: "Венец", land: "ring", size: "large", rule: "geysers", mood: "night", secrets: 2,
     lore: "Осколок пробил остров насквозь. Середину он почему-то вернул.",
     enemies: { doll: 2.8, shade: 2.4, mourner: 1.8, moth: 1.8, weaver: 1.6 }, events: ["duel", "pearls"],
   },
   {
-    id: "glass-wood", chapter: 2, name: "Стеклянный лес", land: "forest", rule: "gaze", trees: "many", secrets: 1,
+    id: "glass-wood", chapter: 2, name: "Стеклянный лес", land: "forest", size: "large", rule: "gaze", trees: "many", secrets: 1,
     lore: "Ветра здесь нет, а лес звенит. Кто-то ходит между стволами.",
     enemies: { doll: 4, shade: 2, mourner: 1.6, weaver: 1.8 }, events: ["anchors", "fireflies"],
   },
   {
-    id: "cracked-plain", chapter: 2, name: "Треснувшее блюдце", land: "canyon", rule: "gaze", mood: "dusk", secrets: 2,
+    id: "cracked-plain", chapter: 2, name: "Треснувшее блюдце", land: "canyon", size: "large", rule: "gaze", mood: "dusk", secrets: 2,
     lore: "По фарфору пошли трещины. В самых глубоких можно спрятаться от неба.",
     enemies: { doll: 3.2, shade: 2, mourner: 2.2, brute: 1.2, weaver: 1 }, events: ["duel", "valves"],
   },
@@ -174,6 +175,6 @@ export function levelProblems(v: unknown): string[] {
   say(foes.length >= 3, "enemies: нужно хотя бы три вида врагов.");
   say(foes.some(([id]) => id === "shade" || id === "doll"), "enemies: добавьте shade или doll, без них в начале уровня некому выходить.");
   const ev = l.events;
-  say(Array.isArray(ev) && ev.length === 2 && ev[0] !== ev[1] && ev.every((q) => (QUESTS as readonly unknown[]).includes(q)), `events: два разных поручения из списка: ${QUESTS.join(", ")}.`);
+  say(Array.isArray(ev) && ev.length === 2 && ev[0] !== ev[1] && ev.every((q) => (PLACED as readonly unknown[]).includes(q)), `events: два разных поручения из списка: ${PLACED.join(", ")}.`);
   return out;
 }

@@ -14,6 +14,8 @@ import { VENT_R } from "../world/world";
 /** Share of health the gaze burns twice a second. */
 const BURN = 0.05;
 const DUEL_R = 11;
+/** How much faster people run on a road. */
+const ROAD = 0.3;
 const FORGE_R = 24;
 
 export interface PowerUi {
@@ -45,6 +47,7 @@ export class IslandView {
   private ticks = 0;
   private tossed = 0;
   private known = false;
+  private road = 0;
 
   constructor(private readonly g: Game) {
     g.view.scene.add(this.root);
@@ -180,6 +183,28 @@ export class IslandView {
         audio.play("duel_hit", { at: p, rate: 0.7 });
         fx.shell(p, 0.5, DUEL_R, 0.8, 0xa884ff);
         break;
+      case "bell": {
+        // Every clock has a voice of its own, low to high around the circle.
+        const i = this.quest?.pts.findIndex((q) => Math.hypot(q[0] - p.x, q[2] - p.z) < 1) ?? 0;
+        audio.play("ringer_bell", { at: p, rate: [0.8, 0.9, 1.01, 1.2, 1.35][Math.max(0, i)], vary: 0, reach: 60 });
+        spark(0xffe08a, 18);
+        fx.shell(p, 0.4, 4, 0.5, 0xffe08a);
+        fx.light(p, 0xffe08a, 60, 0.45);
+        break;
+      }
+      case "wrong":
+        audio.play("denied", { at: p, reach: 60 });
+        spark(0xff5a6a, 18);
+        break;
+      case "lantern":
+        audio.play("ignite", { at: p, rate: 1 + 0.05 * (this.quest?.n ?? 0), vary: 0 });
+        spark(0xffc060, 30);
+        fx.shell(p, 0.4, 6, 0.5, 0xffc060);
+        break;
+      case "track":
+        audio.play("shard_break", { at: p, vol: 0.9 });
+        fx.shell(p, 0.5, 14, 0.8, 0xff5a7a);
+        break;
       default:
         assertNever(c);
     }
@@ -200,6 +225,15 @@ export class IslandView {
       default: assertNever(kind);
     }
     this.errand(dt, beat);
+    this.stride(dt);
+  }
+
+  /** Running along a trodden road is faster: a wide island must not turn into a long walk. */
+  private stride(dt: number) {
+    const { body, world } = this.g;
+    const on = body.grounded && !this.wet && world.onTrail(body.p.x, body.p.z);
+    this.road = damp(this.road, on ? 1 : 0, on ? 1.6 : 0.8, dt);
+    body.haste *= 1 + ROAD * this.road;
   }
 
   private tide(dt: number) {
@@ -407,6 +441,50 @@ export class IslandView {
       case "duel":
         if (!this.circle) this.ringAt(q.pts[0], DUEL_R, 0xa884ff);
         break;
+      case "race": {
+        if (!this.meshes.length) for (let i = 0; i < q.pts.length; i++) this.thing("lamp", 0.9);
+        const next = q.pts.findIndex((p) => p[3] < 1);
+        q.pts.forEach((p, i) => {
+          this.meshes[i]?.position.set(p[0], p[1], p[2]);
+          if (!beat || i > next + 1) return;
+          if (p[3] >= 1) fx.burst({ x: p[0], y: p[1] + 3.3, z: p[2] }, { n: 1, color: 0xfff0c0, color2: 0xffa040, speed: 0.6, up: 1.6, size: 0.3, life: 0.7, shape: SHAPE.glint });
+          else fx.beam({ x: p[0], y: p[1] + 3, z: p[2] }, { x: p[0], y: p[1] + 46, z: p[2] }, 0xffc060, i === next ? 0.6 : 0.14, 0.12);
+        });
+        if (beat && next >= 0) fx.light({ x: q.pts[next][0], y: q.pts[next][1] + 3.2, z: q.pts[next][2] }, 0xffb050, 30, 0.12);
+        break;
+      }
+      case "bells":
+        if (!this.meshes.length) for (let i = 0; i < q.pts.length; i++) this.thing("clock", 0.36);
+        q.pts.forEach((p, i) => {
+          const m = this.meshes[i];
+          if (!m) return;
+          m.position.set(p[0], p[1] + p[3] * 0.25, p[2]);
+          m.rotation.z = Math.sin(g.simTime * 26) * 0.07 * p[3];
+          const poi = g.world.pois[q.id];
+          if (poi) m.rotation.y = Math.atan2(poi.x - p[0], poi.z - p[2]);
+          if (beat && p[3] > 0.2) fx.beam({ x: p[0], y: p[1] + 2, z: p[2] }, { x: p[0], y: p[1] + 12, z: p[2] }, 0xffe08a, 0.5 * p[3], 0.12);
+        });
+        break;
+      case "hunt": {
+        const lair = q.pts.find((p) => p[3] < 1);
+        if (!beat || !lair) break;
+        fx.beam({ x: lair[0], y: lair[1], z: lair[2] }, { x: lair[0], y: lair[1] + 52, z: lair[2] }, 0xff5a7a, 0.5, 0.12);
+        fx.burst({ x: lair[0], y: lair[1] + 0.6, z: lair[2] }, { n: 2, color: 0x6a2a5a, color2: 0xff5a7a, speed: 1.6, up: 2.4, size: 0.8, grow: 2, life: 1, spread: 2, add: 0.2, shape: SHAPE.puff });
+        break;
+      }
+      case "star": {
+        const p = q.pts[0];
+        if (!this.meshes.length) this.thing("crystal", 0.75);
+        if (!this.circle) this.ringAt(p, 6, 0xffe9a0);
+        const m = this.meshes[0];
+        m?.position.set(p[0], p[1] + 0.3 + Math.sin(g.simTime * 3) * 0.12, p[2]);
+        if (m) m.rotation.y += dt * (0.6 + 3 * p[3]);
+        if (!beat) break;
+        fx.beam({ x: p[0], y: p[1] + 1, z: p[2] }, { x: p[0] + 9, y: p[1] + 80, z: p[2] - 6 }, 0xffe9a0, 0.35 + 0.4 * p[3], 0.12);
+        fx.light({ x: p[0], y: p[1] + 1.6, z: p[2] }, 0xffe9a0, 24 + 50 * p[3], 0.12);
+        fx.burst({ x: p[0], y: p[1] + 1.2, z: p[2] }, { n: 1 + Math.round(3 * p[3]), color: 0xffffff, color2: 0xffd98a, speed: 1.4, up: 2.2, size: 0.26, life: 0.9, shape: SHAPE.glint });
+        break;
+      }
       default:
         assertNever(q.q);
     }
@@ -428,6 +506,15 @@ export class IslandView {
       case "valves":
       case "anchors":
         return q.pts.filter((p) => p[3] < 1).map((p) => ({ p: { x: p[0], y: p[1], z: p[2] }, k: p[3] }));
+      case "race":
+      case "hunt": {
+        const next = q.pts.find((p) => p[3] < 1);
+        return next ? [{ p: { x: next[0], y: next[1] + 1, z: next[2] }, k: 0 }] : [];
+      }
+      case "bells":
+        return [];
+      case "star":
+        return q.pts.map((p) => ({ p: { x: p[0], y: p[1], z: p[2] }, k: p[3] }));
       case "forge":
       case "duel":
         return q.pts.map((p) => ({ p: { x: p[0], y: p[1], z: p[2] }, k: 0 }));
@@ -440,7 +527,7 @@ export class IslandView {
     const q = this.quest;
     if (!q) return null;
     const info = QUEST_INFO[q.q];
-    const count = q.q === "fireflies" ? `Рой ${Math.round(q.n)}%` : q.q === "duel" ? "" : `${Math.floor(q.n)} из ${q.max}`;
+    const count = q.q === "fireflies" ? `Рой ${Math.round(q.n)}%` : q.q === "duel" ? "" : q.q === "star" ? `Тепло ${Math.round((100 * q.n) / q.max)}%` : `${Math.floor(q.n)} из ${q.max}`;
     return { name: info.name, todo: info.todo, count, k: clamp01(q.n / Math.max(1, q.max)), t: Math.ceil(q.t) };
   }
 

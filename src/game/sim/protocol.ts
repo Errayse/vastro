@@ -80,7 +80,7 @@ export interface HudState {
 }
 export interface QuestState {
   q: Quest;
-  /** The place on the island where it was taken. */
+  /** The place on the island where it was taken; `STAR_ID` for a fallen star, which has none. */
   id: number;
   n: number;
   max: number;
@@ -89,6 +89,7 @@ export interface QuestState {
   /** Things to reach: position and progress from 0 to 1. */
   pts: [x: number, y: number, z: number, done: number][];
 }
+export const STAR_ID = 1_000_000;
 export interface RunResult {
   win: boolean;
   time: number;
@@ -103,7 +104,7 @@ export interface RunResult {
 export type ProjKind = "orb" | "spit" | "queen" | "eclipse" | "spark" | "rock" | "blade";
 export type ZoneKind = "fire" | "shock" | "void";
 /** Short events that only need a sound and a puff on every screen. */
-export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow";
+export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow" | "bell" | "wrong" | "lantern" | "track";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
