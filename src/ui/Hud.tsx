@@ -47,7 +47,12 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
                 <b>{ENEMIES[h.boss.type].name}</b><span>{BOSS_TITLES[h.boss.type]}</span>
                 <div><i style={{ transform: `scaleX(${h.boss.hp})` }} /></div>
               </div>
-            ) : h.phase === "camp" ? (h.meter && h.meter.total > 0 && (
+            ) : h.lock ? (
+              <div className="boss">
+                <b>Зал заперт</b><span>Осталось врагов: {h.lock.left}</span>
+                <div><i style={{ transform: `scaleX(${h.lock.left / h.lock.all})` }} /></div>
+              </div>
+            ) : h.phase === "delve" ? null : h.phase === "camp" ? (h.meter && h.meter.total > 0 && (
               <dl className={`dps ${h.meter.live ? "live" : ""}`} aria-label="Счётчик тира">
                 <div><dt>В секунду</dt><dd>{Math.round(h.meter.dps)}</dd></div>
                 <div><dt>Всего</dt><dd>{Math.round(h.meter.total)}</dd></div>

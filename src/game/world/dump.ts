@@ -4,12 +4,12 @@ import { MAX_GRID } from "./lands";
 import type { World } from "./world";
 
 /** Everything the generator made, for a player whose machine built something else from the same seed. */
-export type Dump = Pick<World, "heights" | "trail" | "colliders" | "props" | "islets" | "pads" | "pois" | "vents" | "clearings" | "tideY" | "spawn" | "arena" | "tramYaw">;
+export type Dump = Pick<World, "heights" | "roof" | "trail" | "colliders" | "props" | "islets" | "pads" | "pois" | "vents" | "clearings" | "tideY" | "spawn" | "arena" | "tramYaw">;
 
 const KEYS = ["colliders", "props", "islets", "pads", "pois", "vents", "clearings", "tideY", "spawn", "arena", "tramYaw"] as const;
 /** Characters per message: the relay takes no more than 64 KB at once. */
 const PART = 24_000;
-export const MAX_PARTS = 120;
+export const MAX_PARTS = 180;
 const FINE = 256;
 /** Heights: up to 256 m either way, the tallest peaks pass 160. */
 const TALL = 128;
@@ -33,12 +33,12 @@ function unpack(v: unknown, k: number): Float32Array | null {
 
 export function dumpWorld(w: World): string[] {
   const rest = Object.fromEntries(KEYS.map((k) => [k, w[k]]));
-  const raw = JSON.stringify({ ...rest, h: pack(w.heights, TALL), t: pack(w.trail, FINE) });
+  const raw = JSON.stringify({ ...rest, h: pack(w.heights, TALL), t: pack(w.trail, FINE), ...(w.roof && { r: pack(w.roof, TALL) }) });
   return Array.from({ length: Math.ceil(raw.length / PART) }, (_, i) => raw.slice(i * PART, (i + 1) * PART));
 }
 
 type Fields = Record<string, unknown>;
-const POIS = ["beacon", "chest", "altar", "well", "gate", "tram", "nest", "quest", "mailbox"];
+const POIS = ["beacon", "chest", "altar", "well", "gate", "tram", "nest", "quest", "mailbox", "stash", "cave", "haven"];
 
 /** The host is another player: nothing it sends may break this side. `models` are those the game can draw. */
 export function readDump(raw: string, models: readonly string[]): Dump | null {
@@ -59,8 +59,10 @@ export function readDump(raw: string, models: readonly string[]): Dump | null {
       && num(v.tideY) && num(v.tramYaw) && spot(v.spawn) && spot(v.arena);
     const heights = unpack(v.h, TALL);
     const trail = unpack(v.t, FINE);
+    const roof = v.r === undefined ? null : unpack(v.r, TALL);
+    if (v.r !== undefined && roof?.length !== heights?.length) return null;
     if (!fine || !heights || !trail || heights.length !== trail.length) return null;
-    return { ...(Object.fromEntries(KEYS.map((k) => [k, v[k]])) as unknown as Omit<Dump, "heights" | "trail">), heights, trail };
+    return { ...(Object.fromEntries(KEYS.map((k) => [k, v[k]])) as unknown as Omit<Dump, "heights" | "roof" | "trail">), heights, roof, trail };
   } catch {
     return null;
   }

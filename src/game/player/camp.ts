@@ -46,8 +46,8 @@ export class CampView {
     g.view.scene.add(this.root);
   }
 
-  get here() {
-    return this.camp !== null;
+  private has(kind: SpotKind) {
+    return this.camp?.spots.some((s) => s.kind === kind) ?? false;
   }
   private spot(kind: SpotKind): Spot {
     const s = this.camp?.spots.find((v) => v.kind === kind);
@@ -64,7 +64,7 @@ export class CampView {
 
   load() {
     this.clear();
-    const camp = this.g.world.camp;
+    const camp = this.g.world.camp ?? this.g.world.haven;
     if (!camp) return;
     this.camp = camp;
     const { profile } = this.g;
@@ -85,25 +85,30 @@ export class CampView {
     for (const s of camp.seats) put("seat", s, 0, 0, 0.8);
     const bench = this.spot("bench");
     put("bench", bench);
-    const vera = this.spot("vera");
-    put("table", vera, -1.55, 0.2, 0.62);
+    if (this.has("shop")) {
+      put("table", this.spot("shop"), 0, 0, 0.9);
+      put("crates", this.spot("shop"), 1.9, -0.7, 0.85, 0.4);
+    }
 
     // The camp fills up with what the crew has lived through.
     const talks = profile.talks.length;
     if (profile.stats.runs > 0) put("crates", bench, -2.3, 0.1, 0.85, 0.3);
-    if (profile.letters.length > 0) put("map", this.spot("mirror"), 2.6, 0.2, 1, -0.2);
+    if (profile.letters.length > 0 && this.has("mirror")) put("map", this.spot("mirror"), 2.6, 0.2, 1, -0.2);
     if (talks >= 4) put("gramophone", this.spot("guest"), 1.7, -0.3, 0.75, 0.2);
 
-    const rack = this.spot("rack");
-    put("rack", rack, 0, 0, 1.35);
-    this.guns(rack);
-
-    const mirror = this.spot("mirror");
-    put("mirror", mirror, 0, -0.85, 1.05);
-    const step = plain(new THREE.CylinderGeometry(0.92, 1, 0.14, 28), 0x6a4630);
-    step.position.set(mirror.x, mirror.y + 0.05, mirror.z);
-    step.receiveShadow = shadow;
-    this.add(step);
+    if (this.has("rack")) {
+      const rack = this.spot("rack");
+      put("rack", rack, 0, 0, 1.35);
+      this.guns(rack);
+    }
+    if (this.has("mirror")) {
+      const mirror = this.spot("mirror");
+      put("mirror", mirror, 0, -0.85, 1.05);
+      const step = plain(new THREE.CylinderGeometry(0.92, 1, 0.14, 28), 0x6a4630);
+      step.position.set(mirror.x, mirror.y + 0.05, mirror.z);
+      step.receiveShadow = shadow;
+      this.add(step);
+    }
 
     for (const m of camp.marks) {
       const post = plain(new THREE.CylinderGeometry(0.05, 0.06, 1.3, 7).translate(0, 0.65, 0), 0x3b2a2a);
@@ -118,15 +123,19 @@ export class CampView {
     }
     this.lights(camp);
 
-    this.fire = new THREE.PointLight(0xff9a48, 30, 17, 1.7);
+    this.fire = new THREE.PointLight(0xff9a48, 30, this.g.world.camp ? 17 : 30, 1.7);
     this.fire.position.set(fire.x, fire.y + 1.2, fire.z);
     this.root.add(this.fire);
 
-    this.vera = makeRig("vera", 1.3, 1, shadow);
-    this.vera.root.position.set(vera.x, vera.y, vera.z);
-    this.vera.root.rotation.y = vera.yaw;
-    play(this.vera, "idle");
-    this.root.add(this.vera.root);
+    if (this.has("vera")) {
+      const vera = this.spot("vera");
+      put("table", vera, -1.55, 0.2, 0.62);
+      this.vera = makeRig("vera", 1.3, 1, shadow);
+      this.vera.root.position.set(vera.x, vera.y, vera.z);
+      this.vera.root.rotation.y = vera.yaw;
+      play(this.vera, "idle");
+      this.root.add(this.vera.root);
+    }
     const cls = this.who("guest");
     if (cls && cls !== "vera") {
       const s = this.spot("guest");
@@ -264,7 +273,7 @@ export class CampView {
     this.t += dt;
     const { fx, body } = this.g;
     const fire = this.spot("fire");
-    if (this.fire) this.fire.intensity = 30 + Math.sin(this.t * 11) * 3 + Math.sin(this.t * 17.3) * 3;
+    if (this.fire) this.fire.intensity = (this.g.world.camp ? 30 : 75) + Math.sin(this.t * 11) * 3 + Math.sin(this.t * 17.3) * 3;
     this.fireT += dt;
     if (this.fireT > 0.06 && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < 60) {
       this.fireT = 0;
@@ -316,6 +325,8 @@ export class CampView {
       case "rack":
       case "mirror":
         return { key: kind, text: { bench: "Верстак Горна: обвесы, обереги, дерево", rack: "Стойка: взять любое оружие на пробу", mirror: "Зеркало: сменить облик" }[kind], hold: 0.12, run: () => this.g.openCamp(kind) };
+      case "shop":
+        return { key: kind, text: "Лавка под землёй: осколки и запасной огонь", hold: 0.12, run: () => this.g.openShop() };
       case "vera":
       case "guest": {
         const n = this.news(kind);
@@ -339,17 +350,19 @@ export class CampView {
   markers(): Marker[] {
     if (!this.camp) return [];
     const out: Marker[] = [];
+    // Through the rock they would only be in the way.
+    const maxDist = this.g.world.camp ? 70 : 22;
     for (const s of this.camp.spots) {
       const at = (h: number) => ({ x: s.x, y: s.y + h, z: s.z });
       if (s.kind === "vera" || s.kind === "guest") {
         const n = this.news(s.kind);
-        if (n?.fresh) out.push({ p: at(2.35), label: n.who === "vera" ? "Вера" : CLASSES[n.who].name, color: "#ffd98a", icon: "quest", clampEdge: false, maxDist: 70 });
+        if (n?.fresh) out.push({ p: at(2.35), label: n.who === "vera" ? "Вера" : CLASSES[n.who].name, color: "#ffd98a", icon: "quest", clampEdge: false, maxDist });
       } else if (s.kind !== "fire") {
-        out.push({ p: at(s.kind === "mirror" ? 3 : 2.3), label: { bench: "Верстак", rack: "Стойка", mirror: "Зеркало" }[s.kind], color: s.kind === "bench" ? "#ffb45c" : s.kind === "rack" ? "#ff9d8a" : "#8ff0ff", icon: "goal", clampEdge: false, maxDist: 70 });
+        out.push({ p: at(s.kind === "mirror" ? 3 : 2.3), label: { bench: "Верстак", rack: "Стойка", mirror: "Зеркало", shop: "Лавка" }[s.kind], color: s.kind === "bench" ? "#ffb45c" : s.kind === "rack" ? "#ff9d8a" : "#8ff0ff", icon: "goal", clampEdge: false, maxDist });
       }
     }
     const { line } = this.camp;
-    out.push({ p: { x: line.x, y: line.y + 2, z: line.z }, label: "Тир", color: "#7dffc8", icon: "goal", clampEdge: false, maxDist: 70 });
+    if (this.camp.targets.length) out.push({ p: { x: line.x, y: line.y + 2, z: line.z }, label: "Тир", color: "#7dffc8", icon: "goal", clampEdge: false, maxDist });
     return out;
   }
 

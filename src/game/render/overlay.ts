@@ -18,7 +18,7 @@ export interface Marker {
   p: V3;
   label: string;
   color: string;
-  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox";
+  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox" | "stash" | "cave" | "haven";
   clampEdge: boolean;
   progress?: number;
   maxDist?: number;
@@ -501,6 +501,16 @@ export class Overlay {
         break;
       case "mailbox":
         c.rect(x - 6.5, y - 4.5, 13, 9); c.moveTo(x - 6.5, y - 4.5); c.lineTo(x, y + 1); c.lineTo(x + 6.5, y - 4.5); c.stroke();
+        break;
+      case "haven":
+        c.moveTo(x, y - 7); c.quadraticCurveTo(x + 7, y, x + 4, y + 5); c.lineTo(x - 4, y + 5); c.quadraticCurveTo(x - 7, y, x, y - 7); c.fill();
+        break;
+      case "stash":
+        c.moveTo(x, y - 6); c.lineTo(x + 1.8, y - 1.8); c.lineTo(x + 6, y); c.lineTo(x + 1.8, y + 1.8); c.lineTo(x, y + 6); c.lineTo(x - 1.8, y + 1.8); c.lineTo(x - 6, y); c.lineTo(x - 1.8, y - 1.8); c.closePath(); c.fill();
+        break;
+      case "cave":
+        c.moveTo(x - 6, y + 6); c.lineTo(x - 6, y - 1); c.arc(x, y - 1, 6, Math.PI, 0); c.lineTo(x + 6, y + 6); c.closePath(); c.stroke();
+        c.beginPath(); c.moveTo(x - 2.6, y + 1); c.lineTo(x, y + 4.4); c.lineTo(x + 2.6, y + 1); c.stroke();
         break;
       case "mate":
         break;
