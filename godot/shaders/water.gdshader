@@ -31,4 +31,13 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(n * (FRONT_FACING ? 1.0 : -1.0), 0.0)).xyz);
 	ROUGHNESS = mix(0.05, 0.7, foam);
 	SPECULAR = 0.6;
+	ALPHA = 1.0;
+	// Из-под воды поверхность лишь подкрашивает то, что за ней: иначе всё над головой чернеет.
+	if (!FRONT_FACING) {
+		ALBEDO = vec3(0.0);
+		EMISSION = shoal * (0.12 + caustic * 0.5);
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
+		ALPHA = 0.22 + caustic * 0.3;
+	}
 }

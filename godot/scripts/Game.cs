@@ -885,31 +885,13 @@ public partial class Game : Node3D
             return worst + world.Props.Count(p => p.Model != "lamp" && Fast(p.X - x + 2, p.Z - z + 3) < 7) * 0.5;
         }
         var spots = world.Props.Where(p => p.Model == "lamp" && Fast(p.X - world.Spawn.X, p.Z - world.Spawn.Z) > 20).OrderBy(p => Rough(p.X + 5, p.Z + 6)).Take(6).ToArray();
-        var lamp = spots[Array.IndexOf(new[] { "revolver", "smg", "shotgun", "match", "reload", "aim" }, name.StartsWith("match") ? "match" : name) is var spot and >= 0 ? spot : 3];
+        var lamp = spots[Array.IndexOf(new[] { "revolver", "smg", "shotgun", "match", "reload", "aim" }, name == "tide" ? "shotgun" : name.StartsWith("match") ? "match" : name) is var spot and >= 0 ? spot : 3];
         var arena = name is "boss";
         var at = arena ? world.Arena + new V3(20, 0, 6) : new V3(lamp.X + 5, 0, lamp.Z + 6);
         at.Y = world.GroundAt(at.X, at.Z, 200, 400);
         var to = arena ? world.Arena : new V3(lamp.X - 2, 0, lamp.Z - 3);
         Body.Place(at, Math.Atan2(to.X - at.X, to.Z - at.Z));
-        if (name == "tide")
-        {
-            Sim.Flood();
-            // Берег, с которого впереди видно много воды.
-            double Wet(double x, double z, double a) { var n = 0; for (var d = 5; d < 45; d += 3) if (world.GroundAt(x + Math.Sin(a) * d, z + Math.Cos(a) * d, 200, 400) is var h && h < world.TideY - 0.4 && h > -50) n++; return n; }
-            var best = -1.0;
-            foreach (var p in world.Props)
-            {
-                var h = world.GroundAt(p.X + 4, p.Z + 4, 200, 400);
-                if (h < world.TideY + 0.2 || h > world.TideY + 2) continue;
-                for (var a = 0.0; a < 6.2; a += 0.4)
-                {
-                    if (Wet(p.X + 4, p.Z + 4, a) is var w && w <= best) continue;
-                    best = w;
-                    Body.Place(new(p.X + 4, h, p.Z + 4), a);
-                }
-            }
-            at = Body.P;
-        }
+        if (name == "tide") Sim.Flood();
         var f = new V3(Math.Sin(Body.Yaw), 0, Math.Cos(Body.Yaw));
         if (arena)
         {
@@ -920,7 +902,7 @@ public partial class Game : Node3D
         }
         else
         {
-            var kinds = name switch { { } mm when mm.StartsWith("match") => new[] { "crab" }, "smg" => ["shade", "shade", "moth"], "shotgun" => ["shade", "jelly", "jelly"], "reload" => ["moth"], "tide" => [], _ => ["shade", "crab"] };
+            var kinds = name switch { { } mm when mm.StartsWith("match") => new[] { "crab" }, "smg" => ["shade", "shade", "moth"], "shotgun" => ["shade", "jelly", "jelly"], "reload" => ["moth"], "tide" => ["shade", "jelly", "jelly"], _ => ["shade", "crab"] };
             for (var i = 0; i < kinds.Length; i++)
             {
                 var d = name.StartsWith("match") ? 3.4 : 6 + i * 1.5;

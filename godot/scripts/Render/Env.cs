@@ -131,12 +131,13 @@ public partial class Env : Node3D
         flower = new ShaderMaterial { Shader = Assets.Shade("flower") };
         flower.SetShaderParameter("reach", (float)reach);
 
-        dome = new ShaderMaterial { Shader = Assets.Shade("skydome") };
+        // Небо и облака рисуются раньше всего прозрачного, иначе они легли бы поверх воды.
+        dome = new ShaderMaterial { Shader = Assets.Shade("skydome"), RenderPriority = -2 };
         foreach (var (k, v) in new[] { ("top", b.SkyTop), ("mid", b.SkyMid), ("low", b.SkyLow), ("fog_c", b.Fog), ("aur", b.Aurora) }) dome.SetShaderParameter(k, Lin(v));
         dome.SetShaderParameter("sun", SunDir);
         domeMesh = new MeshInstance3D { Mesh = new SphereMesh { Radius = 600, Height = 1200, RadialSegments = 32, Rings = 16 }, MaterialOverride = dome, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, ExtraCullMargin = 9000 };
         AddChild(domeMesh);
-        var clouds = new ShaderMaterial { Shader = Assets.Shade("clouds") };
+        var clouds = new ShaderMaterial { Shader = Assets.Shade("clouds"), RenderPriority = -1 };
         clouds.SetShaderParameter("a", Lin(b.Fog));
         clouds.SetShaderParameter("b", Lin(b.SkyLow));
         cloudMesh = new MeshInstance3D { Mesh = new PlaneMesh { Size = new(1180, 1180) }, MaterialOverride = clouds, Position = new(0, (float)World.AbyssY, 0), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
