@@ -11,7 +11,7 @@ import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } f
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
 import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
-import { QUEST_INFO, type Letter } from "./data/story";
+import { DAWNS, QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
@@ -833,6 +833,7 @@ export class Game {
     }
     if (win) {
       p.stats.wins++;
+      p.dawn = Math.min(DAWNS.length + 1, p.dawn + 1);
       p.stats.bestTime = p.stats.bestTime ? Math.min(p.stats.bestTime, r?.time ?? 0) : (r?.time ?? 0);
       p.maxDifficulty = Math.max(p.maxDifficulty, Math.min(DIFFICULTIES.length, this.difficulty + 2));
     }
@@ -869,7 +870,8 @@ export class Game {
     this.vm.root.visible = false;
     this.audio.setMusic(r.win ? "victory" : "defeat");
     this.voice.say(r.win ? "win" : "lose");
-    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, names } });
+    if (r.win && this.profile.dawn === DAWNS.length) this.voice.say("coda");
+    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, dawn: this.profile.dawn, names } });
     this.refreshKeepers();
   }
 

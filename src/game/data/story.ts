@@ -19,7 +19,7 @@ export const QUEST_INFO: Record<Quest, { name: string; todo: string; reward: str
 };
 export type Moment =
   | "run" | "arrive" | "power" | "beacon" | "beacons" | "boss" | "bossDown" | "mateDown" | "lowHp"
-  | "quest" | "ack" | "questDone" | "questFail" | "letter" | "calm" | "pick" | "win" | "lose";
+  | "quest" | "ack" | "questDone" | "questFail" | "letter" | "calm" | "pick" | "win" | "coda" | "lose";
 
 /** An exchange. The voice of its line number `i` is `voice/<id>_<i>.mp3`. */
 export interface Scene {
@@ -28,6 +28,10 @@ export interface Scene {
   /** Island number, 0 to 2; without it the scene fits any island. */
   island?: number;
   quest?: Quest;
+  /** Dawns seen so far: the scene belongs to this chapter alone. For a victory it is the dawn just won. */
+  dawn?: number;
+  /** Only after so many letters were found. */
+  letters?: number;
   /** Only for a player of this class. */
   cls?: ClassId;
   /** Only when both of them ride in the crew. */
@@ -35,12 +39,14 @@ export interface Scene {
   lines: readonly (readonly [Speaker, string])[];
 }
 
-const S = (id: string, on: Moment, at: Pick<Scene, "island" | "quest" | "cls" | "duo">, ...lines: Scene["lines"]): Scene => ({ id, on, ...at, lines });
+const S = (id: string, on: Moment, at: Pick<Scene, "island" | "quest" | "cls" | "duo" | "dawn" | "letters">, ...lines: Scene["lines"]): Scene => ({ id, on, ...at, lines });
 
 /**
  * Who they are. Vera drives the tram and looks for her father. The gunner made fireworks for a fair that never opened.
  * The runner was the postman who did not deliver Horn's letters. The stoker worked at the boilers beside Horn.
  * The stargazer kept the star's timetable and missed the crack.
+ * The plot moves by dawns: every victory knocks twenty rivets out of the lid, and the seventh brings it down, see DAWNS.
+ * Vera has always known that her father closed the star. What she does not know is why he never asked, and where he is.
  * Within one moment the earlier scenes come first, one per run; then they repeat at random.
  */
 export const SCENES: readonly Scene[] = [
@@ -200,8 +206,8 @@ export const SCENES: readonly Scene[] = [
   S("boss1_r", "boss", { island: 1, cls: "runner" }, ["vera", "Звонарь. Следите за кругами от колокола!"], ["runner", "Через звук прыгать ещё не пробовал. Пробую."]),
   S("boss1_s", "boss", { island: 1, cls: "stoker" }, ["stoker", "Звонарь. Мы с ним двадцать смен отстояли."], ["vera", "Он тебя узнает?"], ["stoker", "Нет. Давай я его домой отпущу."]),
   S("boss1_z", "boss", { island: 1, cls: "stargazer" }, ["vera", "Звонарь. Он бьёт не вовремя!"], ["stargazer", "На полсекунды позже такта. Пользуйтесь."]),
-  S("boss2_g", "boss", { island: 2, cls: "gunner" }, ["vera", "Это оно. Подождите. Заклёпки. Это сделал отец."], ["gunner", "Мастер, прости. Я аккуратно."], ["star", "Не аккуратно. Громко."]),
-  S("boss2_r", "boss", { island: 2, cls: "runner" }, ["vera", "Заклёпки. Я знаю эти заклёпки. Это сделал отец!"], ["runner", "Он писал тебе об этом. Письма были у меня."], ["vera", "Потом. Сначала крышка!"]),
+  S("boss2_g", "boss", { island: 2, cls: "gunner" }, ["vera", "Это оно. Подождите. Оно дышит, как отец, когда ему не спится."], ["gunner", "Мастер, прости. Я аккуратно."], ["star", "Не аккуратно. Громко."]),
+  S("boss2_r", "boss", { island: 2, cls: "runner" }, ["vera", "Смотрите, оно прикрывает её рукой. Так отец прикрывал чертежи!"], ["runner", "Он писал тебе об этом. Письма были у меня."], ["vera", "Потом. Сначала крышка!"]),
   S("boss2_s", "boss", { island: 2, cls: "stoker" }, ["vera", "Это сделал отец. И ты."], ["stoker", "Сто сорок заклёпок. Каждую помню."], ["vera", "Тогда вынимай."], ["stoker", "За тем и приехал."]),
   S("boss2_z", "boss", { island: 2, cls: "stargazer" }, ["star", "Он накрыл меня, чтобы я не сгорела. Я сплю, и мне снится Тишь."], ["stargazer", "Вы проспали двадцать лет, госпожа."], ["star", "Так разбуди."]),
 
@@ -364,7 +370,11 @@ export const SCENES: readonly Scene[] = [
     ["vera", "Она просыпается. Папа, ты видишь? Она просыпается!"],
     ["gunner", "Лучший фейерверк в моей жизни. И ведь не мой."],
     ["star", "Немного твой."]),
-  S("win_r", "win", { cls: "runner" },
+  S("win_r0", "win", { cls: "runner" },
+    ["vera", "Утро. Настоящее утро!"],
+    ["runner", "Успели. Я успел. Запиши время."],
+    ["star", "Иди медленно. Сегодня можно."]),
+  S("win_r", "win", { cls: "runner", letters: 9 },
     ["vera", "Утро. Настоящее утро!"],
     ["runner", "Письма доставлены. Все девять."],
     ["star", "Иди медленно. Сегодня можно."]),
@@ -376,11 +386,122 @@ export const SCENES: readonly Scene[] = [
     ["stargazer", "Шесть сорок две. Рассвет. По расписанию."],
     ["vera", "Опоздал на двадцать лет."],
     ["stargazer", "Впервые в жизни мне всё равно."]),
+  // Chapters. The first dawn and those after the finale have the scenes above.
+  S("run_d2", "run", { dawn: 2 },
+    ["star", "Вы опять едете ко мне?"],
+    ["vera", "Опять. Чайник взяли."],
+    ["star", "Я постараюсь не спать до чая."]),
+  S("run_d3", "run", { dawn: 3 },
+    ["vera", "Слышите, в трубах? Три коротких."],
+    ["star", "Он стучит, когда вы трогаетесь."],
+    ["vera", "Тогда посигналю в ответ. Держитесь."]),
+  S("run_d4", "run", { dawn: 4 },
+    ["vera", "У нас новый пассажир. С дверцей. Билета нет, угля тоже."],
+    ["star", "Он поёт?"],
+    ["vera", "С самого отправления."]),
+  S("run_d5", "run", { dawn: 5 },
+    ["vera", "Везём письмо. Адресат: Вастро, небо, квартиры нет."],
+    ["star", "Мне давно не писали взрослые."]),
+  S("run_d6", "run", { dawn: 6 },
+    ["horn", "Сиденья ты перетянула?"],
+    ["vera", "Сама."],
+    ["horn", "Вижу. Криво."],
+    ["vera", "Папа! Держись за поручень."]),
+  S("boss_d6s", "boss", { island: 2, dawn: 6, cls: "stoker" },
+    ["stoker", "Мастер. Ваш молоток. Унёс по ошибке."],
+    ["horn", "А я двадцать лет под верстаком ищу."],
+    ["vera", "Потом! Держите его, папа будет бить!"]),
+  S("boss_d6", "boss", { island: 2, dawn: 6 },
+    ["vera", "Двадцать заклёпок. Папа, твои."],
+    ["horn", "Оно меня узнало."],
+    ["vera", "Ещё бы. Оно из тебя сделано."],
+    ["horn", "Держите его крепче. Я буду бить."]),
+  S("win_d2", "win", { dawn: 2 },
+    ["vera", "Не засыпает! Ставьте чайник, скорее!"],
+    ["star", "А где маленькая?"],
+    ["vera", "Я здесь. Я выросла."],
+    ["star", "Нет. Маленькая."]),
+  S("win_d3", "win", { dawn: 3 },
+    ["star", "Внизу стучат. Три коротких."],
+    ["vera", "Это трубы остывают."],
+    ["star", "Каждую ночь. Три коротких."],
+    ["vera", "Так звонят с нулевого: «я на линии». Меня папа научил."]),
+  S("win_d4", "win", { dawn: 4 },
+    ["star", "Тише. Кто это поёт?"],
+    ["vera", "Печка. На лапах. Долго объяснять."],
+    ["star", "Она знает последнюю строчку."],
+    ["vera", "И что?"],
+    ["star", "Я пела её только маленькой."]),
+  S("win_d5", "win", { dawn: 5 },
+    ["vera", "Полдень скоро, а она не спит!"],
+    ["star", "Я держусь. Он тоже не спит."],
+    ["vera", "Кто?"],
+    ["star", "Тот, кто меня укрыл. Он смотрит на твой трамвай."]),
+  S("win_d6", "win", { dawn: 6 },
+    ["horn", "Верочка. Прикрой дверь, пар уходит."],
+    ["vera", "Папа."],
+    ["vera", "Ты ел?"],
+    ["horn", "Вчера. Кажется."],
+    ["vera", "Хорошо. А теперь я буду кричать."]),
+  S("win_d7", "win", { dawn: 7 },
+    ["horn", "Сто сорок. Всё."],
+    ["vera", "Почему она не горит?"],
+    ["star", "Искры нет. Она у тебя в фонаре."],
+    ["horn", "Верочка, без неё погаснет трамвай. И все, кого ты разбудила."],
+    ["vera", "Знаю. Но сначала я её спрошу. Ты вот не спросил."],
+    ["vera", "Можешь спать сто лет. Или гореть одиннадцать. Я за тебя решать не буду."],
+    ["star", "А сколько надо, чтобы маленькая выросла?"],
+    ["vera", "Мне было восемь. Одиннадцати как раз хватило бы."],
+    ["star", "Тогда открой фонарь."]),
+  S("coda_g", "coda", { cls: "gunner" },
+    ["gunner", "Двадцать лет в сумке лежал. Отсырел, наверное."],
+    ["star", "Нет."],
+    ["gunner", "Ярмарка открыта! Слышите? Открыта!"]),
+  S("coda_r", "coda", { cls: "runner" },
+    ["runner", "Вам письмо. Десятое. Распишитесь."],
+    ["star", "Ты пришёл шагом."],
+    ["runner", "Сегодня никто не опаздывает."]),
+  S("coda_s", "coda", { cls: "stoker" },
+    ["horn", "Сколько заклёпок помнишь?"],
+    ["stoker", "Ни одной."],
+    ["horn", "И я."],
+    ["stoker", "Выспимся."]),
+  S("coda_z", "coda", { cls: "stargazer" },
+    ["stargazer", "Шесть сорок две."],
+    ["vera", "Ты плачешь?"],
+    ["stargazer", "Линза грязная."]),
+
   S("lose_g", "lose", { cls: "gunner" }, ["vera", "Всех подобрала. Все живы. Едем обратно."], ["gunner", "Это была разведка."], ["vera", "Конечно."], ["gunner", "Громкая разведка."]),
   S("lose_r", "lose", { cls: "runner" }, ["runner", "Давай ещё раз. Прямо сейчас."], ["vera", "Дай мотору остыть. И себе."]),
   S("lose_s", "lose", { cls: "stoker" }, ["vera", "Ты как?"], ["stoker", "Погас. Разожгут. Не впервой."], ["star", "Я подожду. Я умею."]),
   S("lose_z", "lose", { cls: "stargazer" }, ["stargazer", "Теперь я знаю, где ошибка."], ["vera", "Где?"], ["stargazer", "Мы ушли слишком рано. Надо вернуться."]),
 ];
+
+/** Rivets in the lid, and how many of them one victory knocks out. */
+export const RIVETS = 140;
+export const RIVETS_PER_DAWN = 20;
+export interface Dawn {
+  title: string;
+  /** What the end screen says; it stays readable among the stories. */
+  text: string;
+  /** Shown instead of the text until everybody has spoken, so that it gives nothing away. */
+  before?: string;
+}
+/** One chapter for every victory, the finale last. */
+export const DAWNS: readonly Dawn[] = [
+  { title: "Одно утро", text: "Вастро открыла глаза. Свет дошёл до самой воды, на островах скрипнули ставни. Потом она зевнула и уснула снова: крышка ещё держится." },
+  { title: "Кофе", text: "Второе утро длиннее первого. Вера успела поставить чайник, а звезда успела спросить о чём-то сквозь сон." },
+  { title: "Чей это пар", text: "При свете видно то, чего не видно ночью: над террасами идёт пар. Котлы кто-то топит." },
+  { title: "Колыбельная", text: "Звезда проснулась сама и слушает. Внизу, у трамвая, поёт маленькая печка с карандашной надписью на дверце." },
+  { title: "Вторая кружка", text: "Утро почти дотянулось до полудня. На подножке трамвая остались следы: ушли недавно и ступали тяжело, как фарфор." },
+  { title: "Нижняя котельная", text: "Свет упал в открытую дверь под террасами. За ней стоит человек, белый по самые плечи, с лопатой угля в руках." },
+  { title: "Утро", before: "Мастер Горн бьёт в последний раз. Крышка трескается от края до края.", text: "Крышка упала. Вера открыла фонарь, и искра ушла домой. Трамвай погас, а люди нет: белое на лицах треснуло, под ним тёплая кожа. Мастер Горн снял варежку и согнул пальцы. Впереди одиннадцать лет утра. Маленькой звезде как раз хватит, чтобы вырасти." },
+];
+/** Written to the star and not to Vera, so nobody opens it before the finale. */
+export const TENTH = {
+  title: "Письмо десятое. Не Вере",
+  text: "Вастро, здравствуйте. Это я вас закрыл. Я чинил лампы и решил, что вы лампа. В тот вечер от вас откололся уголёк. Я подобрал его, сделал ему печку и лапы и носил греться к котлам. А он запел. Лампы не поют. Простите меня. Вы не перегорали. Вы ждали маленькую. Она цела, ест за троих и боится темноты, как моя Вера. Я их обеих оставил одних. Больше не буду. Горн.",
+};
 
 export interface Letter {
   id: string;

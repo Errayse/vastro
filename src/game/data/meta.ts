@@ -45,6 +45,8 @@ export interface Profile {
   letters: string[];
   /** Conversations finished in the camps. */
   talks: string[];
+  /** Dawns of the plot: one for every victory, 7 is the finale, 8 is any after it. */
+  dawn: number;
   /** How the last run ended, so that Vera has something to say about it. */
   last: { win: boolean; stage: number } | null;
   /** Brass parts for the workbench, and everything made of them. */
@@ -69,7 +71,7 @@ export const defaultProfile = (): Profile => ({
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
   settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
-  heard: [], letters: [], talks: [], last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
+  heard: [], letters: [], talks: [], dawn: 0, last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;
@@ -116,6 +118,8 @@ export function loadProfile(): Profile {
     return {
       ...base, ...p, cls, xp, passives,
       upgrades: old.upgrades, embers: (Number(p.embers) || 0) + old.embers, refund: (Number(p.refund) || 0) + old.embers,
+      // The plot is younger than the victories: old winners go on from the third dawn, where the new chapters begin.
+      dawn: p.dawn ?? Math.min(3, Number(p.stats?.wins) || 0),
       kits: p.kits ?? inherited(cls, loadout),
       stats: { ...base.stats, ...p.stats },
       settings: { ...base.settings, ...p.settings },

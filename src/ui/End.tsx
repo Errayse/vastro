@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from "react";
 import { formatTime } from "@/game/core/util";
+import { DAWNS, RIVETS, RIVETS_PER_DAWN } from "@/game/data/story";
 import { DIFFICULTIES, levelFromXp, PLAYER_COLORS } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
@@ -6,15 +8,33 @@ import { Speech } from "./Hud";
 import { Face, hex } from "./art";
 import { Ember, Part } from "./icons";
 
+/** True once the talk is over, or when nobody began to speak. */
+function useSaid(speaking: boolean) {
+  const [said, setSaid] = useState(false);
+  const began = useRef(false);
+  useEffect(() => {
+    if (speaking) {
+      began.current = true;
+      return;
+    }
+    const t = setTimeout(() => setSaid(true), began.current ? 2000 : 8000);
+    return () => clearTimeout(t);
+  }, [speaking]);
+  return said;
+}
+
 export function End({ game, s }: { game: Game; s: UiState }) {
   const e = s.end;
+  const said = useSaid(!!s.line);
   if (!e) return null;
+  const dawn = e.win ? DAWNS[e.dawn - 1] : undefined;
   const co = !!s.lobby?.code;
   return (
     <div className={`end ${e.win ? "end-win" : "end-lose"}`}>
       <section>
-        <h1>{e.win ? "Рассвет" : "Фонари погасли"}</h1>
-        <p className="lead">{e.win ? "Крышка сорвана, и Вастро проснулась. Она проживёт недолго для звезды, зато светит по-настоящему. На островах скрипят ставни: кто-то возвращается домой." : "Тишь сомкнулась, но маяки помнят тепло. Трамвай уйдёт снова."}</p>
+        <h1>{e.win ? dawn?.title ?? "Рассвет" : "Фонари погасли"}</h1>
+        <p className="lead">{e.win ? (said ? undefined : dawn?.before) ?? dawn?.text ?? "Дурной сон кончился. Вастро проснулась, Кроха светит ей с крыши трамвая." : "Тишь сомкнулась, но маяки помнят тепло. Трамвай уйдёт снова."}</p>
+        {dawn && <p className="rivets">Рассвет {e.dawn} из {DAWNS.length}<span>{e.dawn < DAWNS.length ? `Заклёпок в крышке: ${RIVETS - e.dawn * RIVETS_PER_DAWN}` : "Крышки больше нет"}</span></p>}
         <div className="plate gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.parts > 0 && <><Part /><b>+{e.parts}</b><span>деталей</span></>}{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}. Дерево ждёт в мастерской</em>}</div>
         <dl className="stats">
           <div><dt>Время</dt><dd>{formatTime(e.time)}</dd></div>
