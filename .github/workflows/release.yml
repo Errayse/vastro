@@ -1,0 +1,53 @@
+name: Release
+
+# Publishes the Windows app when a new version number reaches main.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Look for a release of this version
+        id: version
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$tag" <<< "$tags"; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        if: steps.version.outputs.new == 'true'
+        with:
+          node-version: 22
+      - if: steps.version.outputs.new == 'true'
+        run: npm ci
+      - if: steps.version.outputs.new == 'true'
+        run: npm run pc:dist
+      - name: Play the packaged game
+        if: steps.version.outputs.new == 'true'
+        run: node desktop/smoke.mjs desktop/dist/release/win-unpacked/Vastro.exe
+        timeout-minutes: 15
+      - name: Publish the installer and the portable build
+        if: steps.version.outputs.new == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh release create "$TAG" desktop/dist/release/Vastro-*.exe --target "$GITHUB_SHA" --title "Вастро ${TAG#v}" --generate-notes

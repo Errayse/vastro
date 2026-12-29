@@ -19,6 +19,8 @@ npm run pc:client && npm run pc   # запустить здесь
 npm run pc:dist                   # установщик и portable-версия в desktop/dist/release
 ```
 
+Готовые сборки лежат в [релизах](https://github.com/Errayse/vastro/releases/latest). Новый релиз выходит сам, когда в `main` попадает новый номер версии из `package.json`.
+
 Без `DATABASE_URL` сервер комнат хранит данные во встроенной PGlite, с ней использует Postgres.
 
 ## Управление
