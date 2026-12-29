@@ -4,6 +4,9 @@
 
 Everything is taken from public/audio, so the film speaks and plays with the voices and the score of the game.
 public/video/intro.webm is the clean film for the game; `--promo` adds a 1920x1080 mp4 with the words in the picture.
+
+Vera's takes in scripts/film/voice are synthetic: Supertonic 3 (OpenRAIL-M, sale is allowed, listeners have to be told
+that the voice is generated; the settings screen says so), voice 0, language ru, 24 steps, speed 0.86 to 0.98.
 """
 import argparse
 import json
@@ -22,8 +25,8 @@ FPS = 24
 MANIFEST = json.loads((AUDIO / "manifest.json").read_text())
 
 
-def load(name):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(AUDIO / f"{name}.mp3"), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
+def load(name, folder=AUDIO):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(folder / f"{name}.mp3"), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
     x = np.frombuffer(raw, "<f4").reshape(-1, 2).astype(float)
     m = MANIFEST.get(name)
     # Loops carry a guard band on both sides; music has to start on its first beat.
@@ -81,8 +84,8 @@ class Mix:
         env[-a:] = np.linspace(1, 0, a)
         self.add("sfx", x * env[:, None], at, gain)
 
-    def say(self, name, at, gain=1.0, wet=0.0):
-        x = load(f"voice/{name}")
+    def say(self, name, at, gain=1.0, wet=0.0, folder=AUDIO / "voice"):
+        x = load(name, folder)
         x = x / (np.sqrt(np.mean(x[np.abs(x).max(1) > .02] ** 2)) + 1e-9) * .18
         self.add("voice", room(x, wet=wet) if wet else x, at, gain)
 
@@ -115,7 +118,7 @@ def rain(seconds):
     return (x + drops) * env[:, None]
 
 
-def score(shots):
+def score(shots, words):
     at = {s["id"]: s["start"] for s in shots}
     end = shots[-1]["start"] + shots[-1]["dur"]
     m = Mix(end)
@@ -137,7 +140,7 @@ def score(shots):
     m.music("music_calm_3", at["lamp"] + 5.6, at["foundry"] - .25, .6, start=8, fade_in=1.6, fade_out=.25)
     m.hit("letter", at["sum"] + 3.9, .5)
     # The hammer keeps the bar, and the same music goes on to the fair.
-    for i in range(10):
+    for i in range(12):
         t = at["foundry"] + i * bar / 2
         m.hit("forge_hit", t, .95 if i % 2 == 0 else .7, 1 if i % 2 == 0 else 1.08, .25)
     m.bed("flame_loop", at["foundry"], at["fair"], .3, .3)
@@ -180,6 +183,10 @@ def score(shots):
     m.music("music_victory", wake - 2.4, end, 1.45, fade_in=.01)
     m.hit("beacon_done", wake - .05, .6)
     m.say("beacon_g2_1", at["finale"] + 2.2, 1.2, .5)
+    # Vera tells the story close to the ear, with a little of the room around her.
+    for line in words:
+        for t, take in line.get("voice", []):
+            m.say(take, t, 1.15, .06, ROOT / "scripts/film/voice")
     return m.master()
 
 
@@ -190,7 +197,8 @@ def main():
     p.add_argument("--sound-only", action="store_true")
     a = p.parse_args()
     shots = json.loads((a.frames / "shots.json").read_text())
-    x = score(shots)
+    words = json.loads((a.frames / "captions.json").read_text())
+    x = score(shots, words)
     raw, wav = a.frames / "raw.wav", a.frames / "sound.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", str(raw)], input=x.astype("<f4").tobytes(), check=True)
     # One gain for the whole film and a limiter for the peaks: the hush has to stay quieter than the fight.
@@ -214,14 +222,8 @@ def main():
            "-cpu-used", "2", "-color_range", "tv", "-c:a", "libopus", "-b:a", "112k", "-shortest", "-map_metadata", "-1", str(out)]
     jobs.append(vp9)
     if a.promo:
-        words = json.loads((a.frames / "captions.json").read_text())
-        inputs, chain, last = [], f"[0:v]{fades},pad=1920:1080:0:(oh-ih)/2:black[v]", "v"
-        for i, c in enumerate(words):
-            inputs += ["-loop", "1", "-t", str(c["to"] - c["from"]), "-r", str(FPS), "-i", str(a.frames / f"captions/{i}.png")]
-            chain += (f";[{i + 2}:v]fade=t=in:st=0:d=0.3:alpha=1,fade=t=out:st={c['to'] - c['from'] - .3:.2f}:d=0.3:alpha=1,setpts=PTS+{c['from']}/TB[c{i}]"
-                      f";[{last}][c{i}]overlay=0:948:eof_action=pass[w{i}]")
-            last = f"w{i}"
-        jobs.append(["ffmpeg", "-v", "error", "-y", *source, *inputs, "-filter_complex", chain + f";[{last}]format=yuv420p[out]", "-map", "[out]", "-map", "1:a", "-r", str(FPS), "-c:v", "libx264", "-crf", "17",
+        chain = f"[0:v]{fades},pad=1920:1080:0:(oh-ih)/2:black[v];[v][2:v]overlay=0:948,format=yuv420p[out]"
+        jobs.append(["ffmpeg", "-v", "error", "-y", *source, "-r", str(FPS), "-i", str(a.frames / "captions/%05d.png"), "-filter_complex", chain, "-map", "[out]", "-map", "1:a", "-r", str(FPS), "-c:v", "libx264", "-crf", "17",
                      "-preset", "medium", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-t", str(end), str(a.promo)])
     for p in [subprocess.Popen(j) for j in jobs]:
         assert p.wait() == 0, "ffmpeg failed"

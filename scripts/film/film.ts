@@ -1,6 +1,7 @@
 import { clamp01, lerp, smoothstep } from "@/game/core/util";
 import { INTRO } from "@/game/data/intro";
 import { SPEAKERS } from "@/game/story";
+import { DustText } from "@/ui/dust";
 import { FINALE, SHOTS, type Glow, type Look, type Shot } from "./shots";
 import logoUrl from "../../public/ui/title/logo.webp?url&no-inline";
 import cyrillic from "@fontsource/yeseva-one/files/yeseva-one-cyrillic-400-normal.woff2?url";
@@ -296,5 +297,19 @@ async function shoot(n: number) {
   for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode(...b.subarray(k, k + 0x8000));
   return btoa(s);
 }
+const strip = Object.assign(document.createElement("canvas"), { width: 1920, height: 132 });
+let spoken: { from: number; dust: DustText } | undefined;
+/** The words over one frame of the promo cut, in the same star dust as in the game. */
+function caption(n: number) {
+  const now = n / FPS;
+  const g = strip.getContext("2d")!;
+  g.clearRect(0, 0, strip.width, strip.height);
+  const line = INTRO.find((c) => now >= c.from && now < c.to);
+  if (line) {
+    if (spoken?.from !== line.from) spoken = { from: line.from, dust: new DustText({ width: strip.width, height: strip.height, size: 40, font: "Title, TitleLatin" }, line.text, line.who && SPEAKERS[line.who]) };
+    spoken.dust.draw(g, now - line.from, line.to - now);
+  }
+  return strip.toDataURL("image/png").split(",")[1];
+}
 const list = SHOTS.map((s, i) => ({ id: s.id, start: starts[i], dur: s.dur }));
-Object.assign(window, { film: { shoot, list, frames: Math.round(sum * FPS), captions: INTRO.map((c) => ({ ...c, name: c.who && SPEAKERS[c.who] })) } });
+Object.assign(window, { film: { shoot, list, frames: Math.round(sum * FPS), caption, captions: INTRO } });

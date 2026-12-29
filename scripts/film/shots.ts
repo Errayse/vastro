@@ -59,15 +59,15 @@ export const SHOTS: readonly Shot[] = [
     x: lerp(0.52, 0.58, soft(k)), y: 0.52, w: lerp(0.98, 0.8, soft(k)), px: lerp(-1, 1, k), light: smoothstep(0.2, 2.6, t) * 0.95, dust: 0.25,
     glows: [{ at: [0.58, 0.75], r: 0.16, gain: 0.25 + 0.12 * Math.sin(t * 2.1) }],
   }) },
-  { id: "day", dur: 11, cross: 0.9, art: "day", look: (t, k) => ({
+  { id: "day", dur: 13, cross: 0.9, art: "day", look: (t, k) => ({
     x: 0.5, y: lerp(0.622, 0.378, soft(clamp01(k * 1.08))), w: lerp(0.97, 1, k), px: lerp(-0.7, 0.7, k), py: lerp(1, -1, k), light: 1.02, embers: 0.25,
     glows: [{ at: [0.5, 0.26], r: 0.24, add: warm(0.13 + 0.03 * Math.sin(t * 1.6)) }],
   }) },
-  { id: "bright", dur: 8, cross: 0.8, art: "bright", look: (t, k) => ({
+  { id: "bright", dur: 10, cross: 0.8, art: "bright", look: (t, k) => ({
     x: lerp(0.42, 0.56, soft(k)), y: lerp(0.64, 0.46, soft(k)), w: lerp(0.8, 0.86, k), px: lerp(-1.4, 1.4, k), light: 1 + 0.16 * ease(k), white: 0.05 * ease(k),
     glows: [{ at: [0.495, 0.176], r: 0.3, add: [0.1 + 0.26 * k, 0.1 + 0.25 * k, 0.1 + 0.22 * k] }],
   }) },
-  { id: "lamp", dur: 8, cross: 0.5, art: "lamp", second: "dark", look: (t, k) => {
+  { id: "lamp", dur: 8.8, cross: 0.5, art: "lamp", second: "dark", look: (t, k) => {
     const flare = smoothstep(2, 5, t) * (t < 5.2 ? 1 : 0);
     const out = t >= 5.2 ? 1 - blow(t - 5.2, 3.5) : 0;
     const shake = flare * (0.5 + 0.5 * Math.sin(t * 47) * Math.sin(t * 31));
@@ -75,11 +75,11 @@ export const SHOTS: readonly Shot[] = [
       glows: [{ at: [0.632, 0.654], r: 0.2, add: warm((0.1 + 0.5 * shake) * (1 - out)) }, { at: [0.365, 0.376], r: 0.14, add: warm(0.05 + 0.1 * out) }] };
   } },
   // The camera ends on the palm over the sheet: the lid will cover the star with the same gesture.
-  { id: "sum", dur: 6.5, cross: 0.7, art: "sum", look: (t, k) => ({
+  { id: "sum", dur: 7, cross: 0.7, art: "sum", look: (t, k) => ({
     x: lerp(0.48, 0.56, ease(k)), y: lerp(0.5, 0.7, ease(k)), w: lerp(0.95, 0.6, ease(k)), px: lerp(1.2, -1, k), light: 0.95, flicker: 0.7, dust: 0.2,
     glows: [{ at: [0.388, 0.672], r: 0.22, add: warm(0.08 + 0.03 * Math.sin(t * 7) * Math.sin(t * 3.1)) }],
   }) },
-  { id: "foundry", dur: BAR * 5, cross: 0, art: "foundry", look: (t, k) => {
+  { id: "foundry", dur: BAR * 6, cross: 0, art: "foundry", look: (t, k) => {
     const hit = blow(t % (BAR / 2), 7);
     return { x: lerp(0.62, 0.5, soft(k)), y: lerp(0.56, 0.42, soft(k)), w: lerp(0.62, 0.99, soft(k)), px: lerp(1.2, -1.2, k), py: lerp(-0.4, 0.8, k) + hit * 0.25, light: 0.96, flicker: 1, embers: 0.9, rain: 0.25,
       glows: [{ at: [0.735, 0.573], r: 0.16, add: warm(0.75 * hit) }, { at: [0.36, 0.7], r: 0.2, add: warm(0.1 + 0.05 * Math.sin(t * 5)) }] };
@@ -102,7 +102,7 @@ export const SHOTS: readonly Shot[] = [
   { id: "still", dur: 5, cross: 0, art: "fair", second: "still", look: (t, k) => ({
     x: lerp(0.56, 0.6, k), y: 0.5, w: lerp(0.86, 0.74, soft(k)), px: lerp(0.4, 1.4, k), second: smoothstep(0.5, 1.7, t), light: 1 + 0.25 * blow(t, 1.5), white: blow(t, 1.9), dust: smoothstep(1, 2.4, t),
   }) },
-  { id: "hush", dur: 8.2, cross: 1.1, art: "hush", look: (t, k) => ({
+  { id: "hush", dur: 9, cross: 1.1, art: "hush", look: (t, k) => ({
     x: lerp(0.5, 0.56, soft(k)), y: lerp(0.4, 0.47, soft(k)), w: lerp(1, 0.72, soft(k)), px: lerp(-1.4, 1.4, k), light: lerp(1, 0.72, smoothstep(3, 8, t)), mist: 0.9, rain: 0.15, embers: 0.2,
     glows: [{ at: [0.585, 0.457], r: 0.2, gain: lerp(0.25, -0.5, smoothstep(2.5, 7.9, t)) + 0.14 * Math.sin(t * 11) * Math.sin(t * 4.3), add: warm(0.1 * (1 - k)) }],
   }) },

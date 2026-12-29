@@ -92,6 +92,9 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .intro-leaving { opacity: 0; pointer-events: none; }
 .intro-gate { position: absolute; inset: 0; display: grid; align-content: end; justify-items: center; padding-bottom: 12vh; background: linear-gradient(0deg, rgb(8 11 26 / 0.7), transparent 40%); }
 .intro-line { position: absolute; inset: auto 0 0; height: max(6.6rem, calc((100vh - 42.5vw) / 2)); display: grid; place-content: center; padding: 0 clamp(1.2rem, 12vw, 11rem); text-align: center; font: 400 clamp(1.15rem, 2.1vw, 2.1rem)/1.2 var(--display); text-shadow: 0 0 0.5rem #000, 0 0.1rem 0.3rem #000; pointer-events: none; }
+/* The words are drawn out of star dust; the paragraph itself stays for screen readers and for those who asked for less motion. */
+.intro-dust { position: absolute; inset: auto 0 0; width: 100%; height: max(6.6rem, calc((100vh - 42.5vw) / 2)); pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) { .intro-line { opacity: 0; } }
 .intro-line span { animation: intro-line 0.35s both; } .intro-line b { display: block; font-weight: 400; font-size: 0.68em; color: var(--amber); }
 @keyframes intro-line { from { opacity: 0; } }
 .intro-skip { position: absolute; right: 2rem; bottom: 1.6rem; display: flex; align-items: center; gap: 0.6rem; color: var(--soft); opacity: 0.75; } .intro-skip:hover, .intro-skip:focus-visible { opacity: 1; color: #fff; }
@@ -225,7 +228,7 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .web-total { display: grid; gap: 0.15rem; } .web-total div { display: flex; justify-content: space-between; } .web-total dd { font-weight: 600; font-variant-numeric: tabular-nums; }
 .plans { display: grid; gap: 0.3rem; } .plan { display: grid; grid-template-columns: 2.6rem 1fr; gap: 0.7rem; align-items: center; text-align: left; padding: 0.25rem 0.4rem; border-radius: 0.5rem; } .plan:hover { background: rgb(255 220 160 / 0.1); } .plan .art, .root .art { width: 2.6rem; height: 2.6rem; border-radius: 50%; } .plan span, .root span { display: grid; } .plan small, .root small { color: var(--soft); }
 .roots { display: grid; gap: 0.5rem; } .root { display: grid; grid-template-columns: 2.6rem 1fr auto; gap: 0.7rem; align-items: center; } .root b { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; } .root em { color: var(--mint); font-style: normal; }
-.settings { display: grid; gap: 0.9rem; width: 100%; }
+.settings { display: grid; gap: 0.9rem; width: 100%; } .settings-note { color: var(--soft); font-size: 0.92rem; }
 .settings label:not(.check), .settings .row { display: grid; grid-template-columns: 13rem 1fr 3.6rem; align-items: center; gap: 1rem; }
 .settings .seg { grid-column: 2 / -1; justify-self: start; }
 

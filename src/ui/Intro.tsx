@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { INTRO, INTRO_FILM } from "@/game/data/intro";
 import type { Game } from "@/game/game";
 import { SPEAKERS } from "@/game/story";
+import { DustText } from "./dust";
 import { Logo } from "./Logo";
 
 /** Matches the fade in globals.css. */
@@ -12,6 +13,8 @@ export function Intro({ game }: { game: Game }) {
   const film = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<"starting" | "waiting" | "playing" | "leaving">("starting");
   const [time, setTime] = useState(0);
+  const words = useRef<HTMLParagraphElement>(null);
+  const dust = useRef<HTMLCanvasElement>(null);
 
   const leave = useCallback(() => setState("leaving"), []);
   const start = useCallback(() => {
@@ -52,6 +55,38 @@ export function Intro({ game }: { game: Game }) {
     return () => window.removeEventListener("keydown", key);
   }, [state, start, leave]);
 
+  useEffect(() => {
+    const c = dust.current;
+    const g = c?.getContext("2d");
+    if (state !== "playing" || !c || !g || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let frame = 0;
+    let drawn: DustText | undefined;
+    let key = "";
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      const now = film.current?.currentTime ?? 0;
+      const line = INTRO.find((l) => now >= l.from && now < l.to);
+      if (!line || !words.current) {
+        if (key) g.clearRect(0, 0, c.width, c.height);
+        key = "";
+        return;
+      }
+      const k = Math.min(devicePixelRatio, 2);
+      const width = Math.round(c.clientWidth * k);
+      const height = Math.round(c.clientHeight * k);
+      const next = `${line.from} ${width} ${height}`;
+      if (next !== key) {
+        key = next;
+        if (c.width !== width || c.height !== height) Object.assign(c, { width, height });
+        const css = getComputedStyle(words.current);
+        drawn = new DustText({ width, height, size: Number.parseFloat(css.fontSize) * k, font: css.fontFamily }, line.text, line.who && SPEAKERS[line.who]);
+      }
+      drawn?.draw(g, now - line.from, line.to - now);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [state]);
+
   const line = state === "playing" ? INTRO.find((c) => time >= c.from && time < c.to) : undefined;
   return (
     <section className={`intro intro-${state}`} aria-label="Вступление">
@@ -62,7 +97,8 @@ export function Intro({ game }: { game: Game }) {
           <button className="primary go" autoFocus onClick={start}>Начать</button>
         </div>
       )}
-      <p className="intro-line" aria-live="polite">{line && <span key={line.from}>{line.who && <b>{SPEAKERS[line.who]}</b>}{line.text}</span>}</p>
+      <canvas ref={dust} className="intro-dust" aria-hidden />
+      <p ref={words} className="intro-line" aria-live="polite">{line && <span key={line.from}>{line.who && <b>{SPEAKERS[line.who]}</b>}{line.text}</span>}</p>
       {state !== "leaving" && <button className="intro-skip" onClick={leave}>Пропустить <kbd>Esc</kbd></button>}
     </section>
   );

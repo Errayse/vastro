@@ -14,6 +14,8 @@ const { values } = parseArgs({
 });
 const [width, height] = values.size.split("x").map(Number);
 const folder = path.join(values.out, values.at ? "stills" : "frames");
+/** The words of the promo cut; the game writes them itself, over the clean film. */
+const strips = path.join(values.out, values.at ? "stills" : "captions");
 const dist = path.join(values.out, "dist");
 process.env.FILM_DIST = dist;
 await mkdir(values.out, { recursive: true });
@@ -50,8 +52,10 @@ async function worker(first) {
       await writeFile(path.join(values.out, "shots.json"), JSON.stringify(list));
       await writeFile(path.join(values.out, "captions.json"), JSON.stringify(captions));
       queue = all ?? Array.from({ length: frames }, (_, i) => i);
-      if (!all) await rm(folder, { recursive: true, force: true });
-      await mkdir(folder, { recursive: true });
+      for (const dir of [folder, strips]) {
+        if (!all) await rm(dir, { recursive: true, force: true });
+        await mkdir(dir, { recursive: true });
+      }
       console.log(`${queue.length} frames`);
     }
     while (!queue) await new Promise((r) => setTimeout(r, 100));
@@ -59,29 +63,13 @@ async function worker(first) {
     for (let run = queue.splice(0, 12); run.length; run = queue.splice(0, 12)) for (const n of run) {
       const jpeg = await page.evaluate((i) => window.film.shoot(i), n);
       await writeFile(path.join(folder, `${String(n).padStart(5, "0")}.jpg`), Buffer.from(jpeg, "base64"));
+      const words = await page.evaluate((i) => window.film.caption(i), n);
+      await writeFile(path.join(strips, `${String(n).padStart(5, "0")}.png`), Buffer.from(words, "base64"));
     }
   } finally {
     await browser.close();
   }
 }
 
-/** The words as pictures for the promo cut; the game writes them itself, over the clean film. */
-async function captions() {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
-  const page = await browser.newPage({ viewport: { width: 1920, height: 132 } });
-  const list = JSON.parse(await readFile(path.join(values.out, "captions.json"), "utf8"));
-  const face = async (name, set) => `@font-face { font-family: "${name}"; src: url(data:font/woff2;base64,${(await readFile(new URL(`../../node_modules/@fontsource/yeseva-one/files/yeseva-one-${set}-400-normal.woff2`, import.meta.url))).toString("base64")}); }`;
-  const css = `${await face("Title", "cyrillic")} ${await face("TitleLatin", "latin")}
-    body { margin: 0; height: 132px; display: grid; place-content: center; text-align: center; font: 40px/1.2 Title, TitleLatin; color: #f4ecde; } small { font-size: 26px; color: #ffb45c; }`;
-  await mkdir(path.join(values.out, "captions"), { recursive: true });
-  for (const [i, c] of list.entries()) {
-    await page.setContent(`<style>${css}</style>${c.name ? `<small>${c.name}</small>` : ""}<span>${c.text}</span>`);
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: path.join(values.out, "captions", `${i}.png`), omitBackground: true });
-  }
-  await browser.close();
-}
-
 await Promise.all(Array.from({ length: Number(values.jobs) }, (_, i) => worker(i === 0)));
-await captions();
 server.close();
