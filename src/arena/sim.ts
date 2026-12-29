@@ -793,6 +793,7 @@ export class ArenaSim {
   private wave() {
     for (const team of [0, 1] as const) {
       const s = team === 0 ? 1 : -1;
+      const first = this.units.length;
       const room = () => this.units.filter((u) => u.side === team).length < SOLDIER_CAP;
       const base = this.map.lamps[team];
       for (let lane = 0; lane < 3; lane++) {
@@ -814,6 +815,14 @@ export class ArenaSim {
           u.dmg *= k;
           u.elite = w.level === 3;
         });
+      }
+      // One hero cannot stand on three roads, so his soldiers hold them better.
+      const k = 1 + HANDICAP.army * this.weak[team];
+      if (k === 1) continue;
+      for (const u of this.units.slice(first)) {
+        u.max *= k;
+        u.hp = u.max;
+        u.dmg *= k;
       }
     }
   }
@@ -1162,7 +1171,7 @@ export class ArenaSim {
       l.by = null;
       if (m.home !== null) return;
       const force = [0, 0];
-      for (const h of this.heroes) if (!h.dead && flat(h, m) < LAMP_R) force[h.side] += 1;
+      for (const h of this.heroes) if (!h.dead && flat(h, m) < LAMP_R) force[h.side] += 1 + HANDICAP.capture * this.weak[h.side];
       for (const u of this.units) if (u.side !== 2 && flat(u, m) < LAMP_R) force[u.side] += 0.22;
       if ((force[0] > 0) === (force[1] > 0)) return;
       const team: Team = force[0] > 0 ? 0 : 1;
