@@ -39,7 +39,8 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   col = mix(col, vec3(lum) * vec3(0.72, 0.9, 1.15), uSlow * 0.45);
   // A grain too fine to see keeps the sky from breaking into bands.
   col += (fract(sin(dot(uv + fract(time), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
-  outputColor = vec4(col, inputColor.a);
+  // Up to here opacity stood for mirrors; the page behind must not show through.
+  outputColor = vec4(col, 1.0);
 }`;
 
 class GradeEffect extends Effect {

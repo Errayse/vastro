@@ -324,11 +324,11 @@ export class Environment {
     const fine = this.q.detail && !!surfaces.uSurf.value;
     const m = this.track(new THREE.MeshStandardMaterial({ roughness: 0.95 }));
     const c = (n: number) => ({ value: new THREE.Color(n) });
-    const u = { gA: c(b.grassA), gB: c(b.grassB), dirt: c(b.dirt), rockA: c(b.rock), rockB: c(b.rockHi), vein: c(b.vein) };
+    const u = { gA: c(b.grassA), gB: c(b.grassB), dirt: c(b.dirt), rockA: c(b.rock), rockB: c(b.rockHi), vein: c(b.vein), inlay: c(b.inlay ?? 0), uWet: { value: !this.q.soft ? 0 : this.world.roof ? 0.9 : b.wet } };
     const spots = this.world.clearings.slice(0, 5).map((s) => new THREE.Vector3(s.x, s.z, s.r));
     // Where the tide comes the ground stays wet.
     const shore = this.world.rule === "tide" ? this.world.tideY : -999;
-    m.customProgramCacheKey = () => `ground${fine}${b.vein}`;
+    m.customProgramCacheKey = () => `ground${fine}${b.paving}${b.inlay}`;
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore }, uWorm: { value: new THREE.Color(b.mote).multiplyScalar(!this.world.roof ? 0 : this.deep ? 0.12 : 1) } });
       s.vertexShader = s.vertexShader
@@ -339,7 +339,7 @@ export class Environment {
           vec4 turf = texture(uSurf, vec3(vW.xz * 0.21, ${SURF.turf}.0));
           // The same turf again, turned and stretched, so that no square repeats.
           vec4 turf2 = texture(uSurf, vec3(mat2(0.8, 0.6, -0.6, 0.8) * vW.xz * 0.083, ${SURF.turf}.0));
-          vec4 slab = texture(uSurf, vec3(vW.xz * 0.17, ${SURF.path}.0));
+          vec4 slab = texture(uSurf, vec3(vW.xz * 0.17, ${SURF[b.paving]}.0));
           vec3 side = pow(abs(wn), vec3(4.0)); side /= side.x + side.y + side.z;
           float bend = (tn(vW.xz * 0.07) - 0.5) * 2.0;
           vec4 rx = texture(uSurf, vec3(vW.zy * 0.085 + bend * 0.1, ${SURF.rock}.0)), rz = texture(uSurf, vec3(vW.xy * 0.085 + bend * 0.1, ${SURF.rock}.0)), ry = texture(uSurf, vec3(vW.xz * 0.085, ${SURF.rock}.0));
@@ -348,7 +348,7 @@ export class Environment {
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
           ${fine ? SURF_PARS : ""}
-          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime, uShore; uniform vec3 uWorm; ${TERRAIN_FRAG} ${LAMP_PARS}
+          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, inlay, uSpots[5]; uniform float uWet; uniform vec4 uLit[3]; uniform float uTime, uShore; uniform vec3 uWorm; ${TERRAIN_FRAG} ${LAMP_PARS}
           vec3 meadow(vec2 p, vec3 a, vec3 b, float fine) { float big = tn(p * 0.045) * 0.6 + tn(p * 0.13) * 0.4; return mix(a, b, clamp(big * 0.95 + fine * 0.3 - 0.18, 0.0, 1.0)); }`)
         .replace("#include <color_fragment>", `
           vec3 wn = normalize(vWN);
@@ -380,15 +380,28 @@ export class Environment {
           vec3 tile = dirt * (0.62 + 0.4 * slab.w) * (0.74 + 0.32 * slab.z) * (0.82 + 0.34 * fine);
           // Moss in the joints, thicker here and there.
           tile = mix(tile, mix(gA, dirt, 0.35) * 0.75, (1.0 - smoothstep(0.1, 0.4, slab.w)) * (0.45 + 0.5 * smoothstep(0.35, 0.65, tn(vW.xz * 0.24))));
+          // Here and there the metal in the joints is still whole.
+          float joint = ${fine && b.inlay !== null ? "(1.0 - smoothstep(0.24, 0.42, slab.w)) * stones * smoothstep(0.25, 0.75, path) * smoothstep(0.34, 0.5, tn(vW.xz * 0.16 + 3.0))" : "0.0"};
+          tile = mix(tile, inlay, joint);
           vec3 flatC = mix(grass, tile, stones);
           diffuseColor.rgb = mix(rock, flatC, flatness);
           diffuseColor.rgb = mix(diffuseColor.rgb, rockB * 1.15, ringG * 0.55 * flatness * smoothstep(0.2, 0.5, slab.w));
           float wet = smoothstep(0.9, -0.3, vW.y - uShore + (fine - 0.5) * 1.2);
-          float pool = wet * flatness * smoothstep(0.5, 0.3, mix(turf.w, slab.w, stones));
-          diffuseColor.rgb *= mix(1.0, 0.55, wet);`)
+          float pool = wet * flatness * (1.0 - smoothstep(0.3, 0.5, mix(turf.w, slab.w, stones)));
+          // Water stands in the hollows of level ground: the higher it rises the fewer stones stick out.
+          float hollow = tn(vW.xz * 0.085 + 60.0) * 0.66 + tn(vW.xz * 0.23 + 8.0) * 0.34;
+          float level = smoothstep(0.72 - uWet * 0.24, 0.86 - uWet * 0.2, hollow) * smoothstep(0.955, 0.99, wn.y) * step(0.0, vWN.y) * step(0.01, uWet);
+          float puddle = smoothstep(-0.05, 0.05, level * 1.15 - mix(turf.w * 0.9 + 0.12, slab.w, stones)) * step(0.001, level) * flatness;
+          pool = max(pool, puddle);
+          wet = max(wet, smoothstep(0.0, 0.35, level) * 0.75 * flatness);
+          diffuseColor.rgb *= mix(1.0, 0.55, wet) * mix(1.0, 0.6, pool);`)
         .replace("#include <roughnessmap_fragment>", `
           float rough = mix(mix(0.72, 0.98, 1.0 - crag.z), mix(0.95, mix(0.96, 0.58, slab.w), stones), flatness);
-          float roughnessFactor = mix(mix(rough, rough * 0.5, wet), 0.08, pool);`)
+          float roughnessFactor = mix(mix(rough, rough * 0.5, wet), 0.06, pool);
+          roughnessFactor = mix(roughnessFactor, 0.3, joint * flatness * (1.0 - pool));`)
+        .replace("#include <metalnessmap_fragment>", "float metalnessFactor = joint * flatness * (1.0 - pool) * 0.9;")
+        // How much of the scene this point mirrors goes to the picture in place of its opacity; `SoftPass` reads it.
+        .replace("#include <dithering_fragment>", "#include <dithering_fragment>\ngl_FragColor.a = 1.0 - pool * 0.85 * (1.0 - fogF);")
         .replace("#include <normal_fragment_maps>", fine ? `
           {
             vec2 t = mix((turf.xy + turf2.xy - 1.0) * 0.9, (slab.xy - 0.5) * 1.5, stones) * (1.0 - pool);
@@ -401,7 +414,7 @@ export class Environment {
           {
             float shade = mix(mix(0.35, 1.0, smoothstep(0.1, 0.55, crag.z)), mix(0.55 + 0.45 * turf.z * 2.0, mix(0.6, 1.0, smoothstep(0.1, 0.5, slab.w)), stones), flatness);
             reflectedLight.indirectDiffuse *= min(shade, 1.0);
-            reflectedLight.indirectSpecular *= min(shade, 1.0);
+            reflectedLight.indirectSpecular *= mix(min(shade, 1.0), 1.0, pool);
           }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
           totalEmissiveRadiance += diffuseColor.rgb * lamplight(vW, vWN);
