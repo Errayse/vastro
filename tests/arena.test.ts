@@ -199,7 +199,13 @@ describe("the match", () => {
     sim.swing(a, false, [b.id]);
     expect(b.hp).toBe(full);
     expect(a.stunT).toBeCloseTo(PARRY.stun, 5);
+    // The answer is twice as hard, once, for a hero of any class.
+    b.guard = false;
+    const mine = a.hp;
+    sim.swing(b, false, [a.id]);
+    expect(mine - a.hp).toBeCloseTo(ARMS.match.dmg * 2, 0);
     a.stunT = 0;
+    b.guard = true;
     b.guardAt = sim.time - 1;
     a.swings = 1;
     sim.swing(a, false, [b.id]);
@@ -312,6 +318,14 @@ describe("the match", () => {
     expect(sim.sell(a, 0)).toBeNull();
     expect(a.sparks).toBeGreaterThan(0);
     for (const id of ITEM_IDS) expect(ITEMS[id].from?.every((q) => ITEMS[q].seller === 1) ?? true).toBe(true);
+  });
+
+  it("shows a purchase at once, even while the match stands still", () => {
+    const { sim, said, a } = stage();
+    a.sparks = 500;
+    said.length = 0;
+    sim.handle(0, { k: "buy", item: "oil" });
+    expect(said.map((o) => o.m)).toContainEqual(expect.objectContaining({ k: "hud", items: ["oil"] }));
   });
 
   it("opens a choice of two talents at four levels", () => {

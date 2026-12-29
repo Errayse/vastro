@@ -68,6 +68,8 @@ export interface Hero extends V3, Pained {
   landed: number;
   /** Seconds while the first blow after a dash is stronger. */
   rushT: number;
+  /** Time left to answer a parried blow with double force, for any hero. */
+  answerT: number;
   guard: boolean;
   /** Shots the host still allows and hits that arrows in flight may bring. */
   ammo: number;
@@ -236,7 +238,7 @@ export class ArenaSim {
     const h: Hero = {
       t: "hero", id: seat.slot, side: seat.team, seat, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, flags: HF.ground, epoch: 0, hp: 1, max: 1, shield: 0, dead: false, respawn: 0,
       level: 1, xp: 0, points: 1, sparks: SPARKS.start, ranks: { q: 0, e: 0, v: 0, w: 0 }, items: [], talents: [], mods: noMods(), itemCd: {}, cores: [], infuse: null,
-      cd: { q: 0, e: 0, v: 0 }, dashT: 0, swings: 2, step: 0, swungAt: -9, landed: 0, rushT: 0, guard: false, ammo: 1, bolts: 0, guardAt: -9, stamina: GUARD.full, steadyT: 0, rune: null, hornT: 0, flaskT: 0, heat: 0, heatT: 0, barrageT: 0, charged: 0, recall: 0, stride: 10, firm: { x: 0, z: 0 }, calm: 9, hurtBy: new Map(),
+      cd: { q: 0, e: 0, v: 0 }, dashT: 0, swings: 2, step: 0, swungAt: -9, landed: 0, rushT: 0, answerT: 0, guard: false, ammo: 1, bolts: 0, guardAt: -9, stamina: GUARD.full, steadyT: 0, rune: null, hornT: 0, flaskT: 0, heat: 0, heatT: 0, barrageT: 0, charged: 0, recall: 0, stride: 10, firm: { x: 0, z: 0 }, calm: 9, hurtBy: new Map(),
       score: { slot: seat.slot, kills: 0, deaths: 0, assists: 0, level: 1, siege: 0 }, trail: [], ...painless(),
     };
     h.max = this.maxHp(h);
@@ -381,18 +383,22 @@ export class ArenaSim {
         return;
       case "buy":
         no(this.buy(h, m.item));
+        this.report(h);
         return;
       case "sell":
         no(this.sell(h, m.i));
+        this.report(h);
         return;
       case "talent":
         this.learn(h, m.side);
+        this.report(h);
         return;
       case "use":
         no(this.use(h));
         return;
       case "rank":
         this.rank(h, m.key);
+        this.report(h);
         return;
       case "recall":
         if (!h.dead) h.recall = h.recall > 0 ? 0 : RECALL_TIME;
@@ -424,6 +430,7 @@ export class ArenaSim {
     const reach = (heavy ? def.heavy.range : def.range) * (1 + h.mods.reach) + 1.5;
     let base = def.dmg * (heavy ? def.heavy.mul : def.combo[h.step]);
     if (cls === "runner" && h.rushT > 0) base *= this.has(h, "runner", 0, 0) ? 3 : 2;
+    else if (h.answerT > 0) base *= 2;
     const crush = cls === "stoker" && third ? 1 : cls === "gunner" && heavy ? 0.5 : 0;
     const hit: Ent[] = [];
     for (const id of new Set(ids)) {
@@ -436,6 +443,7 @@ export class ArenaSim {
     }
     if (!hit.length) return;
     h.rushT = 0;
+    h.answerT = 0;
     h.landed++;
     for (const v of hit) {
       this.strike(h, v, base, crush);
@@ -950,6 +958,7 @@ export class ArenaSim {
       // The answer to a parried blow comes faster and harder.
       v.swings = 2;
       v.rushT = Math.max(v.rushT, 1);
+      v.answerT = 1;
       return 0;
     }
     v.stamina -= dmg * (GUARD.tire / (1 + v.mods.guard));
@@ -1179,8 +1188,12 @@ export class ArenaSim {
     }
     if ((this.hudT += dt) >= 0.2) {
       this.hudT = 0;
-      for (const h of this.heroes) if (h.seat.who === "human") this.emit(this.hud(h), h.id);
+      for (const h of this.heroes) this.report(h);
     }
+  }
+  /** Sends a player their own numbers. A purchase calls it at once: with bots the match stands still while the shop is open. */
+  private report(h: Hero) {
+    if (h.seat.who === "human") this.emit(this.hud(h), h.id);
   }
   /** Set when a new snapshot is due; whoever sends it clears the mark. */
   fresh = false;
@@ -1220,6 +1233,7 @@ export class ArenaSim {
     }
     h.dashT -= dt;
     h.rushT -= dt;
+    h.answerT -= dt;
     h.steadyT -= dt;
     h.hornT -= dt;
     for (const k in h.itemCd) h.itemCd[k as ItemId] = Math.max(0, (h.itemCd[k as ItemId] ?? 0) - dt);
