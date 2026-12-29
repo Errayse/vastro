@@ -1,10 +1,14 @@
 import * as THREE from "three";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
 import { CELL, type Islet, type Prop, type World } from "../world/world";
 import { staticMesh } from "./assets";
-import { shared, stylize } from "./materials";
+import { Air } from "./air";
+import { flower, pebble, tuft } from "./flora";
+import { LAMP_PARS, lampUniforms, shared, stuffOf, stylize, SURF_PARS } from "./materials";
 import { Sky } from "./sky";
+import { skyLight, SURF, surfaces } from "./surface";
 
 export interface Quality {
   grass: number;
@@ -13,11 +17,15 @@ export interface Quality {
   pixelRatio: number;
   bloom: boolean;
   smaa: boolean;
+  /** Fine relief of the ground and of things. */
+  detail: boolean;
+  /** Contact shadows and rays of the star: samples per pixel, 0 for none. */
+  soft: number;
 }
 export const QUALITY: Record<"low" | "medium" | "high", Quality> = {
-  low: { grass: 0.3, grassDist: 34, shadow: 0, pixelRatio: 0.8, bloom: true, smaa: false },
-  medium: { grass: 0.65, grassDist: 48, shadow: 1024, pixelRatio: 1, bloom: true, smaa: false },
-  high: { grass: 1, grassDist: 64, shadow: 2048, pixelRatio: 1.5, bloom: true, smaa: true },
+  low: { grass: 0.3, grassDist: 34, shadow: 0, pixelRatio: 0.8, bloom: true, smaa: false, detail: false, soft: 0 },
+  medium: { grass: 0.65, grassDist: 48, shadow: 1024, pixelRatio: 1, bloom: true, smaa: false, detail: true, soft: 6 },
+  high: { grass: 1, grassDist: 64, shadow: 2048, pixelRatio: 1.5, bloom: true, smaa: true, detail: true, soft: 12 },
 };
 
 /** What marks the place of an errand before anybody takes it. */
@@ -43,6 +51,11 @@ const GRASS = 20;
 /** Squares of grass sown in one frame while running. */
 const SOW = 2;
 
+/** Frees the instances of a square; their shapes and materials are shared. */
+const lift = (g: THREE.Group) => {
+  for (const m of g.children) if (m instanceof THREE.InstancedMesh) m.dispose();
+};
+
 /** Everything static on an island: ground, grass, props, sky, lights. */
 export class Environment {
   readonly group = new THREE.Group();
@@ -51,8 +64,10 @@ export class Environment {
   readonly beaconBeams: THREE.Mesh[] = [];
   readonly poiMeshes = new Map<number, THREE.Mesh>();
   /** Grass grows only around the player. A square without any is null. */
-  private readonly grass = new Map<number, { mesh: THREE.InstancedMesh | null; x: number; z: number }>();
+  private readonly grass = new Map<number, { mesh: THREE.Group | null; x: number; z: number }>();
   private blade!: { geometry: THREE.BufferGeometry; material: THREE.Material; patch: ReturnType<typeof makeNoise> };
+  private bloom!: { geometry: THREE.BufferGeometry; material: THREE.Material };
+  private stone!: { geometry: THREE.BufferGeometry; material: THREE.Material };
   private readonly ground: { mesh: THREE.Mesh; levels: (THREE.BufferGeometry | null)[]; x: number; z: number }[] = [];
   /** Things drawn between two distances from the player. */
   private readonly tiles: { mesh: THREE.InstancedMesh; x: number; z: number; from: number; to: number }[] = [];
@@ -61,8 +76,9 @@ export class Environment {
   private readonly pads: THREE.Mesh[] = [];
   private readonly gate: THREE.Mesh;
   private readonly disposables: { dispose(): void }[] = [];
-  private readonly motes: THREE.Points;
+  private readonly air: Air;
   private gateOpen = 0;
+  private readonly glow: THREE.WebGLRenderTarget | null;
 
   constructor(readonly world: World, scene: THREE.Scene, private readonly q: Quality) {
     const b = world.biome;
@@ -72,7 +88,15 @@ export class Environment {
     shared.uRim.value.set(b.hemiSky);
     for (const v of shared.uLit.value) v.set(0, -999, 0, 0);
 
-    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, 1.55));
+    shared.uMoss.value.set(b.grassA).lerp(new THREE.Color(b.grassB), 0.35);
+    shared.uDust.value.set(b.dirt);
+    shared.uKey.value.set(b.moon);
+    shared.uFill.value.set(b.hemiSky).lerp(new THREE.Color(b.fog), 0.5);
+    // What the star does not reach is lit by the whole sky at once.
+    this.glow = skyLight({ top: b.skyTop, mid: b.skyMid, low: b.skyLow, ground: b.hemiGround, star: b.moon, sun: shared.uSunDir.value });
+    scene.environment = this.glow?.texture ?? null;
+    scene.environmentIntensity = 0.9;
+    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, this.glow ? 0.95 : 1.7));
     this.sun = new THREE.DirectionalLight(b.moon, b.moonIntensity);
     if (q.shadow) {
       this.sun.castShadow = true;
@@ -84,7 +108,8 @@ export class Environment {
       c.far = 190;
       this.sun.shadow.bias = -0.0006;
       this.sun.shadow.normalBias = 0.05;
-      this.sun.shadow.intensity = 0.8;
+      this.sun.shadow.intensity = 0.86;
+      this.sun.shadow.radius = 2.4;
     }
     this.group.add(this.sun, this.sun.target);
 
@@ -95,7 +120,8 @@ export class Environment {
     this.buildIslets();
     this.buildPois();
     this.gate = this.buildGate();
-    this.motes = this.buildMotes();
+    this.air = new Air(world, q);
+    this.group.add(this.air.group);
     this.reveal(world.spawn.x, world.spawn.z, Infinity);
     scene.add(this.group);
   }
@@ -196,27 +222,53 @@ export class Environment {
 
   private groundMaterial() {
     const b = this.world.biome;
+    const fine = this.q.detail && !!surfaces.uSurf.value;
     const m = this.track(new THREE.MeshStandardMaterial({ roughness: 0.95 }));
     const c = (n: number) => ({ value: new THREE.Color(n) });
-    const u = { gA: c(b.grassA), gB: c(b.grassB), dirt: c(b.dirt), rockA: c(b.rock), rockB: c(b.rockHi) };
+    const u = { gA: c(b.grassA), gB: c(b.grassB), dirt: c(b.dirt), rockA: c(b.rock), rockB: c(b.rockHi), vein: c(b.vein) };
     const spots = this.world.clearings.slice(0, 5).map((s) => new THREE.Vector3(s.x, s.z, s.r));
+    // Where the tide comes the ground stays wet.
+    const shore = this.world.rule === "tide" ? this.world.tideY : -999;
+    m.customProgramCacheKey = () => `ground${fine}${b.vein}`;
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, u, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime });
+      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore } });
       s.vertexShader = s.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aTrail; varying float vTrail; varying vec3 vW; varying vec3 vWN;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTrail = aTrail; vW = (modelMatrix * vec4(position,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);");
+      // Without the fine textures the same mixture is made of plain noise.
+      const look = fine ? `
+          vec4 turf = texture(uSurf, vec3(vW.xz * 0.21, ${SURF.turf}.0));
+          // The same turf again, turned and stretched, so that no square repeats.
+          vec4 turf2 = texture(uSurf, vec3(mat2(0.8, 0.6, -0.6, 0.8) * vW.xz * 0.083, ${SURF.turf}.0));
+          vec4 slab = texture(uSurf, vec3(vW.xz * 0.17, ${SURF.path}.0));
+          vec3 side = pow(abs(wn), vec3(4.0)); side /= side.x + side.y + side.z;
+          float bend = (tn(vW.xz * 0.07) - 0.5) * 2.0;
+          vec4 rx = texture(uSurf, vec3(vW.zy * 0.085 + bend * 0.1, ${SURF.rock}.0)), rz = texture(uSurf, vec3(vW.xy * 0.085 + bend * 0.1, ${SURF.rock}.0)), ry = texture(uSurf, vec3(vW.xz * 0.085, ${SURF.rock}.0));
+          vec4 crag = rx * side.x + rz * side.z + ry * side.y;` : `
+          vec4 turf = vec4(0.5, 0.5, 0.5, fine), turf2 = turf, slab = vec4(0.5, 0.5, 0.5, 0.35 + fine * 0.5), crag = turf;`;
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
-          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime; ${TERRAIN_FRAG}`)
+          ${fine ? SURF_PARS : ""}
+          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime, uShore; ${TERRAIN_FRAG} ${LAMP_PARS}
+          vec3 meadow(vec2 p, vec3 a, vec3 b, float fine) { float big = tn(p * 0.045) * 0.6 + tn(p * 0.13) * 0.4; return mix(a, b, clamp(big * 0.95 + fine * 0.3 - 0.18, 0.0, 1.0)); }`)
         .replace("#include <color_fragment>", `
           vec3 wn = normalize(vWN);
-          float big = tn(vW.xz * 0.045) * 0.6 + tn(vW.xz * 0.13) * 0.4;
           float fine = tn(vW.xz * 1.7) * 0.5 + tn(vW.xz * 4.3) * 0.5;
-          vec3 grass = mix(gA, gB, clamp(big * 0.8 + fine * 0.28 - 0.1, 0.0, 1.0));
-          float layers = tn(vec2(vW.y * 1.3 + tn(vW.xz * 0.2) * 2.0, (vW.x + vW.z) * 0.12));
-          vec3 rock = mix(rockA, rockB, smoothstep(0.25, 0.85, layers) * 0.8 + fine * 0.15);
-          float flatness = smoothstep(0.72, 0.88, wn.y + (fine - 0.5) * 0.12);
-          float path = smoothstep(0.25, 0.75, vTrail + (fine - 0.5) * 0.35) * 0.85;
+          ${look}
+          vec3 grass = meadow(vW.xz, gA, gB, turf.w * 0.6 + turf2.w * 0.4);
+          grass *= 0.62 + 0.42 * turf.z + 0.34 * turf2.w;
+          // Bald patches where the soil shows.
+          float bald = smoothstep(0.56, 0.74, tn(vW.xz * 0.09 + 31.0) * 0.6 + tn(vW.xz * 0.37) * 0.25 + (1.0 - turf.w) * 0.25);
+          grass = mix(grass, dirt * (0.42 + 0.5 * turf.w), bald * 0.7);
+          // Layers of the cliff: every bed has a tone of its own, veins run between them.
+          float bed = vW.y * 0.42 + tn(vW.xz * 0.05) * 2.6;
+          float layers = tn(vec2(bed * 2.1, (vW.x + vW.z) * 0.03));
+          vec3 rock = mix(rockA, rockB, smoothstep(0.2, 0.9, layers * 0.7 + crag.w * 0.45));
+          rock *= 0.5 + 0.75 * crag.z;
+          float seam = smoothstep(0.052, 0.012, abs(fract(bed * 0.5) - 0.5)) * smoothstep(0.35, 0.7, tn(vW.xz * 0.21 + 5.0)) * smoothstep(0.75, 0.5, crag.z);
+          rock = mix(rock, vein, seam * 0.75);
+          float flatness = smoothstep(0.70, 0.86, wn.y + (turf.w - crag.w) * 0.16 + (fine - 0.5) * 0.06);
+          float path = smoothstep(0.2, 0.62, vTrail + (fine - 0.5) * 0.4);
           float ringG = 0.0;
           for (int i = 0; i < 5; i++) {
             float d = length(vW.xz - uSpots[i].xy);
@@ -224,12 +276,36 @@ export class Environment {
             path = max(path, smoothstep(r + 1.5, r - 3.0, d + (fine - 0.5) * 3.0));
             ringG = max(ringG, smoothstep(0.35, 0.05, abs(d - r * 0.93)) + smoothstep(0.22, 0.05, abs(d - r * 0.55)));
           }
-          vec3 tile = mix(dirt * 0.82, dirt * 1.12, fine);
-          grass = mix(grass, tile, path * 0.85);
-          diffuseColor.rgb = mix(rock, grass, flatness);
-          diffuseColor.rgb = mix(diffuseColor.rgb, rockB * 1.1, ringG * 0.45 * flatness);
-          diffuseColor.rgb *= 0.85 + 0.3 * tn(vW.xz * 0.5);`)
+          // The taller of the two wins where stones and turf meet, so stones stick out of the grass one by one.
+          float stones = smoothstep(-0.12, 0.12, slab.w - turf.w * 0.7 - 0.95 + path * 1.35);
+          vec3 tile = dirt * (0.62 + 0.4 * slab.w) * (0.74 + 0.32 * slab.z) * (0.82 + 0.34 * fine);
+          // Moss in the joints, thicker here and there.
+          tile = mix(tile, mix(gA, dirt, 0.35) * 0.75, (1.0 - smoothstep(0.1, 0.4, slab.w)) * (0.45 + 0.5 * smoothstep(0.35, 0.65, tn(vW.xz * 0.24))));
+          vec3 flatC = mix(grass, tile, stones);
+          diffuseColor.rgb = mix(rock, flatC, flatness);
+          diffuseColor.rgb = mix(diffuseColor.rgb, rockB * 1.15, ringG * 0.55 * flatness * smoothstep(0.2, 0.5, slab.w));
+          float wet = smoothstep(0.9, -0.3, vW.y - uShore + (fine - 0.5) * 1.2);
+          float pool = wet * flatness * smoothstep(0.5, 0.3, mix(turf.w, slab.w, stones));
+          diffuseColor.rgb *= mix(1.0, 0.55, wet);`)
+        .replace("#include <roughnessmap_fragment>", `
+          float rough = mix(mix(0.72, 0.98, 1.0 - crag.z), mix(0.95, mix(0.96, 0.58, slab.w), stones), flatness);
+          float roughnessFactor = mix(mix(rough, rough * 0.5, wet), 0.08, pool);`)
+        .replace("#include <normal_fragment_maps>", fine ? `
+          {
+            vec2 t = mix((turf.xy + turf2.xy - 1.0) * 0.9, (slab.xy - 0.5) * 1.5, stones) * (1.0 - pool);
+            vec3 up = vec3(wn.x + t.x, wn.y, wn.z + t.y);
+            vec2 a = (rx.xy - 0.5) * 2.0, b = (rz.xy - 0.5) * 2.0, c = (ry.xy - 0.5) * 2.0;
+            vec3 cliff = wn + vec3(0.0, a.y, a.x) * side.x + vec3(b.x, b.y, 0.0) * side.z + vec3(c.x, 0.0, c.y) * side.y;
+            normal = normalize((viewMatrix * vec4(normalize(mix(cliff, up, flatness)), 0.0)).xyz);
+          }` : "")
+        .replace("#include <aomap_fragment>", `
+          {
+            float shade = mix(mix(0.35, 1.0, smoothstep(0.1, 0.55, crag.z)), mix(0.55 + 0.45 * turf.z * 2.0, mix(0.6, 1.0, smoothstep(0.1, 0.5, slab.w)), stones), flatness);
+            reflectedLight.indirectDiffuse *= min(shade, 1.0);
+            reflectedLight.indirectSpecular *= min(shade, 1.0);
+          }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          totalEmissiveRadiance += diffuseColor.rgb * lamplight(vW, vWN);
           for (int i = 0; i < 3; i++) {
             float d = length(vW - uLit[i].xyz);
             totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.66, 0.32) * uLit[i].w * (1.15 * exp(-d * d / 1100.0) + 0.5 * exp(-d * d / 60.0));
@@ -241,36 +317,12 @@ export class Environment {
   private buildGrass() {
     const w = this.world;
     const b = w.biome;
-    const blade = this.track(new THREE.BufferGeometry());
-    // Five leaning blades per tuft, two triangles each.
-    const p: number[] = [];
-    const rng = makeRng(7);
-    for (let i = 0; i < 5; i++) {
-      const a = rng() * TAU;
-      const r = rng() * 0.26;
-      const h = 0.34 + rng() * 0.42;
-      const lean = 0.18 + rng() * 0.2;
-      const cx = Math.cos(a) * r;
-      const cz = Math.sin(a) * r;
-      const sx = Math.sin(a * 2.7) * 0.05;
-      const sz = Math.cos(a * 2.7) * 0.05;
-      const tx = cx + Math.cos(a) * lean;
-      const tz = cz + Math.sin(a) * lean;
-      const mx = (cx + tx) / 2 - Math.cos(a) * 0.04;
-      const mz = (cz + tz) / 2 - Math.sin(a) * 0.04;
-      p.push(cx - sx, 0, cz - sz, cx + sx, 0, cz + sz, mx + sx * 0.7, h * 0.6, mz + sz * 0.7);
-      p.push(cx - sx, 0, cz - sz, mx + sx * 0.7, h * 0.6, mz + sz * 0.7, mx - sx * 0.7, h * 0.6, mz - sz * 0.7);
-      p.push(mx - sx * 0.7, h * 0.6, mz - sz * 0.7, mx + sx * 0.7, h * 0.6, mz + sz * 0.7, tx, h, tz);
-    }
-    blade.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
-    const up = new Float32Array(p.length);
-    for (let i = 1; i < up.length; i += 3) up[i] = 1;
-    blade.setAttribute("normal", new THREE.BufferAttribute(up, 3));
+    const blade = this.track(tuft());
 
     const m = this.track(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }));
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, {
-        uTime: shared.uTime, uViewer: shared.uViewer, uLit: shared.uLit, uDist: { value: this.q.grassDist },
+        ...lampUniforms, uSunD: shared.uSunDir, uClock: shared.uTime, uTime: shared.uTime, uViewer: shared.uViewer, uLit: shared.uLit, uDist: { value: this.q.grassDist },
         gA: { value: new THREE.Color(b.grassA) }, gB: { value: new THREE.Color(b.grassB) }, tip: { value: new THREE.Color(b.tip) },
       });
       s.vertexShader = s.vertexShader
@@ -292,13 +344,26 @@ export class Environment {
           vH = hh; vGW = org;`);
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
-          uniform vec3 gA, gB, tip; uniform vec4 uLit[3]; varying float vH; varying vec3 vGW; ${TERRAIN_FRAG}`)
+          uniform vec3 gA, gB, tip, uSunD; uniform vec4 uLit[3]; varying float vH; varying vec3 vGW; ${TERRAIN_FRAG} ${LAMP_PARS}`)
+        // Both sides of a blade are lit alike, or half of the field would be black.
+        .replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;")
         .replace("#include <color_fragment>", `
           float big = tn(vGW.xz * 0.045) * 0.6 + tn(vGW.xz * 0.13) * 0.4;
-          vec3 gc = mix(gA, gB, clamp(big * 0.9 + 0.05, 0.0, 1.0));
-          diffuseColor.rgb = mix(gc * 0.8, mix(gc, tip, 0.45), smoothstep(0.05, 0.7, vH));`)
+          float own = fract(sin(dot(vGW.xz, vec2(12.9898, 78.233))) * 43758.5453);
+          vec3 gc = mix(gA, gB, clamp(big * 0.95 + (own - 0.5) * 0.3 + 0.02, 0.0, 1.0));
+          // Dark at the root, where neighbours shade it, and dry at the end.
+          diffuseColor.rgb = mix(gc * 0.5, mix(gc, tip, 0.2 + 0.35 * own), smoothstep(0.02, 0.6, vH));`)
+        .replace("#include <aomap_fragment>", `
+          reflectedLight.indirectDiffuse *= 0.35 + 0.65 * smoothstep(0.0, 0.4, vH);
+          #if NUM_DIR_LIGHTS > 0
+          {
+            // Against the star the blades shine through.
+            float behind = pow(saturate(dot(normalize(vViewPosition), -(viewMatrix * vec4(uSunD, 0.0)).xyz)), 4.0);
+            reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * behind * smoothstep(0.1, 0.6, vH) * 0.5;
+          }
+          #endif`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-          totalEmissiveRadiance += tip * smoothstep(0.45, 0.8, vH) * 0.16;
+          totalEmissiveRadiance += tip * smoothstep(0.4, 0.8, vH) * 0.035 + diffuseColor.rgb * lamplight(vGW, vec3(0.0, 1.0, 0.0)) * (0.4 + 0.6 * smoothstep(0.0, 0.4, vH));
           for (int i = 0; i < 3; i++) {
             float d = length(vGW - uLit[i].xyz);
             totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.36) * uLit[i].w * 1.1 * exp(-d * d / 1100.0);
@@ -306,10 +371,29 @@ export class Environment {
     };
 
     this.blade = { geometry: blade, material: m, patch: makeNoise(w.seed ^ 5) };
+    const petals = this.track(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true }));
+    petals.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, { uTime: shared.uTime, uClock: shared.uTime, uViewer: shared.uViewer, uDist: { value: this.q.grassDist } });
+      s.vertexShader = s.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float aGlow; varying float vGlow; uniform float uTime, uDist; uniform vec3 uViewer;")
+        .replace("#include <begin_vertex>", `
+          vGlow = aGlow;
+          vec3 org = instanceMatrix[3].xyz;
+          vec3 transformed = position * (1.0 - smoothstep(uDist * 0.6, uDist, distance(org.xz, uViewer.xz)));
+          transformed.x += sin(uTime * 1.7 + org.x * 0.7 + org.z * 0.4) * 0.12 * position.y;
+          transformed.z += cos(uTime * 1.3 + org.z * 0.7) * 0.12 * position.y;`);
+      s.fragmentShader = s.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vGlow; uniform float uTime;")
+        .replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;")
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow * 1.5;");
+    };
+    this.bloom = { geometry: this.track(flower(w.stage, b.grassB, b.bloom)), material: petals };
+    const stone = this.track(new THREE.MeshStandardMaterial({ color: new THREE.Color(b.rock).lerp(new THREE.Color(b.rockHi), 0.45) }));
+    this.stone = { geometry: this.track(pebble()), material: stylize(stone, { rim: 0.2, stuff: { grain: 1, moss: 0.7, gloss: 0.1 }, plain: !this.q.detail }) };
   }
 
   /** One square of grass, the same every time somebody comes back to it. */
-  private sow(cx: number, cz: number): THREE.InstancedMesh | null {
+  private sow(cx: number, cz: number): THREE.Group | null {
     const w = this.world;
     const per = Math.round(1500 * this.q.grass);
     const r = makeRng(w.seed ^ 99 ^ Math.imul(cx + 512, 73856093) ^ Math.imul(cz + 512, 19349663));
@@ -324,18 +408,43 @@ export class Environment {
       if (patch < -0.16 && r() < 0.75) continue;
       at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
     }
-    if (!at.length) return null;
-    const mesh = new THREE.InstancedMesh(this.blade.geometry, this.blade.material, at.length / 5);
-    const M = new THREE.Matrix4();
-    for (let i = 0; i < at.length; i += 5) {
-      const c = Math.cos(at[i + 4]) * 1.15;
-      const s = Math.sin(at[i + 4]) * 1.15;
-      mesh.setMatrixAt(i / 5, M.set(c, 0, s, at[i], 0, at[i + 3], 0, at[i + 1], -s, 0, c, at[i + 2], 0, 0, 0, 1));
+    // Flowers keep together in patches; stones lie anywhere, more of them by the roads.
+    const blooms: number[] = [];
+    const stones: number[] = [];
+    for (let i = 0; i < Math.round(70 * this.q.grass); i++) {
+      const x = (cx + r()) * GRASS;
+      const z = (cz + r()) * GRASS;
+      const pick = r();
+      const size = r();
+      const yaw = r() * TAU;
+      const h = w.height(x, z);
+      if (h < -3 || Math.abs(x) > w.half - 2 || Math.abs(z) > w.half - 2 || w.normal(x, z).y < 0.8) continue;
+      const road = w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)];
+      const patch = this.blade.patch.fbm(x * 0.07 + 40, z * 0.07 - 9, 2);
+      if (!w.isClear(x, z) && road < 0.3 && patch > 0.12 && pick < 0.75) blooms.push(x, h - 0.02, z, 0.8 + size * 0.6, yaw);
+      else if (road < 0.6 && pick > (road > 0.08 ? 0.5 : 0.82)) stones.push(x, h - 0.02, z, 0.05 + size ** 3 * 0.32, yaw);
     }
-    mesh.receiveShadow = this.q.shadow > 0;
-    mesh.computeBoundingSphere();
-    this.group.add(mesh);
-    return mesh;
+    if (!at.length && !blooms.length && !stones.length) return null;
+    const group = new THREE.Group();
+    const M = new THREE.Matrix4();
+    const lay = (list: number[], look: { geometry: THREE.BufferGeometry; material: THREE.Material }, wide: number) => {
+      if (!list.length) return;
+      const mesh = new THREE.InstancedMesh(look.geometry, look.material, list.length / 5);
+      for (let i = 0; i < list.length; i += 5) {
+        const s = wide || list[i + 3];
+        const cos = Math.cos(list[i + 4]) * s;
+        const sin = Math.sin(list[i + 4]) * s;
+        mesh.setMatrixAt(i / 5, M.set(cos, 0, sin, list[i], 0, list[i + 3], 0, list[i + 1], -sin, 0, cos, list[i + 2], 0, 0, 0, 1));
+      }
+      mesh.receiveShadow = this.q.shadow > 0;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    };
+    lay(at, this.blade, 1.15);
+    lay(blooms, this.bloom, 0);
+    lay(stones, this.stone, 0);
+    this.group.add(group);
+    return group;
   }
 
   /** Shows what can be seen from a point: fine ground, trees and grass near, simple ones far away. */
@@ -370,17 +479,17 @@ export class Environment {
       if (d < reach + GRASS * 2) continue;
       if (g.mesh) {
         this.group.remove(g.mesh);
-        g.mesh.dispose();
+        lift(g.mesh);
       }
       this.grass.delete(key);
     }
   }
 
-  private propMaterial(name: string, map: THREE.Texture | null) {
+  private propMaterial(name: string, map: THREE.Texture | null, far = false) {
     const tree = name.startsWith("tree");
     const m = this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.82, side: tree ? THREE.DoubleSide : THREE.FrontSide }));
     const glow = GLOW[name] ?? (tree ? 0.75 : 0.7);
-    return stylize(m, { glow, rim: 0.3, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
+    return stylize(m, { glow, rim: 0.3, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
   }
 
   private buildProps() {
@@ -459,12 +568,14 @@ export class Environment {
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(sums.flatMap((o) => [o[7], o[8]]), 2));
     geometry.setIndex(idx);
     full.dispose();
-    return { geometry, material: this.propMaterial(name, map) };
+    return { geometry, material: this.propMaterial(name, map, true) };
   }
 
   private isletGeometry(o: Islet) {
     const noise = makeNoise(o.seed);
-    const g = new THREE.CylinderGeometry(o.r, o.r * 0.12, o.r * 1.3, 18, 7);
+    const g = new THREE.CylinderGeometry(o.r, o.r * 0.1, o.r * 1.3, 44, 20);
+    g.deleteAttribute("uv");
+    g.deleteAttribute("normal");
     const p = g.getAttribute("position");
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i);
@@ -472,15 +583,21 @@ export class Environment {
       const z = p.getZ(i);
       const top = y > o.r * 0.64;
       const a = Math.atan2(z, x);
-      const k = 1 + noise.fbm(Math.cos(a) * 2 + y * 0.35, Math.sin(a) * 2, 3) * (top ? 0.12 : 0.55);
-      const bulge = top ? 1 : 1 + 0.25 * Math.sin(((y / (o.r * 1.3)) + 0.5) * Math.PI);
-      p.setXYZ(i, x * k * bulge, top ? o.r * 0.65 : y - Math.max(0, noise.noise(x, z)) * 0.8, z * k * bulge);
+      const [ax, az] = [Math.cos(a), Math.sin(a)];
+      // The rim keeps the outline people stand on; below it the rock is torn into ribs and shelves.
+      const rim = 1 + noise.fbm(ax * 2 + o.r * 0.23, az * 2, 3) * 0.12;
+      const low = 0.5 - y / (o.r * 1.3);
+      const shelf = Math.sin(low * 21 + noise.noise(ax * 1.5, az * 1.5) * 4) * 0.07;
+      const rib = (1 - Math.abs(noise.noise(ax * 3.1 + 7, az * 3.1 + low))) * 0.3 + noise.fbm(ax * 4 + low * 3, az * 4 - low * 2, 3) * 0.35;
+      const k = top ? rim : rim * (1 + 0.25 * Math.sin(low * Math.PI) + (shelf + rib - 0.12) * Math.min(1, low * 5));
+      const hang = top ? 0 : low * low * (noise.fbm(ax * 5 + 3, az * 5, 2) * 1.1 + 0.25) * o.r;
+      p.setXYZ(i, x * k, top ? o.r * 0.65 : y - hang, z * k);
     }
     g.translate(o.x, o.y - o.r * 0.65, o.z);
-    const flat = g.toNonIndexed();
-    flat.computeVertexNormals();
+    const whole = mergeVertices(g, 0.001);
+    whole.computeVertexNormals();
     g.dispose();
-    return flat;
+    return whole;
   }
 
   private buildIslets() {
@@ -488,6 +605,26 @@ export class Environment {
     for (const o of this.world.islets) {
       const mesh = new THREE.Mesh(this.track(this.isletGeometry(o)), mat);
       mesh.castShadow = mesh.receiveShadow = this.q.shadow > 0;
+      this.group.add(mesh);
+      this.turf(o);
+    }
+  }
+
+  /** Grass and flowers on a floating rock. */
+  private turf(o: Islet) {
+    const rng = makeRng(o.seed ^ 77);
+    const M = new THREE.Matrix4();
+    for (const [look, n] of [[this.blade, 4], [this.bloom, 0.22]] as const) {
+      const mesh = this.track(new THREE.InstancedMesh(look.geometry, look.material, Math.max(1, Math.round(o.r * o.r * n * this.q.grass))));
+      for (let i = 0; i < mesh.count; i++) {
+        const a = rng() * TAU;
+        const r = Math.sqrt(rng()) * o.r * 0.88;
+        const turn = rng() * TAU;
+        const s = range(rng, 0.7, 1.2);
+        mesh.setMatrixAt(i, M.makeRotationY(turn).scale(new THREE.Vector3(s, s, s)).setPosition(o.x + Math.cos(a) * r, o.y - 0.04, o.z + Math.sin(a) * r));
+      }
+      mesh.receiveShadow = this.q.shadow > 0;
+      mesh.computeBoundingSphere();
       this.group.add(mesh);
     }
   }
@@ -574,35 +711,6 @@ export class Environment {
     return mesh;
   }
 
-  private buildMotes() {
-    const air = this.world.biome.air;
-    const n = Math.round(air.density * (0.4 + 0.6 * this.q.grass));
-    const p = new Float32Array(n * 3);
-    for (let i = 0; i < p.length; i++) p[i] = Math.random();
-    const g = this.track(new THREE.BufferGeometry());
-    g.setAttribute("position", new THREE.BufferAttribute(p, 3));
-    const m = this.track(new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: shared.uTime, uCam: shared.uViewer, uC: { value: new THREE.Color(this.world.biome.mote) }, uAir: { value: new THREE.Vector3(air.x, air.y, air.size) } },
-      vertexShader: `uniform float uTime; uniform vec3 uCam, uAir; varying float vA;
-        void main(){ vec3 box = vec3(56.0, 22.0, 56.0);
-          vec3 q = position * box + vec3(sin(uTime * 0.3 + position.y * 40.0), 0.0, cos(uTime * 0.25 + position.x * 40.0)) * 1.4
-            + vec3(uAir.x, uAir.y, uAir.x * 0.4) * uTime * (0.55 + 0.9 * fract(position.x * 7.3 + position.z * 3.1));
-          vec3 w = uCam + mod(q - uCam, box) - box * 0.5;
-          vec4 mv = viewMatrix * vec4(w, 1.0);
-          float tw = 0.5 + 0.5 * sin(uTime * (1.0 + position.z * 2.0) + position.x * 60.0);
-          vA = tw * smoothstep(28.0, 12.0, length(mv.xyz)) * smoothstep(0.8, 3.0, -mv.z);
-          gl_PointSize = (26.0 + 34.0 * position.y) * uAir.z / max(-mv.z, 0.5) * 2.0;
-          gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform vec3 uC; varying float vA;
-        void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float a = pow(max(1.0 - d, 0.0), 2.5) * vA; gl_FragColor = vec4(uC * a, a); }`,
-    }));
-    const pts = new THREE.Points(g, m);
-    pts.frustumCulled = false;
-    this.group.add(pts);
-    return pts;
-  }
-
   setBeacon(i: number, progress: number, active: boolean) {
     const poi = this.world.pois.filter((p) => p.kind === "beacon")[i];
     if (!poi) return;
@@ -637,6 +745,7 @@ export class Environment {
     this.sky.update(cam, dt);
     shared.uViewer.value.copy(feet);
     this.reveal(cam.x, cam.z, SOW);
+    this.air.update(cam, dt);
     // Snap the shadow camera to texels so shadow edges do not crawl.
     const snap = 92 / Math.max(this.q.shadow, 1);
     const sx = Math.round(feet.x / snap) * snap;
@@ -651,8 +760,11 @@ export class Environment {
 
   dispose(scene: THREE.Scene) {
     scene.remove(this.group);
-    for (const g of this.grass.values()) g.mesh?.dispose();
+    for (const g of this.grass.values()) if (g.mesh) lift(g.mesh);
+    this.glow?.dispose();
+    scene.environment = null;
     this.sky.dispose();
+    this.air.dispose();
     this.sun.dispose();
     for (const d of this.disposables) d.dispose();
   }

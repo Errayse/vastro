@@ -9,7 +9,7 @@ import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
 import { model, staticMesh } from "./assets";
 import { disposeGun, dressGun, skinStyle } from "./dress";
 
-import { shared, stylize } from "./materials";
+import { shared, stuffOf, stylize } from "./materials";
 
 const SKINNED: readonly EnemyId[] = ["brute", "ringer", "duelist"];
 const CAP = 64;
@@ -58,7 +58,7 @@ export function makeRig(name: string, glow: number, scale: number, shadow: boole
   inner.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const base = o.material as THREE.MeshStandardMaterial;
-    o.material = stylize(new THREE.MeshStandardMaterial({ map: base.map, roughness: 0.7, color: tint }), { glow, rim: 0.7, fx: { uFx }, ...skinStyle(skin) });
+    o.material = stylize(new THREE.MeshStandardMaterial({ map: base.map, roughness: 0.7, color: tint }), { glow, rim: 0.7, fx: { uFx }, stuff: stuffOf(name), size: 0.35, ...skinStyle(skin) });
     o.castShadow = shadow;
     o.frustumCulled = false;
   });
@@ -120,7 +120,7 @@ export class Enemies {
       geometry.setAttribute("iFx", fx);
       geometry.setAttribute("iMove", move);
       const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.7, side: THREE.DoubleSide }), {
-        instanced: true, glow: ENEMIES[id].boss ? 1.6 : 1.9, rim: 0.9,
+        instanced: true, stuff: { ...stuffOf(id), moss: 0 }, size: 0.35, glow: ENEMIES[id].boss ? 1.6 : 1.9, rim: 0.9,
         flap: id === "moth" || id === "mothqueen" ? size.x / 2 : undefined, legs: id === "shade" ? size.y * 0.45 : id === "crab" ? size.y * 0.42 : id === "gunner" ? size.y * 0.5 : undefined,
       });
       const mesh = new THREE.InstancedMesh(geometry, mat, cap);
@@ -431,7 +431,7 @@ export class Enemies {
 
 export function weaponMesh(id: WeaponId, view: boolean, finish?: SkinId, gear?: GunGear): THREE.Mesh {
   const { geometry, map } = staticMesh(WEAPONS[id].model);
-  const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1 }), { glow: view ? 1.3 : 1, rim: view ? 0.22 : 0.4, ...skinStyle(finish) });
+  const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1 }), { glow: view ? 1.3 : 1, rim: view ? 0.22 : 0.4, stuff: stuffOf(WEAPONS[id].model), size: 0.12, ...skinStyle(finish) });
   const gun = new THREE.Mesh(geometry, mat);
   dressGun(gun, id, gear);
   return gun;

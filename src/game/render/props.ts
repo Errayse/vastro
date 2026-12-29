@@ -1,20 +1,20 @@
 import * as THREE from "three";
 import { staticMesh } from "./assets";
-import { stylize } from "./materials";
+import { stuffOf, stylize } from "./materials";
 
 /** Camp furniture: feet on the ground, front to +z, sizes in metres as they are in the files. */
 export type Furniture = "tent" | "campfire" | "bench" | "rack" | "mirror" | "seat" | "table" | "crates" | "map" | "gramophone";
 
 export function furniture(kind: Furniture, shadow: boolean): THREE.Mesh {
   const { geometry, map } = staticMesh(`camp_${kind}`);
-  const m = new THREE.Mesh(geometry, stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.8, side: kind === "tent" ? THREE.DoubleSide : THREE.FrontSide }), { glow: 1.1, rim: 0.3 }));
+  const m = new THREE.Mesh(geometry, stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.8, side: kind === "tent" ? THREE.DoubleSide : THREE.FrontSide }), { glow: 1.1, rim: 0.3, stuff: stuffOf(`camp_${kind}`), size: 0.5 }));
   m.castShadow = m.receiveShadow = shadow;
   return m;
 }
 
 /** A shape of one colour; the texture belongs to nobody, so it can simply be disposed. */
 export function plain(geometry: THREE.BufferGeometry, color: number, glow = 0): THREE.Mesh {
-  return new THREE.Mesh(geometry, stylize(new THREE.MeshStandardMaterial({ color, roughness: 0.75, emissive: color, emissiveIntensity: glow }), { glow: 0.4, rim: 0.3 }));
+  return new THREE.Mesh(geometry, stylize(new THREE.MeshStandardMaterial({ color, roughness: 0.75, emissive: color, emissiveIntensity: glow }), { glow: 0.4, rim: 0.3, stuff: { grain: 1, gloss: 0.15 }, size: 0.5 }));
 }
 
 /** The words of a wooden board. */

@@ -350,6 +350,7 @@ export class Game {
     this.domes = [];
     this.wells = [];
     this.env = new Environment(w, this.view.scene, QUALITY[this.profile.settings.quality]);
+    this.view.setAir(w.biome);
     this.chart = null;
     this.showMap(false);
     this.found.clear();
