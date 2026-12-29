@@ -119,7 +119,8 @@ export function campWorld(stage: number): World {
       const s = x * cos - z * sin;
       const f = x * sin + z * cos;
       heights[j * GRID + i] = land(s, f);
-      trail[j * GRID + i] = 1 - smoothstep(1.2, 3, Math.min(near(s, f, [0, -22], [0, 0]), near(s, f, [0, 0], [LINE.s, LINE.f]), near(s, f, [0, 0], [-8, 6]), near(s, f, [0, 0], [-11, -4])));
+      // The lane is trodden as wide as the shots fly, so no grass hides the targets.
+      trail[j * GRID + i] = 1 - smoothstep(1.2, 3, Math.min(near(s, f, [LINE.s, LINE.f + 2], [LINE.s, 60]) - 6.4, near(s, f, [0, -22], [0, 0]), near(s, f, [0, 0], [LINE.s, LINE.f]), near(s, f, [0, 0], [-8, 6]), near(s, f, [0, 0], [-11, -4])));
     }
   }
 
@@ -146,14 +147,14 @@ export function campWorld(stage: number): World {
   const spots: Spot[] = [
     { kind: "fire", ...put(0, 0), yaw: 0 },
     { kind: "bench", ...put(-8.4, 6.6), yaw: plan.turn + 2.2 },
-    { kind: "rack", ...put(17.5, 12), yaw: plan.turn - 1.9 },
+    { kind: "rack", ...put(14.8, 11.2), yaw: plan.turn - 1.9 },
     { kind: "mirror", ...put(-12, -4.2), yaw: plan.turn + 1.25 },
     { kind: "vera", ...put(-2.5, -3.6), yaw: plan.turn + 2.7 },
     { kind: "guest", ...put(3.6, 2.2), yaw: plan.turn - 2.5 },
   ];
   block(0, 0, 0.85, 0.45);
   block(-8.4, 6.6, 1.15, 1);
-  block(17.5, 12, 0.9, 1.7);
+  block(14.8, 11.2, 0.9, 1.7);
   block(-12, -4.2, 0.9, 0.35);
   block(-2.5, -3.6, 0.4, 1.8);
   block(3.6, 2.2, 0.45, 1.8);

@@ -1592,7 +1592,7 @@ export class Game {
     });
     this.post(real);
     this.overlay.draw(dt, cam, {
-      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen ? [] : this.markers(), chart: modal === "none" ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
+      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
       spread: combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
     });
     this.uiT -= real;

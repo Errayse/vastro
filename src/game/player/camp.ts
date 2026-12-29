@@ -73,7 +73,7 @@ export class CampView {
       const m = furniture(kind, shadow);
       const x = at.x + Math.cos(at.yaw) * side + Math.sin(at.yaw) * ahead;
       const z = at.z - Math.sin(at.yaw) * side + Math.cos(at.yaw) * ahead;
-      m.position.set(x, this.g.world.ground(x, z, at.y + 1.5, 0.4), z);
+      m.position.set(x, this.g.world.height(x, z), z);
       m.rotation.y = at.yaw + turn;
       m.scale.setScalar(scale);
       this.add(m);
