@@ -8,7 +8,7 @@ import { ELEMENT_COLOR, WEAPONS } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { SPEAKERS, type Said } from "@/game/story";
-import { Art, Face, Gun, hex as css, tone } from "./art";
+import { Art, Face, hex as css, tone } from "./art";
 import { Icon, Part, Spark } from "./icons";
 
 export function Hud({ game, s }: { game: Game; s: UiState }) {
@@ -29,8 +29,8 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
       {h && (
         <div className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
           <div className="hud-tl">
-            <div className="lvl" title="Уровень отряда"><b>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
-            <div className="sparks"><Spark />{h.sparks}<Part />{h.parts}</div>
+            <div className="lvl" title="Уровень отряда"><b><small>ур.</small>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
+            <div className="sparks"><Spark />{h.sparks}{h.phase === "camp" && <><Part />{h.parts}</>}</div>
             {h.picks > 0 && <div className="picks"><kbd>{key("perks")}</kbd> Осколки: {h.picks}</div>}
             <ul className="team">
               {h.team.map((t) => (
@@ -84,22 +84,23 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
             </div>
           )}
           <div className="hud-bl">
-            <Face who={h.skill.cls} className={h.hp / h.maxHp < 0.3 ? "low" : ""} />
-            <div className="vital"><div className="dashes">{Array.from({ length: h.maxDashes }, (_, i) => <i key={i} style={{ "--p": i < h.dashes ? 1 : i === h.dashes ? h.dashFill : 0 } as React.CSSProperties} />)}</div>
-            <div className="hp">
-              <b>{Math.ceil(h.hp)}</b>
+            <div className="vital">
+              <div className="vital-top">
+                <b>{Math.ceil(h.hp)}</b>
+                <div className="dashes">{Array.from({ length: h.maxDashes }, (_, i) => <i key={i} style={{ "--p": i < h.dashes ? 1 : i === h.dashes ? h.dashFill : 0 } as React.CSSProperties} />)}</div>
+              </div>
               <div className={h.hp / h.maxHp < 0.3 ? "bar low" : "bar"}>
-                <i style={{ transform: `scaleX(${Math.max(0, h.hp / h.maxHp)})` }} />
+                <i style={{ transform: `scaleX(${clamp01(h.hp / h.maxHp)})` }} />
                 <s className="head" style={{ left: `${clamp01(h.hp / h.maxHp) * 100}%` }} />
                 {(h.maxShield > 0 || h.shield > 0) && <u className={h.shield > h.maxShield + 1 ? "over" : ""} style={{ transform: `scaleX(${Math.min(1, h.shield / Math.max(h.maxShield, 1))})` }} />}
               </div>
-            </div></div>
+            </div>
           </div>
           <div className="hud-br">
             <div className="spells">
               <div className={h.skill.cd > 0 ? "spell skill" : "spell skill ready"} style={{ "--p": h.skill.cd / Math.max(h.skill.max, 0.01), "--a": h.skill.active, color: css(CLASSES[h.skill.cls].color) } as React.CSSProperties}>
                 <Art id={h.skill.cls} /><kbd>{key("skill")}</kbd>{h.skill.cd > 0 && h.skill.active <= 0 && <span>{Math.ceil(h.skill.cd)}</span>}
-                {h.skill.pips && <u aria-hidden="true">{Array.from({ length: h.skill.pips.max }, (_, i) => <i key={i} className={i < (h.skill.pips?.n ?? 0) ? "on" : ""} />)}</u>}
+                {h.skill.pips && h.skill.pips.n > 0 && <u aria-hidden="true">{Array.from({ length: h.skill.pips.max }, (_, i) => <i key={i} className={i < (h.skill.pips?.n ?? 0) ? "on" : ""} />)}</u>}
               </div>
               {h.spells.map((sp, i) => (
                 <div key={sp.id} className={sp.cd > 0 ? "spell" : "spell ready"} style={{ "--p": sp.cd / Math.max(sp.max, 0.01), color: css(ELEMENT_COLOR[SPELLS[sp.id].element]) } as React.CSSProperties}>
@@ -109,7 +110,6 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               <div className={h.hook >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.hook, color: "#7cf0dc" } as React.CSSProperties}><Art id="hook" /><kbd>{key("hook")}</kbd></div>
             </div>
             <div className="ammo">
-              <Gun id={h.weapon} />
               <div><span style={{ color: css(h.seal ? ELEMENT_COLOR[h.seal] : WEAPONS[h.weapon].color) }}>{h.seal && <Icon name="seal" className="seal" />}{WEAPONS[h.weapon].name}</span><small><kbd>{key("swap")}</kbd> {WEAPONS[h.other].name}</small></div>
               {h.mag > 0 && <><b className={h.ammo <= h.mag * 0.25 ? "low" : ""}>{h.reloading > 0 ? <i style={{ transform: `scaleX(${h.reloading})` }} /> : h.ammo}</b><em>/{h.mag}</em></>}
             </div>

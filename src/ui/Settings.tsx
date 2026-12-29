@@ -14,7 +14,12 @@ const LOOK: Slider[] = [
   { k: "fov", name: "Угол обзора", min: 75, max: 115, step: 1, show: (v) => `${v}°` },
   { k: "shake", name: "Тряска камеры", min: 0, max: 1.5, step: 0.1, show: pct },
   { k: "hud", name: "Интерфейс в рейсе", min: 0.8, max: 1.2, step: 0.05, show: pct },
-  { k: "aimSize", name: "Размер прицела", min: 0.6, max: 2, step: 0.1, show: pct },
+];
+const AIM: Slider = { k: "aimSize", name: "Размер", min: 0.6, max: 2, step: 0.1, show: pct };
+const GROUPS: [string, readonly Bind[]][] = [
+  ["Движение", ["up", "left", "down", "right", "jump", "dash", "slide"]],
+  ["Бой", ["fire", "hook", "spell1", "spell2", "skill", "reload", "swap"]],
+  ["Остальное", ["use", "perks", "map"]],
 ];
 const SOUND: Slider[] = [loud("master", "Общая громкость"), loud("music", "Музыка"), loud("sfx", "Звуки"), loud("voice", "Голоса")];
 const INKS: Record<AimColor, string> = { cream: "Кремовый", mint: "Мятный", sky: "Голубой", rose: "Розовый", sun: "Жёлтый" };
@@ -41,35 +46,45 @@ export function SettingsPanel({ game }: { game: Game }) {
       <div className="settings scroll" key={part}>
         {part === "keys" && (
           <>
-            {slider(MOUSE)}
-            <label className="check"><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /> Перевернуть ось Y</label>
+            <div className="sheet">
+              {slider(MOUSE)}
+              <label className="check"><span>Перевернуть ось Y</span><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /></label>
+            </div>
             <Binds game={game} />
           </>
         )}
         {part === "look" && (
           <>
-            <div className="row">
-              <span>Графика</span>
-              <div className="seg" role="radiogroup" aria-label="Графика">
-                {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={v.quality === q.id} onClick={() => game.setSettings({ quality: q.id, autoQuality: false })}>{q.name}</button>)}
+            <div className="sheet">
+              <div className="wide">
+                <span>Графика</span>
+                <div className="seg" role="radiogroup" aria-label="Графика">
+                  {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={v.quality === q.id} onClick={() => game.setSettings({ quality: q.id, autoQuality: false })}>{q.name}</button>)}
+                </div>
               </div>
+              {LOOK.map(slider)}
+              {pc && <Fullscreen />}
             </div>
-            {LOOK.map(slider)}
-            <div className="row">
-              <span>Цвет прицела</span>
-              <div className="inks" role="radiogroup" aria-label="Цвет прицела">
-                {(Object.keys(AIMS) as AimColor[]).map((c) => (
-                  <button key={c} role="radio" aria-checked={v.aim === c} aria-label={INKS[c]} title={INKS[c]} style={tone(AIMS[c])} onClick={() => game.setSettings({ aim: c })}>
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v5M10 13v5M2 10h5M13 10h5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>
-                  </button>
-                ))}
+            <section>
+              <h3>Прицел</h3>
+              <div className="sheet">
+                {slider(AIM)}
+                <div className="wide">
+                  <span>Цвет</span>
+                  <div className="inks" role="radiogroup" aria-label="Цвет прицела">
+                    {(Object.keys(AIMS) as AimColor[]).map((c) => (
+                      <button key={c} role="radio" aria-checked={v.aim === c} aria-label={INKS[c]} title={INKS[c]} style={tone(AIMS[c])} onClick={() => game.setSettings({ aim: c })}>
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v5M10 13v5M2 10h5M13 10h5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="check"><span>Числа урона</span><input type="checkbox" checked={v.numbers} onChange={(e) => game.setSettings({ numbers: e.target.checked })} /></label>
               </div>
-            </div>
-            <label className="check"><input type="checkbox" checked={v.numbers} onChange={(e) => game.setSettings({ numbers: e.target.checked })} /> Показывать числа урона</label>
-            {pc && <Fullscreen />}
+            </section>
           </>
         )}
-        {part === "sound" && SOUND.map(slider)}
+        {part === "sound" && <div className="sheet">{SOUND.map(slider)}</div>}
       </div>
     </div>
   );
@@ -121,16 +136,21 @@ function Binds({ game }: { game: Game }) {
   }, [wait, game]);
   return (
     <>
-      <p className="binds-note" role="status">{wait ? "Нажми клавишу или кнопку мыши. Esc отменит." : note || "Нажми на клавишу справа, чтобы сменить её."}</p>
-      <ul className="binds">
-        {BINDS.map((b) => (
-          <li key={b.id}>
-            <span>{b.name}</span>
-            <button className={keyOf(keys, b.id) === b.key ? "bind" : "bind bind-moved"} aria-pressed={wait === b.id} aria-label={`${b.name}: ${label(keys, b.id)}`} onClick={() => { setNote(""); setWait(b.id); }}>{wait === b.id ? "Жду" : label(keys, b.id)}</button>
-          </li>
-        ))}
-      </ul>
-      <div className="actions"><button className="secondary" disabled={!Object.keys(keys).length} onClick={() => { setNote(""); game.setSettings({ keys: {} }); }}>Вернуть обычные клавиши</button></div>
+      {GROUPS.map(([name, ids]) => (
+        <section key={name}>
+          <h3>{name}</h3>
+          <ul className="sheet">
+            {BINDS.filter((b) => ids.includes(b.id)).map((b) => (
+              <li key={b.id} className="wide">
+                <span>{b.name}</span>
+                <button className={keyOf(keys, b.id) === b.key ? "bind" : "bind bind-moved"} aria-pressed={wait === b.id} aria-label={`${b.name}: ${label(keys, b.id)}`} onClick={() => { setNote(""); setWait(b.id); }}>{wait === b.id ? "…" : label(keys, b.id)}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {Object.keys(keys).length > 0 && <button className="link" onClick={() => { setNote(""); game.setSettings({ keys: {} }); }}>Вернуть обычные клавиши</button>}
+      <div role="status" className={wait || note ? "binds-note" : ""}>{wait ? "Нажми клавишу или кнопку мыши. Esc отменит." : note}</div>
     </>
   );
 }
@@ -141,5 +161,5 @@ function Fullscreen() {
     void pc?.isFullscreen().then(setOn);
     return pc?.onFullscreen(setOn);
   }, []);
-  return <label className="check"><input type="checkbox" checked={on} onChange={(e) => pc?.setFullscreen(e.target.checked)} /> Во весь экран <kbd>F11</kbd></label>;
+  return <label className="check"><span>Во весь экран <kbd>F11</kbd></span><input type="checkbox" checked={on} onChange={(e) => pc?.setFullscreen(e.target.checked)} /></label>;
 }
