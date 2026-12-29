@@ -1,11 +1,12 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
 import { BOT_PARTS, deepHarm, deepHp, WAYS, type Way } from "../data/abyss";
 import { AFFIXES, ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
-import { planRun, type Level } from "../data/levels";
+import { delveUnder, planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELLS, type ReactionId } from "../data/spells";
 import { ELEMENTS, type Element, type WeaponId } from "../data/weapons";
 import { campWorld } from "../world/camp";
+import { HAVEN_R } from "../world/haven";
 import { ABYSS_Y, World, type Poi } from "../world/world";
 import { dumpWorld } from "../world/dump";
 import { Flow } from "../world/flow";
@@ -106,6 +107,18 @@ const ENEMY_CAP = 58;
 /** Metres from everybody at which an enemy is given up, and the reach of the search for a way to a player. */
 const LEFT = 125;
 const CHASE = 260;
+/** The pace under the ground: no rest between the waves, foes close by, halls that shut until they are clean. */
+export const DELVE = {
+  /** Metres from a player where foes come out, and at which they are given up. */
+  near: 14, far: 30, left: 75,
+  /** Seconds between two groups. */
+  gap: [1.5, 3],
+  /** Foes that must always be around the crew, and how many more for each friend. */
+  crowd: 5, crowdMore: 2,
+  mood: 1.4, elite: 0.05,
+  /** An ambush in a hall: its size, more for each friend, and seconds after which the hall opens anyway. */
+  ambush: 8, ambushMore: 3, shut: 75,
+} as const;
 /** Fastest a leap can carry an enemy, m/s. */
 const LEAP_SPEED = 45;
 
@@ -154,6 +167,14 @@ export class HostSim {
   private breath: "build" | "peak" | "rest" = "build";
   private breathT = 0;
   private farT = 0;
+  private lock: { x: number; z: number; r: number; t: number; all: number; wait: number; ids: Set<number> } | null = null;
+  private readonly cleared = new Set<number>();
+  private rested = false;
+  /** Set from outside for the depths: how hard the dark presses, and whether it holds its breath. */
+  pressure = 1;
+  pause = false;
+  /** The island left overhead while the crew is in the dungeon under it. */
+  private above: { world: World; island: Island; phase: Phase; used: number[]; nests: number[]; drops: [number, V3][]; mouth: Poi } | null = null;
   /** Walking distances to every player, made anew as they move. */
   private readonly flows = new Map<number, { at: number; t: number; flow: Flow }>();
 
@@ -192,8 +213,8 @@ export class HostSim {
     else this.loadStage(stage);
   }
 
-  private stageMsg(): HostMsg {
-    return { k: "stage", seed: this.world.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum, camp: this.world.camp !== null };
+  private stageMsg(at: [number, number] | null = null): HostMsg {
+    return { k: "stage", delve: this.above !== null, at, seed: this.above || this.abyss ? this.world.seed : this.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum, camp: this.world.camp !== null };
   }
 
   loadStage(stage: number, level: Level = planRun(this.seed)[stage]) {
@@ -229,29 +250,81 @@ export class HostSim {
 
   private enter(stage: number, world: World, phase: Phase) {
     this.stage = stage;
+    this.quests += (this.island?.done ?? 0) + (this.above?.island.done ?? 0);
+    this.above = null;
+    this.settleIn(world, new Island(this, stage, world), phase);
+    this.beacons = [0, 0, 0];
+    this.active = -1;
+    this.lit = 0;
+    this.boss = null;
+    this.emit(this.stageMsg());
+    this.emit({ k: "phase", phase });
+  }
+
+  /** What any new ground needs, an island or a dungeon. */
+  private settleIn(world: World, island: Island, phase: Phase) {
     this.world = world;
+    this.island = island;
+    this.phase = phase;
     this.flows.clear();
-    this.quests += this.island?.done ?? 0;
-    this.island = new Island(this, stage);
     this.enemies.clear();
     this.wells = [];
     this.drops.clear();
     this.used.clear();
     this.ready.clear();
     this.divers.clear();
-    this.beacons = [0, 0, 0];
-    this.active = -1;
-    this.lit = 0;
-    this.boss = null;
-    this.phase = phase;
-    this.credits = 0;
-    this.spawnT = 6;
     this.nests.clear();
+    this.credits = 0;
+    this.spawnT = phase === "delve" ? 2.5 : 6;
+    this.lock = null;
+    this.cleared.clear();
+    this.rested = false;
+    this.pressure = 1;
+    this.pause = false;
     this.stress = this.breathT = 0;
     this.breath = "build";
     for (const p of this.players.values()) p.seen = false;
+  }
+
+  /** Down into the dungeon. The island waits overhead as it was left. */
+  descend(mouth: Poi) {
+    if (this.above) return;
+    this.above = { world: this.world, island: this.island, phase: this.phase, used: [...this.used], nests: [...this.nests], drops: [...this.drops], mouth };
+    const world = new World((this.seed ^ Math.imul(this.stage + 1, 0x2545f491)) >>> 0, this.stage, delveUnder(this.world.level));
+    this.settleIn(world, new Island(this, this.stage, world), "delve");
     this.emit(this.stageMsg());
-    this.emit({ k: "phase", phase });
+    this.emit(this.hud());
+  }
+
+  /** Back to the island through the same mouth, which falls in behind the crew. */
+  ascend() {
+    const { above } = this;
+    if (!above) return;
+    this.quests += this.island.done;
+    this.above = null;
+    this.settleIn(above.world, above.island, above.phase);
+    for (const id of [...above.used, above.mouth.id]) this.used.add(id);
+    // Guards that were awake have gone back to sleep.
+    for (const id of above.nests) if (this.used.has(id)) this.nests.add(id);
+    const { x, z, yaw } = above.mouth;
+    this.emit(this.stageMsg([x + Math.sin(yaw) * 5, z + Math.cos(yaw) * 5]));
+    this.emit(this.hud());
+    for (const [id, p] of above.drops) {
+      this.drops.set(id, p);
+      this.emit({ k: "drop", id, p });
+    }
+  }
+
+  /** The mouth of a dungeon takes the crew only together. */
+  private passage() {
+    if (!this.ready.size || (this.phase !== "beacons" && this.phase !== "gate" && this.phase !== "delve")) return;
+    const mouth = this.world.pois.find((p) => p.kind === "cave");
+    if (!mouth) return;
+    const people = this.alive();
+    for (const { slot, s } of people) if (Math.hypot(s.x - mouth.x, s.z - mouth.z) > 12) this.ready.delete(slot);
+    if (this.active >= 0 || !people.length || !people.every((p) => this.ready.has(p.slot))) return;
+    if (this.above) this.ascend();
+    else this.descend(mouth);
   }
 
   get diff() {
@@ -373,6 +446,7 @@ export class HostSim {
       case "altar":
       case "mailbox":
       case "well":
+      case "stash":
         this.used.add(id);
         this.emit({ k: "used", id, by: p.slot });
         break;
@@ -381,10 +455,16 @@ export class HostSim {
         this.used.add(id);
         this.emit({ k: "used", id, by: p.slot });
         break;
+      case "cave":
+        if (this.active >= 0 || !this.island.idle || (this.phase !== "beacons" && this.phase !== "gate" && this.phase !== "delve")) return;
+        this.ready.add(p.slot);
+        break;
       case "gate":
         if (this.phase !== "gate") return;
         this.startBoss();
         break;
+      case "haven":
+        return;
       case "tram":
         if (this.phase === "depart" || this.phase === "camp") this.ready.add(p.slot);
         break;
@@ -659,7 +739,7 @@ export class HostSim {
       k: "hud", phase: this.phase, time: this.age, threat: this.threat, level: this.level, xp: this.xp / xpNeed(this.level),
       beacons: this.beacons.map((b) => Math.round(b * 1000) / 1000), active: this.active,
       boss: this.boss ? { type: this.boss.type, hp: Math.max(0, this.boss.hp / this.boss.maxHp) } : null,
-      ...this.island.hud(), used: [...this.used], ready: [...this.ready], kills: Array.from(kills, (k) => k ?? 0),
+      ...this.island.hud(), lock: this.lock && { x: this.lock.x, z: this.lock.z, r: this.lock.r, left: this.lock.ids.size + this.lock.wait, all: this.lock.all }, used: [...this.used], ready: [...this.ready], kills: Array.from(kills, (k) => k ?? 0),
       votes: this.abyss ? [...this.abyss.votes.keys()] : [...this.divers], abyss: this.abyss?.hud() ?? null,
     };
   }
@@ -685,11 +765,9 @@ export class HostSim {
     this.objectives(dt);
     if (!camp) {
       this.island.tick(dt);
-      if (this.abyss) this.abyss.tick(dt);
-      else {
-        this.director(dt);
-        this.gather();
-      }
+      this.abyss?.tick(dt);
+      this.director(dt);
+      this.gather();
     }
     this.wellsTick(dt);
     for (const e of [...this.enemies.values()]) if (!e.dead) this.enemyTick(e, dt);
@@ -726,7 +804,7 @@ export class HostSim {
     const kills: number[] = [];
     for (const p of this.players.values()) kills[p.slot] = p.kills;
     const result: RunResult = {
-      win, time: this.age, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses, quests: this.quests + this.island.done,
+      win, time: this.age, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses, quests: this.quests + this.island.done + (this.above?.island.done ?? 0),
       difficulty: this.difficulty, depth: this.abyss?.depth ?? 0,
     };
     this.emit({ k: "end", result });
@@ -780,6 +858,10 @@ export class HostSim {
         return;
       }
     }
+    const { world } = this;
+    this.passage();
+    if (world !== this.world) return;
+    if (this.phase === "delve") this.halls(dt);
     for (const n of this.world.pois) {
       if (n.kind === "nest" && !this.nests.has(n.id) && this.alive().some((p) => Math.hypot(p.s.x - n.x, p.s.z - n.z) < 24)) this.wakeNest(n);
     }
@@ -788,33 +870,96 @@ export class HostSim {
   private wakeNest(n: Poi) {
     this.nests.add(n.id);
     const guards = NEST_GUARDS[this.stage % NEST_GUARDS.length];
+    // The treasure at the bottom of a dungeon has two strong guards.
+    const deep = this.phase === "delve" && Math.hypot(n.x - this.world.arena.x, n.z - this.world.arena.z) < 20;
     guards.forEach((t, i) => {
       const a = (i / guards.length) * TAU;
-      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0).nest = n.id;
+      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0 || (deep && i === 1)).nest = n.id;
     });
   }
 
+  /** Under the ground nobody gets a rest. */
+  private get deep() {
+    return this.phase === "delve" || this.phase === "abyss";
+  }
+  /** Is this place in the light of the underground camp, or within `more` metres of it? */
+  sheltered(x: number, z: number, more = 0) {
+    const fire = this.world.haven?.line;
+    return !!fire && Math.hypot(x - fire.x, z - fire.z) < HAVEN_R + more;
+  }
+
+  /** Whoever walks into a hall is shut in with what waits there. */
+  private halls(dt: number) {
+    const people = this.alive();
+    if (!this.rested && people.some(({ s }) => this.sheltered(s.x, s.z))) {
+      // The fire gives back those who fell on the way.
+      this.rested = true;
+      this.raise();
+    }
+    const { lock } = this;
+    if (lock) {
+      lock.t += dt;
+      for (const id of lock.ids) if (!this.enemies.has(id)) lock.ids.delete(id);
+      if (lock.wait && lock.ids.size <= 3) this.ambush(lock.wait, 0);
+      const inside = people.some(({ s }) => Math.hypot(s.x - lock.x, s.z - lock.z) < lock.r + 1);
+      if (!(lock.ids.size + lock.wait) || lock.t > DELVE.shut || !inside) {
+        this.lock = null;
+        this.spawnT = 2;
+      }
+      return;
+    }
+    const at = this.world.halls.findIndex((h, i) => !this.cleared.has(i) && people.some(({ s }) => Math.hypot(s.x - h.x, s.z - h.z) < h.r * 0.6));
+    if (at < 0) return;
+    this.cleared.add(at);
+    const { x, z, r } = this.world.halls[at];
+    const all = DELVE.ambush + DELVE.ambushMore * (this.players.size - 1);
+    this.lock = { x, z, r: r + 1, t: 0, all, wait: 0, ids: new Set() };
+    this.ambush(Math.ceil(all * 0.6), Math.floor(all * 0.4));
+  }
+
+  /** `now` foes rise around the hall, the first one stronger; `later` come when most of them are dead. */
+  private ambush(now: number, later: number) {
+    const { lock } = this;
+    if (!lock) return;
+    lock.wait = later;
+    const turn = this.rng() * TAU;
+    for (let i = 0; i < now; i++) {
+      for (let tries = 0; tries < 12; tries++) {
+        const a = turn + ((i + tries * 0.37) / now) * TAU;
+        const d = lock.r * range(this.rng, 0.5, 0.85);
+        const x = lock.x + Math.cos(a) * d;
+        const z = lock.z + Math.sin(a) * d;
+        if (this.world.walk.far(x, z) === Infinity || (tries < 9 && this.alive().some(({ s }) => Math.hypot(s.x - x, s.z - z) < 5))) continue;
+        lock.ids.add(this.spawn(this.pick(4), x, z, i === 0 && later > 0).id);
+        break;
+      }
+    }
+  }
+
   private director(dt: number) {
+    if (this.lock || this.pause) return;
     if (this.phase === "depart" || (this.phase === "gate" && !this.island.quest)) return;
-    const alive = this.alive();
+    const { deep } = this;
+    const alive = this.alive().filter(({ s }) => !this.sheltered(s.x, s.z));
     if (!alive.length) return;
     const n = this.players.size;
-    this.breathe(alive, dt);
+    const close = this.breathe(alive, dt);
     // A trodden road belongs to people: the dark comes out there less.
     const lit = alive.every(({ s }) => this.world.onTrail(s.x, s.z)) ? 0.7 : 1;
-    const mood = this.phase === "boss" ? 0.32 : this.active >= 0 ? 1.25 : (this.breath === "rest" ? 0.1 : this.breath === "peak" ? 0.9 : 0.6) * lit;
+    const mood = deep ? DELVE.mood * this.pressure : this.phase === "boss" ? 0.32 : this.active >= 0 ? 1.25 : (this.breath === "rest" ? 0.1 : this.breath === "peak" ? 0.9 : 0.6) * lit;
     this.credits += dt * (0.8 + this.threat * 0.62) * (0.65 + 0.45 * n) * mood;
     this.spawnT -= dt;
-    if (this.spawnT > 0 || (this.breath === "rest" && this.active < 0 && this.phase !== "boss")) return;
+    if (this.spawnT > 0 || (this.breath === "rest" && this.active < 0 && this.phase !== "boss" && !deep)) return;
+    if (deep && close < DELVE.crowd + DELVE.crowdMore * (n - 1)) this.credits = Math.max(this.credits, 4 * this.pressure);
     const cap = Math.min(ENEMY_CAP, 20 + n * 7 + this.stage * 4);
     const budget = this.credits;
-    this.spawnT = this.active >= 0 ? range(this.rng, 1.8, 3.2) : range(this.rng, 4, 7);
+    this.spawnT = deep ? range(this.rng, ...DELVE.gap) : this.active >= 0 ? range(this.rng, 1.8, 3.2) : range(this.rng, 4, 7);
     if (budget < 2 || this.enemies.size >= cap) return;
 
     const anchor = alive[Math.floor(this.rng() * alive.length)];
-    const at = this.spawnPoint(anchor.s, this.active >= 0 ? this.beaconPois()[this.active] : null);
+    const at = deep ? this.spawnPoint(anchor.s, null, DELVE.near, DELVE.far, this.flowTo(anchor.slot)) : this.spawnPoint(anchor.s, this.active >= 0 ? this.beaconPois()[this.active] : null);
     if (!at) return;
-    const eliteChance = clamp((this.threat - 1.7) * 0.035 + this.difficulty * 0.02, 0, 0.22);
+    const eliteChance = clamp((this.threat - 1.7) * 0.035 + this.difficulty * 0.02 + (deep ? DELVE.elite : 0), 0, 0.22) + (this.abyss?.elite ?? 0);
     let spent = 0;
     let guard = 0;
     while (spent < budget && this.enemies.size < cap && guard++ < 10) {
@@ -830,6 +975,7 @@ export class HostSim {
     this.credits = Math.max(0, this.credits - spent);
   }
 
+  /** Returns how many foes are close to the crew. */
   private breathe(alive: readonly SimPlayer[], dt: number) {
     const close = [...this.enemies.values()].filter((e) => alive.some(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) < 38)).length;
     this.stress = clamp01(this.stress + (close ? close * 0.0035 : -0.05) * dt);
@@ -846,6 +992,7 @@ export class HostSim {
       this.stress = 0;
       turn("build");
     }
+    return close;
   }
 
   /** Those left far behind go back into the dark, or the island would fill up with them. */
@@ -854,7 +1001,9 @@ export class HostSim {
     if (!alive.length || this.phase === "camp") return;
     for (const e of [...this.enemies.values()]) {
       if (e.def.boss || e.nest >= 0 || this.island.keeps(e) || this.abyss?.keeps(e)) continue;
-      if (alive.every(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) > LEFT)) this.enemies.delete(e.id);
+      if (alive.every(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) > (this.deep ? DELVE.left : LEFT))) this.enemies.delete(e.id);
+      // While everybody sits by the fire, what waits outside goes away unseen.
+      else if (alive.every(({ s }) => this.sheltered(s.x, s.z)) && !this.lock?.ids.has(e.id) && !this.watched(e)) this.enemies.delete(e.id);
     }
   }
 
@@ -896,20 +1045,27 @@ export class HostSim {
     return f.flow;
   }
 
-  spawnPoint(p: V3 & { yaw: number }, center: V3 | null, reach: readonly [number, number] = center ? [19, 32] : [26, 46]) {
+  /** `way` holds the distances on foot to the one they come for: behind a wall of rock twenty metres may be a hundred. */
+  private spawnPoint(p: V3 & { yaw: number }, center: V3 | null, near = center ? 19 : 26, far = center ? 32 : 46, way: Flow | null = null) {
     const c = center ?? p;
     const { walk } = this.world;
     let best: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
     for (let i = 0; i < 14; i++) {
       const a = this.rng() * TAU;
-      const d = range(this.rng, reach[0], reach[1]);
+      const d = range(this.rng, near, far);
       const x = c.x + Math.cos(a) * d;
       const z = c.z + Math.sin(a) * d;
       const h = this.world.height(x, z);
-      if (h < -2 || walk.far(x, z) === Infinity) continue;
+      if (h < -2 || walk.far(x, z) === Infinity || this.sheltered(x, z, 5)) continue;
       // Prefer ground on the player's level so a wave arrives together.
-      const score = -Math.abs(h - p.y) + this.rng() * 5;
+      let score = -Math.abs(h - p.y) + this.rng() * 5;
+      if (way) {
+        // Ahead of the crew rather than behind, and around a corner rather than in plain sight.
+        score -= Math.max(0, Math.min(way.far(x, z), 200) - far * 1.4) * 0.5;
+        score += (Math.sin(p.yaw) * Math.cos(a) + Math.cos(p.yaw) * Math.sin(a)) * 5;
+        if (!this.world.clear({ x: p.x, y: p.y + 1.6, z: p.z }, { x, y: h + 1.4, z })) score += 4;
+      }
       if (score > bestScore) {
         bestScore = score;
         best = { x, z };
@@ -1066,6 +1222,15 @@ export class HostSim {
     // A boss stays where it fits whole. The rest may bow their heads in the lowest tunnels rather than get stuck.
     const tall = (e.def.flying ? e.def.r * 2 + 0.3 : e.def.h * e.scale) + 0.4;
     const need = e.def.boss ? tall : Math.min(4, tall);
+    const fire = w.haven?.line;
+    const { lock } = this;
+    // The light of the camp keeps them out, a shut hall keeps its own in.
+    const bound = fire && this.sheltered(e.x, e.z) ? { x: fire.x, z: fire.z, r: HAVEN_R } : lock?.ids.has(e.id) && Math.hypot(e.x - lock.x, e.z - lock.z) > lock.r ? lock : null;
+    if (bound) {
+      const d = Math.hypot(e.x - bound.x, e.z - bound.z) || 1;
+      e.x = bound.x + ((e.x - bound.x) / d) * bound.r;
+      e.z = bound.z + ((e.z - bound.z) / d) * bound.r;
+    }
     const now = w.room(e.x, e.z);
     if (now < need && now < w.room(px, pz)) {
       // Along the wall if one of the two axes is free.

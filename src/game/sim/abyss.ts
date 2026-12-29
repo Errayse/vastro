@@ -20,9 +20,6 @@ const GRAB = 2.6;
 /** Coals lie so long, and so many at once. */
 const LIE = 45;
 const MOST = 20;
-/** The dark never lets go: metres at which foes appear, and seconds between groups. */
-const NEAR = [15, 30] as const;
-const BEAT = [1.5, 3] as const;
 
 /** Seeds of the floors: any two differ, and every screen gets the same. */
 const floorSeed = (seed: number, depth: number) => (seed ^ Math.imul(depth + 1, 0x9e3779b1)) >>> 0;
@@ -50,7 +47,6 @@ export class Abyss {
   private pack = new Set<number>();
   private sprung = 0;
   private nextItem = 1;
-  private spawnT = 3;
   private zapT = 0;
 
   constructor(private readonly sim: HostSim) {
@@ -67,7 +63,6 @@ export class Abyss {
     this.items.clear();
     this.lights = [];
     this.pack.clear();
-    this.spawnT = 5;
     this.fuel = Math.max(this.fuel, tankOf(this.bot) * 0.6);
     for (let i = 0; i < 4; i++) this.flares[i] = Math.min(FLARES, this.flares[i] + 1);
     const world = new World(floorSeed(this.sim.seed, this.depth), this.sim.stage, abyssLevel(this.sim.seed, this.depth, way));
@@ -83,6 +78,10 @@ export class Abyss {
   }
   get at(): V3 {
     return botAt(this.sim.world, this.rail, this.s);
+  }
+  /** How often a foe of this floor has a power of its own. */
+  get elite() {
+    return Math.min(0.12, this.depth * 0.008) + (WAYS[this.way].elite ?? 0);
   }
   /** Kept by the ambush: these never go back into the dark. */
   keeps(e: Enemy) {
@@ -132,9 +131,11 @@ export class Abyss {
       }
     }
     if (sim.abyss !== this || sim.phase !== "abyss") return;
+    // The director sends foes; the floor only says how hard it presses and when it holds its breath.
+    sim.pause = (this.st === "rest" && this.t > 0) || this.st === "trap";
+    sim.pressure = (WAYS[this.way].crowd ?? 1) * (1 + this.depth * 0.05) * (this.st === "drill" ? 1.35 : this.st === "lair" ? 0.4 : 1);
     this.things(alive, dt);
     this.zap(dt);
-    this.hunt(alive, dt);
   }
 
   private trap() {
@@ -177,7 +178,6 @@ export class Abyss {
     }
     this.st = "drill";
     this.t = DRILL;
-    this.spawnT = 0.5;
     sim.emit({ k: "cue", c: "drill", p: this.at });
   }
 
@@ -295,33 +295,6 @@ export class Abyss {
     const c = sim.center(best);
     sim.emit({ k: "cue", c: "zap", p: c });
     sim.damage(best, l * 45 * (1 + sim.stage * 0.45) * (1 + 0.1 * this.depth), -1, false, "shock", 1, true);
-  }
-
-  // ---------------------------------------------------------------- foes
-
-  private hunt(alive: readonly SimPlayer[], dt: number) {
-    const { sim } = this;
-    if (!alive.length || (this.st === "rest" && this.t > 0) || this.st === "trap") return;
-    this.spawnT -= dt;
-    const n = sim.players.size;
-    const crowd = WAYS[this.way].crowd ?? 1;
-    const cap = Math.min(46, (11 + n * 5 + this.depth * 0.8) * crowd * (this.st === "lair" ? 0.5 : 1));
-    if (this.spawnT > 0 || sim.enemies.size >= cap) return;
-    const press = this.st === "drill" ? 0.75 : this.st === "lair" ? 2.4 : 1;
-    this.spawnT = range(sim.rng, BEAT[0], BEAT[1]) * press;
-    const one = alive[Math.floor(sim.rng() * alive.length)];
-    const at = sim.spawnPoint(one.s, null, NEAR);
-    if (!at) return;
-    let budget = (2.2 + 0.9 * n + this.depth * 0.22) * crowd;
-    const elite = 0.03 + Math.min(0.12, this.depth * 0.008) + (WAYS[this.way].elite ?? 0);
-    for (let i = 0; i < 6 && budget >= 1 && sim.enemies.size < cap; i++) {
-      const type = sim.pick(budget);
-      const x = at.x + range(sim.rng, -3, 3);
-      const z = at.z + range(sim.rng, -3, 3);
-      if (ENEMIES[type].cost > budget + 0.5) break;
-      budget -= ENEMIES[type].cost;
-      if (this.fits(type, x, z)) sim.spawn(type, x, z, sim.rng() < elite);
-    }
   }
 
   hud(): AbyssState {

@@ -77,6 +77,11 @@ export class AbyssView {
     return this.here ? this.state : null;
   }
 
+  /** The quiet after a floor. */
+  get calm() {
+    return this.now?.st === "rest" && this.now.t > 0;
+  }
+
   load() {
     this.clear();
     const { world } = this.g;

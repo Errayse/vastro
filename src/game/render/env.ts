@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
-import { CELL, type Islet, type Prop, type World } from "../world/world";
+import { CELL, type Islet, type Poi, type Prop, type World } from "../world/world";
 import { staticMesh } from "./assets";
 import { shared, stylize } from "./materials";
 import { Sky } from "./sky";
@@ -61,6 +61,7 @@ export class Environment {
   readonly sun: THREE.DirectionalLight;
   readonly beaconBeams: THREE.Mesh[] = [];
   readonly poiMeshes = new Map<number, THREE.Mesh>();
+  private readonly mouths = new Map<number, THREE.Mesh>();
   /** Grass grows only around the player. A square without any is null. */
   private readonly grass = new Map<number, { mesh: THREE.InstancedMesh | null; x: number; z: number }>();
   private blade!: { geometry: THREE.BufferGeometry; material: THREE.Material; patch: ReturnType<typeof makeNoise> };
@@ -252,7 +253,7 @@ export class Environment {
   private buildLights() {
     const w = this.world;
     // In the abyss only the font has a light of its own; the rest is up to the robot.
-    const things = [...(this.deep ? [] : w.props), ...w.pois.filter((p) => !this.deep || p.kind === "font").map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 }))];
+    const things = [...(this.deep ? [] : w.props), ...w.pois.filter((p) => !this.deep || p.kind === "font").map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 })), ...(w.level.delve ? [{ model: "gate", ...w.arena, s: 1 }] : [])];
     for (const p of things) {
       const o = SHINE[p.model];
       if (o) this.shine.push({ x: p.x, y: p.y + o.y * p.s, z: p.z, color: o.color, power: o.power, far: o.far ?? 30 });
@@ -651,6 +652,17 @@ export class Environment {
           this.poiMeshes.set(p.id, m);
           break;
         }
+        case "stash": {
+          const m = make("crystal", p.x, p.y - 0.1, p.z, p.yaw);
+          m.scale.setScalar(0.42);
+          this.poiMeshes.set(p.id, m);
+          break;
+        }
+        case "haven":
+          break;
+        case "cave":
+          this.buildMouth(p);
+          break;
         case "altar":
         case "mailbox":
         case "well":
@@ -666,6 +678,50 @@ export class Environment {
       }
     }
     for (const p of this.world.pads) this.pads.push(make("jumppad", p.x, p.y, p.z, 0));
+  }
+
+  private lockMesh: THREE.Mesh | null = null;
+  /** The veil around a hall that was shut. */
+  setLock(l: { x: number; z: number; r: number } | null) {
+    if (!l) {
+      if (this.lockMesh) this.lockMesh.visible = false;
+      return;
+    }
+    if (!this.lockMesh) {
+      this.lockMesh = new THREE.Mesh(this.track(new THREE.CylinderGeometry(1, 1, 1, 72, 1, true).translate(0, 0.5, 0)), this.track(new THREE.ShaderMaterial({
+        transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: shared.uTime },
+        vertexShader: "varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+        fragmentShader: `varying vec2 vU; uniform float uTime;
+          void main(){ float a = vU.x * 6.28318; float w = sin(a * 21.0 + uTime * 1.3) * sin(a * 8.0 - uTime * 0.9 + vU.y * 9.0);
+            float band = smoothstep(0.86, 1.0, sin((vU.y * 14.0 - uTime * 0.7 + w * 0.6) * 3.1416));
+            float k = (0.10 + 0.22 * max(0.0, w) + band * 0.5) * pow(1.0 - vU.y, 1.6);
+            gl_FragColor = vec4(vec3(1.0, 0.24, 0.34) * k, 1.0); }`,
+      })));
+      this.group.add(this.lockMesh);
+    }
+    this.lockMesh.visible = true;
+    this.lockMesh.position.set(l.x, this.world.height(l.x, l.z) - 2, l.z);
+    this.lockMesh.scale.set(l.r, 13, l.r);
+  }
+
+  /** The dark under the arch of a dungeon: it swallows light and turns slowly. */
+  private buildMouth(p: Poi) {
+    const m = this.track(new THREE.ShaderMaterial({
+      transparent: true, side: THREE.DoubleSide,
+      uniforms: { uTime: shared.uTime, uC: { value: new THREE.Color(this.world.roof ? 0xffd9a0 : 0x8f7bff) } },
+      vertexShader: "varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: `varying vec2 vU; uniform float uTime; uniform vec3 uC;
+        void main(){ vec2 q = vec2(vU.x, vU.y * 1.15 + 0.1); float r = length(q), a = atan(q.y, q.x);
+          float sw = 0.5 + 0.5 * sin(a * 3.0 + r * 9.0 - uTime * 0.9);
+          float rim = smoothstep(0.55, 0.98, r);
+          vec3 c = mix(vec3(0.004, 0.004, 0.014), uC * 0.5, rim * (0.35 + 0.65 * sw));
+          gl_FragColor = vec4(c, smoothstep(1.06, 0.9, r)); }`,
+    }));
+    const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(4.2, 5)), m);
+    mesh.position.set(p.x, p.y + 2.2, p.z);
+    mesh.rotation.y = p.yaw;
+    this.group.add(mesh);
+    this.mouths.set(p.id, mesh);
   }
 
   private buildGate() {
@@ -733,6 +789,9 @@ export class Environment {
   }
 
   setPoiUsed(id: number) {
+    // The way down has fallen in.
+    const mouth = this.mouths.get(id);
+    if (mouth) mouth.visible = false;
     const m = this.poiMeshes.get(id);
     const kind = this.world.pois[id]?.kind;
     if (!m || kind === "beacon") return;

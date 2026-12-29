@@ -52,7 +52,7 @@ export interface Snapshot {
 }
 
 /** `camp` is the rest between islands: no foes, no clock. */
-export type Phase = "camp" | "beacons" | "gate" | "boss" | "depart" | "abyss";
+export type Phase = "camp" | "beacons" | "gate" | "boss" | "depart" | "delve" | "abyss";
 
 export interface LobbyPlayer {
   slot: number;
@@ -78,6 +78,8 @@ export interface HudState {
   /** The island's own power: tide, or the gaze. 0 rests, 1 warns, 2 acts; `t` is what is left of it. */
   power: { on: 0 | 1 | 2; t: number };
   quest: QuestState | null;
+  /** A hall the dark has shut: people may enter it but not leave until `left` is zero. */
+  lock: { x: number; z: number; r: number; left: number; all: number } | null;
   used: number[];
   ready: number[];
   kills: number[];
@@ -140,7 +142,8 @@ export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "
 export type HostMsg =
   | { k: "welcome"; slot: number }
   | { k: "lobby"; players: LobbyPlayer[]; difficulty: number; inRun: boolean; code: string }
-  | { k: "stage"; seed: number; stage: number; difficulty: number; level: number; isle: Level; sum: number; camp: boolean }
+  | { k: "stage"; seed: number; stage: number; difficulty: number; level: number; isle: Level; sum: number; camp: boolean; delve: boolean; at: [x: number, z: number] | null }
+  /** `at` is where the crew stands when it is not the tram: the mouth of the dungeon they came out of. */
   /** The whole island in parts, for a player who built a different one. */
   | { k: "chart"; i: number; n: number; sum: number; part: string }
   | HudState

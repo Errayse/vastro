@@ -16,7 +16,7 @@ type Fields = Record<string, unknown>;
 type Check = (v: unknown) => boolean;
 type Checks<K extends string> = Record<K, (m: Fields) => boolean>;
 
-const PHASES: readonly Phase[] = ["camp", "beacons", "gate", "boss", "depart", "abyss"];
+const PHASES: readonly Phase[] = ["camp", "beacons", "gate", "boss", "depart", "delve", "abyss"];
 const PROJ_KINDS: readonly ProjKind[] = ["orb", "spit", "queen", "eclipse", "spark", "rock", "blade"];
 const ZONES: readonly ZoneKind[] = ["fire", "shock", "void"];
 const CUES: readonly Cue[] = ["charge", "rev", "bounce", "crash", "scream", "crack", "thread", "throw", "unward", "elite", "pearl", "valve", "forge", "bow", "bell", "wrong", "lantern", "track",
@@ -87,12 +87,14 @@ const HOST: Checks<HostMsg["k"]> = {
   welcome: (m) => int(m.slot, 1, MAX_PLAYERS - 1),
   lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons) && cls(p.cls) && skin(p.skin))
     && difficulty(m.difficulty) && bool(m.inRun) && typeof m.code === "string" && /^[A-Z0-9]{0,8}$/.test(m.code),
-  stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500) && levelProblems(m.isle).length === 0 && int(m.sum, 0, 2 ** 32) && bool(m.camp),
+  stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500) && levelProblems(m.isle).length === 0 && int(m.sum, 0, 2 ** 32) && bool(m.camp) && bool(m.delve)
+    && (m.at === null || (Array.isArray(m.at) && m.at.length === 2 && m.at.every((v) => within(v, -512, 512)))),
   chart: (m) => int(m.n, 1, MAX_PARTS) && int(m.i, 0, MAX_PARTS - 1) && int(m.sum, 0, 2 ** 32) && typeof m.part === "string" && m.part.length <= 30_000,
   hud: (m) => oneOf(PHASES, m.phase) && within(m.time, 0, 1e6) && num(m.threat) && level(m.level) && num(m.xp)
     && Array.isArray(m.beacons) && m.beacons.length === 3 && m.beacons.every((b) => within(b, 0, 1)) && int(m.active, -1, 2)
     && (m.boss === null || (obj(m.boss) && oneOf(ENEMY_IDS, m.boss.type) && within(m.boss.hp, 0, 1)))
     && obj(m.power) && int(m.power.on, 0, 2) && within(m.power.t, 0, 1000) && quest(m.quest)
+    && (m.lock === null || (obj(m.lock) && within(m.lock.x, -512, 512) && within(m.lock.z, -512, 512) && within(m.lock.r, 1, 60) && int(m.lock.left, 0, 255) && int(m.lock.all, 1, 255)))
     && list(m.used, 256, id) && list(m.ready, MAX_PLAYERS, slot) && list(m.kills, MAX_PLAYERS, id)
     && list(m.votes, MAX_PLAYERS, slot) && abyss(m.abyss),
   die: (m) => id(m.id) && by(m.by) && oneOf(ENEMY_IDS, m.t) && vec(m.p) && bool(m.elite) && bool(m.crit) && within(m.sp, 0, 1000),
