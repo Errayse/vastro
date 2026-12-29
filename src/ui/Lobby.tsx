@@ -10,6 +10,7 @@ import { Difficulty } from "./Difficulty";
 import { HeroPicker } from "./Hero";
 import { Speech } from "./Hud";
 import { Icon } from "./icons";
+import { Kick } from "./Kick";
 import { Panel } from "./Menu";
 import { Workshop } from "./Workshop";
 
@@ -40,6 +41,7 @@ export function Lobby({ game, s }: { game: Game; s: UiState }) {
                   <li key={p.slot} className={`seat ${p.slot === l.mySlot ? "seat-mine" : ""}`} style={tone(c.color)}>
                     <img src={`/ui/class_${c.id}.webp`} alt="" draggable={false} />
                     <div><b style={{ color: `#${(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0]).toString(16).padStart(6, "0")}` }}>{p.name}</b><span>{c.name}, уровень {p.level}</span></div>
+                    {l.isHost && p.slot !== l.mySlot && <Kick game={game} slot={p.slot} name={p.name} />}
                   </li>
                 );
               })}

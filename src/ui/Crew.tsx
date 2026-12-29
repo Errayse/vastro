@@ -19,7 +19,7 @@ export function Crew({ game, s, back }: { game: Game; s: UiState; back: () => vo
   }, [game]);
   const busy = s.busy !== "";
   return (
-    <Panel title="Отряд до четырёх" back={back}>
+    <Panel title="Отряд до четырёх" back={() => { if (busy) game.leave(); back(); }}>
       <div className="crew-doors">
         <section className="plate door">
           <h3>Создать свой</h3>
