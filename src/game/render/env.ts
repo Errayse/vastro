@@ -96,6 +96,8 @@ export class Environment {
         pos[k + 2] = j * CELL - HALF;
       }
     }
+    const g = this.track(new THREE.BufferGeometry());
+    g.setAttribute("aTrail", new THREE.BufferAttribute(w.trail, 1));
     const idx: number[] = [];
     for (let j = 0; j < GRID - 1; j++) {
       for (let i = 0; i < GRID - 1; i++) {
@@ -104,7 +106,6 @@ export class Environment {
         idx.push(a, a + GRID, a + 1, a + 1, a + GRID, a + GRID + 1);
       }
     }
-    const g = this.track(new THREE.BufferGeometry());
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
@@ -122,11 +123,11 @@ export class Environment {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime });
       s.vertexShader = s.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vW; varying vec3 vWN;")
-        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvW = (modelMatrix * vec4(position,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);");
+        .replace("#include <common>", "#include <common>\nattribute float aTrail; varying float vTrail; varying vec3 vW; varying vec3 vWN;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTrail = aTrail; vW = (modelMatrix * vec4(position,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);");
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
-          varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime; ${TERRAIN_FRAG}`)
+          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime; ${TERRAIN_FRAG}`)
         .replace("#include <color_fragment>", `
           vec3 wn = normalize(vWN);
           float big = tn(vW.xz * 0.045) * 0.6 + tn(vW.xz * 0.13) * 0.4;
@@ -135,7 +136,7 @@ export class Environment {
           float layers = tn(vec2(vW.y * 1.3 + tn(vW.xz * 0.2) * 2.0, (vW.x + vW.z) * 0.12));
           vec3 rock = mix(rockA, rockB, smoothstep(0.25, 0.85, layers) * 0.8 + fine * 0.15);
           float flatness = smoothstep(0.72, 0.88, wn.y + (fine - 0.5) * 0.12);
-          float path = 0.0;
+          float path = smoothstep(0.25, 0.75, vTrail + (fine - 0.5) * 0.35) * 0.85;
           float ringG = 0.0;
           for (int i = 0; i < 5; i++) {
             float d = length(vW.xz - uSpots[i].xy);
@@ -144,7 +145,6 @@ export class Environment {
             ringG = max(ringG, smoothstep(0.35, 0.05, abs(d - r * 0.93)) + smoothstep(0.22, 0.05, abs(d - r * 0.55)));
           }
           vec3 tile = mix(dirt * 0.82, dirt * 1.12, fine);
-          vec2 tg = vec2(atan(vW.z - uSpots[0].y, vW.x - uSpots[0].x) * 9.0, length(vW.xz) * 0.55);
           grass = mix(grass, tile, path * 0.85);
           diffuseColor.rgb = mix(rock, grass, flatness);
           diffuseColor.rgb = mix(diffuseColor.rgb, rockB * 1.1, ringG * 0.45 * flatness);
@@ -244,7 +244,7 @@ export class Environment {
           const h = w.height(x, z);
           if (h < -3) continue;
           const nn = w.normal(x, z);
-          if (nn.y < 0.84 || w.isClear(x, z)) continue;
+          if (nn.y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + HALF) / CELL) * GRID + Math.round((x + HALF) / CELL)] > 0.5) continue;
           const patch = noise.fbm(x * 0.05, z * 0.05, 2);
           if (patch < -0.16 && r() < 0.75) continue;
           const s = range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8);
@@ -271,15 +271,27 @@ export class Environment {
   }
 
   private buildProps() {
+    // Trees go in tiles: a wood behind the player's back must cost nothing.
     const groups = new Map<string, typeof this.world.props>();
-    for (const p of [...this.world.props, ...this.world.vents.map((v) => ({ model: "vent", x: v.x, y: v.y, z: v.z, yaw: v.shift, s: 1.35 }))]) groups.set(p.model, [...(groups.get(p.model) ?? []), p]);
+    for (const p of [...this.world.props, ...this.world.vents.map((v) => ({ model: "vent", x: v.x, y: v.y, z: v.z, yaw: v.shift, s: 1.35 }))]) {
+      const key = p.model.startsWith("tree") || p.model === "mushroom" ? `${p.model}/${Math.floor(p.x / 56)}/${Math.floor(p.z / 56)}` : p.model;
+      const list = groups.get(key);
+      if (list) list.push(p);
+      else groups.set(key, [p]);
+    }
+    const looks = new Map<string, { geometry: THREE.BufferGeometry; material: THREE.Material }>();
     const M = new THREE.Matrix4();
     const Q = new THREE.Quaternion();
     const E = new THREE.Euler();
-    for (const [name, list] of groups) {
-      const { geometry, map } = staticMesh(name);
-      this.track(geometry);
-      const mesh = this.track(new THREE.InstancedMesh(geometry, this.propMaterial(name, map), list.length));
+    for (const [key, list] of groups) {
+      const name = key.split("/")[0];
+      let look = looks.get(name);
+      if (!look) {
+        const { geometry, map } = staticMesh(name);
+        look = { geometry: this.track(geometry), material: this.propMaterial(name, map) };
+        looks.set(name, look);
+      }
+      const mesh = this.track(new THREE.InstancedMesh(look.geometry, look.material, list.length));
       list.forEach((p, i) => {
         Q.setFromEuler(E.set(0, p.yaw, 0));
         mesh.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q, new THREE.Vector3(p.s, p.s, p.s)));
@@ -396,7 +408,7 @@ export class Environment {
           gl_FragColor = vec4(c * v * 1.6, v); }`,
     }));
     const mesh = new THREE.Mesh(g, m);
-    mesh.position.set(0, this.world.arena.y + 0.3, 0);
+    mesh.position.set(this.world.arena.x, this.world.arena.y + 0.3, this.world.arena.z);
     mesh.visible = false;
     this.group.add(mesh);
     return mesh;

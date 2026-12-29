@@ -7,6 +7,7 @@ import { AudioSys } from "./audio/audio";
 import { SnapClock } from "./core/clock";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
 import { BIOMES } from "./data/biomes";
+import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
 import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, type Profile, type Settings } from "./data/meta";
 import { QUEST_INFO, type Letter } from "./data/story";
@@ -23,7 +24,7 @@ import { IslandView } from "./player/island";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
 import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
-import { loadModels } from "./render/assets";
+import { loadModels, PROP_MODELS } from "./render/assets";
 import { drawChart } from "./render/chart";
 import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
@@ -37,6 +38,8 @@ import {
 } from "./sim/protocol";
 import { LETTER_PRIZE, Narrator, nextLetter } from "./story";
 import { Store, type Modal, type ShopItem, type Trophy } from "./store";
+import { readDump } from "./world/dump";
+import { Flow } from "./world/flow";
 import { World, type Poi } from "./world/world";
 
 const MAX_PAID_KILLS = 2000;
@@ -93,6 +96,9 @@ export class Game {
   build: Build = {};
   difficulty = 0;
   stage = 0;
+  /** The host's checksum of this island, and its parts if they had to be sent. */
+  private isleSum = 0;
+  private parts: string[] = [];
   inDome = false;
   domes: Zone[] = [];
   private wells: Zone[] = [];
@@ -231,7 +237,7 @@ export class Game {
     ]);
     if (this.disposed) return;
     this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
-    this.loadWorld(new World(20261, 0));
+    this.loadWorld(new World(20261, 0, HOME[0]));
     this.showMenuScene();
     this.store.set({ loading: 1, screen: "menu" });
     this.audio.setMusic("menu");
@@ -497,7 +503,7 @@ export class Game {
     if (this.playing) this.bank(false);
     this.leave();
     this.stopPlaying();
-    this.loadWorld(new World(20261, 0));
+    this.loadWorld(new World(20261, 0, HOME[0]));
     this.store.set({ screen: "menu", modal: "none", lobby: null, hud: null, end: null, banner: null, toasts: [], error: "" });
     this.showMenuScene();
     this.audio.setMusic("menu");
@@ -509,7 +515,7 @@ export class Game {
     }
     this.session.toLobby();
     this.stopPlaying();
-    this.loadWorld(new World(20261, 0));
+    this.loadWorld(new World(20261, 0, HOME[0]));
     this.store.set({ screen: this.session.code ? "lobby" : "menu", modal: "none", hud: null, end: null, banner: null });
     if (!this.session.code) this.leave();
     this.showMenuScene();
@@ -586,7 +592,11 @@ export class Game {
     this.hud = { ...EMPTY_HUD, level: m.level, time: first ? 0 : this.hud.time };
     this.playing = true;
     this.clearKeepers();
-    this.loadWorld(new World(m.seed, m.stage));
+    this.parts = [];
+    this.loadWorld(new World(m.seed, m.stage, m.isle));
+    this.isleSum = m.sum;
+    // Two machines may round differently; then the host's own island is taken instead.
+    if (this.world.sum !== m.sum) this.send({ k: "chart" });
     this.snaps = [];
     this.snapClock.reset();
     this.avatars.clear();
@@ -594,12 +604,7 @@ export class Game {
     this.phoenix = true;
     this.shop = null;
     this.hp = Math.max(this.hp, this.stats.maxHp * 0.7);
-    const slot = Math.max(0, this.session?.slot ?? 0);
-    const s = this.world.spawn;
-    const a = this.world.tramYaw;
-    const x = s.x - Math.sin(a) * (slot - 1.5) * 1.6;
-    const z = s.z + Math.cos(a) * (slot - 1.5) * 1.6;
-    this.body.place({ x, y: this.world.ground(x, z, s.y + 3, 1), z }, Math.atan2(-s.x, -s.z));
+    this.stepOff();
     const b = this.world.biome;
     this.store.set({ screen: "game", modal: "none", end: null, shop: null, cards: null, toasts: [] });
     this.banner(b.name, b.lore, "stage", 6.5);
@@ -615,6 +620,30 @@ export class Game {
       if (m.stage === 0) this.voice.say("run");
       this.voice.say("arrive");
     });
+  }
+
+  /** Puts the player beside the tram, facing the road to the heart of the island. */
+  private stepOff() {
+    const slot = Math.max(0, this.session?.slot ?? 0);
+    const s = this.world.spawn;
+    const { arena, heights, tramYaw: a } = this.world;
+    const to = new Flow(heights, arena.x, arena.z).next(this.world, s.x, s.z) ?? arena;
+    const x = s.x - Math.sin(a) * (slot - 1.5) * 1.6;
+    const z = s.z + Math.cos(a) * (slot - 1.5) * 1.6;
+    this.body.place({ x, y: this.world.ground(x, z, s.y + 3, 1), z }, Math.atan2(to.x - s.x, to.z - s.z));
+  }
+
+  /** The host's island arrives in parts; the last one replaces the ground that was built here. */
+  private takeChart(m: Extract<HostMsg, { k: "chart" }>) {
+    if (m.sum !== this.isleSum || m.i !== this.parts.length) return;
+    this.parts.push(m.part);
+    if (this.parts.length < m.n) return;
+    const dump = readDump(this.parts.join(""), PROP_MODELS);
+    this.parts = [];
+    if (!dump) return;
+    this.loadWorld(new World(this.world.seed, this.world.stage, this.world.level, dump));
+    for (const id of this.hud.used) this.env?.setPoiUsed(id);
+    this.stepOff();
   }
 
   /** Every island opens with a card that changes how the character fights. */
@@ -724,6 +753,9 @@ export class Game {
       case "stage":
         this.beginStage(m);
         return;
+      case "chart":
+        if (this.playing) this.takeChart(m);
+        return;
       case "leave":
         if (this.playing) this.toast(`${this.name(m.slot)} сошёл с рейса`, "info");
         this.avatars.remove(m.slot);
@@ -733,7 +765,7 @@ export class Game {
     }
   }
 
-  private onRunMsg(m: Exclude<HostMsg, { k: "welcome" | "lobby" | "stage" | "leave" }>) {
+  private onRunMsg(m: Exclude<HostMsg, { k: "welcome" | "lobby" | "stage" | "chart" | "leave" }>) {
     const { fx, audio, overlay } = this;
     switch (m.k) {
       case "hud": {
@@ -2210,6 +2242,11 @@ export class Game {
       host: () => (this.session instanceof HostSession ? this.session.sim : null),
       give: (id: string) => { const p = PERK_BY_ID.get(id); if (p) this.gain(p); },
       sparks: (n: number) => { this.sparks += n; },
+      /** Takes a running solo game to a level by its id. */
+      level: (id: string) => {
+        const l = LEVELS.find((v) => v.id === id);
+        if (l && this.session instanceof HostSession) this.session.sim?.loadStage(l.chapter, l);
+      },
     };
   }
 

@@ -1,6 +1,7 @@
 import { assertNever, clamp, range, TAU, type V3 } from "../core/util";
 import type { Quest } from "../data/story";
-import { CYCLE, powerOf, tideLevel, type Power } from "../world/power";
+import { CYCLE, tideLevel, type Power } from "../world/power";
+import { Flow } from "../world/flow";
 import { VENT_R, type Poi } from "../world/world";
 import type { Enemy, HostSim } from "./host";
 import { ES, type HudState, type QuestState } from "./protocol";
@@ -19,18 +20,21 @@ export class Island {
   private lonely = 0;
   private waveT = 0;
   private duelist: Enemy | null = null;
+  /** Walking distances from the errand's place, and for the fireflies the way to their goal. */
+  private around: Flow | null = null;
+  private way: Flow | null = null;
 
   constructor(private readonly sim: HostSim, private readonly stage: number) {
     // The first tide and the first gaze come once people have looked around.
-    this.power = { on: 0, t: stage === 0 ? 48 : 40 };
+    this.power = { on: 0, t: sim.world.level.rule === "tide" ? 48 : 40 };
   }
 
   get tide() {
-    return powerOf(this.stage) === "tide" ? tideLevel(this.sim.world, this.power) : -99;
+    return this.sim.world.level.rule === "tide" ? tideLevel(this.sim.world, this.power) : -99;
   }
 
   tick(dt: number) {
-    const kind = powerOf(this.stage);
+    const kind = this.sim.world.level.rule;
     switch (kind) {
       case "tide":
       case "gaze": {
@@ -87,13 +91,15 @@ export class Island {
 
   private spot(c: V3, near: number, far: number, taken: readonly (readonly number[])[], gap: number): V3 | null {
     const { sim } = this;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 160; i++) {
       const a = sim.rng() * TAU;
       const d = range(sim.rng, near, far);
       const x = c.x + Math.cos(a) * d;
       const z = c.z + Math.sin(a) * d;
       const p = { x, y: 0, z };
-      if (sim.world.height(x, z) < -1 || sim.world.edge(x, z) > 0.9 || sim.world.normal(x, z).y < 0.8) continue;
+      if (!sim.world.firm(x, z, 5) || sim.world.normal(x, z).y < 0.8) continue;
+      // Behind a wall or over a gap does not count as near.
+      if (this.around && this.around.far(x, z) > far * 2.2) continue;
       if (taken.some((t) => Math.hypot(t[0] - x, t[2] - z) < gap)) continue;
       sim.world.resolve(p, 1, 2, 0.5);
       p.y = sim.world.height(p.x, p.z);
@@ -104,17 +110,25 @@ export class Island {
 
   private lay(poi: Poi, q: Quest): QuestState["pts"] | null {
     const { sim } = this;
+    this.around = new Flow(sim.world.heights, poi.x, poi.z);
     const pts: QuestState["pts"] = [];
     const many = (n: number, near: number, far: number, gap: number) => {
-      for (let i = 0; i < n; i++) {
-        const p = this.spot(poi, near, far, pts, gap);
-        if (p) pts.push([p.x, p.y, p.z, 0]);
+      // In a gorge or on a small rock there is less room: look farther and closer together.
+      for (let k = 0; k < 5; k++) {
+        pts.length = 0;
+        for (let i = 0; i < n; i++) {
+          const p = this.spot(poi, near * (1 - k * 0.15), far * (1 + k * 0.35), pts, gap * (1 - k * 0.15));
+          if (!p) break;
+          pts.push([p.x, p.y, p.z, 0]);
+        }
+        if (pts.length === n) return pts;
       }
-      return pts.length === n ? pts : null;
+      return null;
     };
     switch (q) {
       case "fireflies": {
-        const end = this.spot(poi, 44, 60, [], 0) ?? this.spot(poi, 28, 44, [], 0);
+        const end = this.spot(poi, 44, 60, [], 0) ?? this.spot(poi, 28, 44, [], 0) ?? this.spot(poi, 14, 28, [], 0);
+        this.way = end && new Flow(sim.world.heights, end.x, end.z);
         return end && [[poi.x, poi.y + 2, poi.z, 0], [end.x, end.y, end.z, 0]];
       }
       case "pearls":
@@ -159,9 +173,14 @@ export class Island {
         const d = Math.hypot(dx, dz);
         const escort = near(s, 13);
         if (escort) {
-          const step = Math.min(d, 3.7 * dt);
-          s[0] += (dx / (d || 1)) * step;
-          s[2] += (dz / (d || 1)) * step;
+          // The swarm keeps to ground its guards can walk.
+          const via = sim.world.open(s[0], s[2], end[0], end[2]) ? null : this.way?.next(sim.world, s[0], s[2]);
+          const gx = via ? via.x - s[0] : dx;
+          const gz = via ? via.z - s[2] : dz;
+          const g = Math.hypot(gx, gz) || 1;
+          const step = Math.min(g, 3.7 * dt);
+          s[0] += (gx / g) * step;
+          s[2] += (gz / g) * step;
         }
         s[1] += (Math.max(sim.world.height(s[0], s[2]), 0) + 2 - s[1]) * Math.min(1, 3 * dt);
         this.lonely = escort ? 0 : this.lonely + dt;

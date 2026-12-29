@@ -2,6 +2,7 @@ import { clamp, type V3 } from "../core/util";
 import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
 import type { ReactionId, SpellId } from "../data/spells";
+import type { Level } from "../data/levels";
 import type { Quest } from "../data/story";
 import { WEAPON_IDS, type Element, type WeaponId } from "../data/weapons";
 
@@ -107,7 +108,9 @@ export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "
 export type HostMsg =
   | { k: "welcome"; slot: number }
   | { k: "lobby"; players: LobbyPlayer[]; difficulty: number; inRun: boolean; code: string }
-  | { k: "stage"; seed: number; stage: number; difficulty: number; level: number }
+  | { k: "stage"; seed: number; stage: number; difficulty: number; level: number; isle: Level; sum: number }
+  /** The whole island in parts, for a player who built a different one. */
+  | { k: "chart"; i: number; n: number; sum: number; part: string }
   | HudState
   | { k: "die"; id: number; by: number; t: EnemyId; p: V3; elite: boolean; crit: boolean; sp: number }
   | { k: "proj"; kind: ProjKind; list: [number, number, number, number, number, number][]; dmg: number; home: number }
@@ -161,6 +164,8 @@ export type ClientMsg =
   | { k: "take"; id: number }
   | { k: "revive"; slot: number }
   | { k: "ready" }
+  /** The island here came out different from the host's: send it whole. */
+  | { k: "chart" }
   | { k: "xp"; mul: number }
   | { k: "fx"; fx: PlayerFx };
 

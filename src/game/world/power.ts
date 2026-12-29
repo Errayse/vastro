@@ -6,13 +6,10 @@ export interface Power {
   on: 0 | 1 | 2;
   t: number;
 }
-export type PowerKind = "tide" | "geysers" | "gaze";
-export const POWER_KINDS: readonly PowerKind[] = ["tide", "geysers", "gaze"];
-export const powerOf = (stage: number) => POWER_KINDS[stage % POWER_KINDS.length];
 
 /** Seconds of rest, warning and action. Geysers run on the clock of the run instead. */
 export const CYCLE: Record<"tide" | "gaze", readonly [number, number, number]> = { tide: [62, 5, 20], gaze: [58, 5, 6.5] };
-/** Where the star hangs over the last island, as a direction. */
+/** Where the star hangs while the gaze is on, as a direction. */
 export const GAZE = { x: 0.449, y: 0.42, z: -0.789 };
 const EBB = 6;
 const LOW = 15;

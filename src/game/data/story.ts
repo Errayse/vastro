@@ -3,8 +3,6 @@ import type { ClassId } from "./classes";
 export type Speaker = "vera" | "star" | "horn" | ClassId;
 export type Quest = "fireflies" | "pearls" | "valves" | "forge" | "anchors" | "duel";
 export const QUESTS: readonly Quest[] = ["fireflies", "pearls", "valves", "forge", "anchors", "duel"];
-/** Two side errands on every island. */
-export const ISLAND_QUESTS: readonly (readonly [Quest, Quest])[] = [["fireflies", "pearls"], ["valves", "forge"], ["anchors", "duel"]];
 export const QUEST_INFO: Record<Quest, { name: string; todo: string; reward: string }> = {
   fireflies: { name: "Проводы светлячков", todo: "Идите рядом с роем и не подпускайте к нему Тишь", reward: "Осколок редкости Пламя" },
   pearls: { name: "Дары отлива", todo: "Соберите жемчужины, пока они не погасли", reward: "Искры и здоровье" },

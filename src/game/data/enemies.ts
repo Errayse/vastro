@@ -47,12 +47,6 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   eclipse: { id: "eclipse", name: "Затмение", hp: 17500, speed: 7, dmg: 34, r: 4, h: 8, weak: { y: 0, z: 3.2, r: 1.7 }, flying: true, boss: true, xp: 500, sparks: 120, cost: 0, minThreat: 0, color: 0xffb03c },
 };
 
-/** Who comes out of the dark on each island, and how often. */
-export const ROSTER: readonly (readonly (readonly [EnemyId, number])[])[] = [
-  [["shade", 5], ["moth", 2.2], ["crab", 1.7], ["jelly", 1.9]],
-  [["shade", 2.6], ["wick", 2.4], ["cog", 2.4], ["gunner", 1.5], ["brute", 1.3]],
-  [["doll", 3.4], ["shade", 2], ["mourner", 2], ["moth", 1.2], ["weaver", 1.4], ["brute", 0.7]],
-];
 /** Guards of the nest: the first one is an elite. */
 export const NEST_GUARDS: readonly (readonly EnemyId[])[] = [
   ["crab", "shade", "shade", "shade", "jelly", "jelly"],

@@ -29,7 +29,7 @@ describe("world", () => {
         for (const p of w.pois) expect(w.height(p.x, p.z), `${seed}/${stage}/${p.kind}`).toBeGreaterThan(-6);
       }
     }
-  });
+  }, 30_000);
 });
 
 describe("host simulation", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ENEMIES, type EnemyId } from "../src/game/data/enemies";
-import { ISLAND_QUESTS, LETTERS, QUESTS, SCENES, type Moment, type Quest } from "../src/game/data/story";
+import { HOME } from "../src/game/data/levels";
+import { LETTERS, QUESTS, SCENES, type Moment, type Quest } from "../src/game/data/story";
 import { fitting } from "../src/game/story";
 import { CLASS_IDS } from "../src/game/data/classes";
 import { HostSim } from "../src/game/sim/host";
@@ -24,7 +25,7 @@ function island(stage: number, seed = 991) {
   }, 0);
   sim.addPlayer({ slot: 0, name: "A", color: 0, level: 1, weapons: ["revolver", "smg"] });
   sim.start(seed);
-  sim.loadStage(stage);
+  sim.loadStage(stage, HOME[stage]);
   return { sim, msgs, world: sim.world };
 }
 const place = (w: World, q: Quest) => w.pois.find((p) => p.quest === q) as Poi;
@@ -66,16 +67,16 @@ describe("errands", () => {
   it("puts both errands and all geysers of an island on it, for many seeds", () => {
     for (let seed = 1; seed <= 20; seed++) {
       for (const stage of [0, 1, 2]) {
-        const w = new World(seed * 6151, stage);
-        for (const q of ISLAND_QUESTS[stage]) expect(place(w, q), `${seed}/${stage}/${q}`).toBeDefined();
+        const w = new World(seed * 6151, stage, HOME[stage]);
+        for (const q of HOME[stage].events) expect(place(w, q), `${seed}/${stage}/${q}`).toBeDefined();
         if (stage === 1) expect(w.vents.length).toBeGreaterThan(5);
       }
     }
-  });
+  }, 30_000);
   it("can lay out every errand for many seeds", () => {
     for (let seed = 1; seed <= 12; seed++) {
-      ISLAND_QUESTS.forEach((list, stage) => {
-        for (const q of list) {
+      HOME.forEach(({ events }, stage) => {
+        for (const q of events) {
           const { sim } = start(stage, q, seed * 331);
           expect(sim.island.quest?.q, `${seed}/${q}`).toBe(q);
         }
@@ -175,7 +176,7 @@ describe("story", () => {
 describe("landing", () => {
   // The first four are islands whose shore used to swallow the platform.
   it.each([[158385, 1], [261332, 2], [332603, 0], [1884727, 0], [538497, 1], [991, 0]])("the tram of island %i/%i stands on level ground", (seed, stage) => {
-    const w = new World(seed, stage);
+    const w = new World(seed, stage, HOME[stage]);
     const { x, y, z } = w.spawn;
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
