@@ -1,5 +1,5 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
-import { AFFIXES, ENEMIES, FROZEN_DOLL, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
+import { AFFIXES, ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
 import { planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELLS, type ReactionId } from "../data/spells";
@@ -379,8 +379,8 @@ export class HostSim {
     if (e.dead || (e.state === ES.spawn && e.def.boss)) return;
     // Hits found by a client already account for the veil: it saw the same one.
     if (!silent) dmg *= (e.veil || e.thread > 0 ? WARD : 1) * (e.type === "doll" && e.state === ES.idle ? FROZEN_DOLL : 1);
-    if (e.shock > 0) dmg *= 1.15;
-    if (e.frozen > 0) dmg *= 1.2;
+    if (e.shock > 0) dmg *= SHOCKED;
+    if (e.frozen > 0) dmg *= ICED;
     if (e.def.boss) {
       const full = Math.min(dmg, e.room * e.maxHp);
       e.room -= full / e.maxHp;

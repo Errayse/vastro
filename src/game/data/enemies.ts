@@ -71,3 +71,6 @@ export const PLATE = 0.12;
 /** Share of damage that gets through a veil, and through the porcelain of a doll that is being watched. */
 export const WARD = 0.4;
 export const FROZEN_DOLL = 0.5;
+/** Damage taken by those who are charged or frozen. The host applies it; the counter of the range repeats it. */
+export const SHOCKED = 1.15;
+export const ICED = 1.2;
