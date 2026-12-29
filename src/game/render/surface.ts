@@ -109,7 +109,7 @@ let surf: THREE.WebGLRenderTarget | null = null;
 let mist: THREE.WebGLRenderTarget | null = null;
 let pmrem: THREE.PMREMGenerator | null = null;
 /** Shared by every material that shows a surface; filled by `drawSurfaces`. */
-export const surfaces = { uSurf: { value: null as THREE.Texture | null }, uMist: { value: null as THREE.Texture | null } };
+export const surfaces = { uSurf: { value: null as THREE.Texture | null }, uMist: { value: null as THREE.Texture | null }, /** Small relief and pores; the low quality goes without. */ detail: true };
 
 /** Draws the textures once. Must run before the first frame. */
 export function drawSurfaces(renderer: THREE.WebGLRenderer) {

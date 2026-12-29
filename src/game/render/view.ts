@@ -4,7 +4,7 @@ import type { Quality } from "./env";
 import type { Ripple } from "./fx";
 import type { Biome } from "../data/biomes";
 import { SoftPass } from "./soft";
-import { disposeSurfaces, drawSurfaces } from "./surface";
+import { disposeSurfaces, drawSurfaces, surfaces } from "./surface";
 
 const GRADE = `
 uniform vec3 uLow, uHigh;
@@ -110,6 +110,7 @@ export class View {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     drawSurfaces(this.renderer);
+    surfaces.detail = q.detail;
     this.quality = q;
     this.composer = this.build();
     this.resize();
@@ -117,6 +118,14 @@ export class View {
 
   setQuality(q: Quality) {
     this.quality = q;
+    if (surfaces.detail !== q.detail) {
+      surfaces.detail = q.detail;
+      // Foes, heroes and guns outlive the change, so their shaders are built again.
+      for (const scene of [this.scene, this.gunScene]) scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        for (const it of Array.isArray(m) ? m : m ? [m] : []) if (it instanceof THREE.MeshStandardMaterial) it.needsUpdate = true;
+      });
+    }
     this.composer.dispose();
     this.composer = this.build();
     this.resize();

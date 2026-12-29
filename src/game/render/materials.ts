@@ -155,10 +155,12 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
   const key = JSON.stringify({ ...o, fx: !!o.fx });
   const { metal = 0, gloss = 0.2, relief = 0, grain = 0, moss = 0, through = 0 } = o.stuff ?? {};
   const { size = 1 } = o;
-  const fine = !o.plain && !!surfaces.uSurf.value;
+  // Asked anew at every build of the shader: the quality may change while the material lives.
+  const isFine = () => !o.plain && surfaces.detail && !!surfaces.uSurf.value;
   const f = (v: number) => v.toFixed(4);
-  mat.customProgramCacheKey = () => key + fine;
+  mat.customProgramCacheKey = () => key + isFine();
   mat.onBeforeCompile = (s) => {
+    const fine = isFine();
     s.uniforms.uTime = shared.uTime;
     s.uniforms.uRimC = shared.uRim;
     s.uniforms.uLit = shared.uLit;
