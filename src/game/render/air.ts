@@ -24,14 +24,16 @@ export class Air {
   constructor(world: World, q: Quality) {
     const { air, mote, drift } = world.biome;
     this.sparks(Math.round(air.density * (0.4 + 0.6 * q.grass)), mote, new THREE.Vector3(air.x, air.y, air.size));
+    // Under a vault there is no wind, and the lamps there are real lights.
+    for (const v of shared.uLamp.value) v.set(0, -999, 0, 1);
+    for (const c of shared.uLampC.value) c.set(0, 0, 0);
+    if (world.roof) return;
     this.leaves(Math.round((air.density / 5) * (0.4 + 0.6 * q.grass)), drift, new THREE.Vector3(Math.max(0.8, air.x), 0, 0));
     if (q.detail) this.mist(world);
     for (const p of [...world.props, ...world.pois.map((v) => ({ model: v.kind, x: v.x, y: v.y, z: v.z, s: 1 }))]) {
       const l = LAMPS[p.model];
       if (l) this.lamps.push({ x: p.x, y: p.y + l.y * p.s, z: p.z, far: l.far * Math.sqrt(p.s), power: l.power, color: new THREE.Color(l.color) });
     }
-    for (const v of shared.uLamp.value) v.set(0, -999, 0, 1);
-    for (const c of shared.uLampC.value) c.set(0, 0, 0);
   }
 
   private keep<T extends { dispose(): void }>(d: T): T {

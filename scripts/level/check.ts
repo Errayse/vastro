@@ -29,7 +29,7 @@ function outline(w: World) {
     const v = (Math.floor(i / 48) - 23.5) * 5.6 * w.scale;
     const h = w.height(u * c - v * s, u * s + v * c);
     // Bands of 7 metres: relief counts as much as the shore.
-    out[i] = h < -3 ? 0 : 1 + Math.floor(Math.max(0, h) / 7);
+    out[i] = h < -3 || w.room(u * c - v * s, u * s + v * c) < 1 ? 0 : 1 + Math.floor(Math.max(0, h) / 7);
   }
   return out;
 }

@@ -22,7 +22,7 @@ export const shared = {
 };
 
 let patched = false;
-/** Fog that thickens toward the abyss and glows in the direction of the star. */
+/** Fog that thickens toward the abyss and glows in the direction of the star. A negative density means that there is no sky, so no glow either. */
 export function patchFog() {
   if (patched) return;
   patched = true;
@@ -42,10 +42,10 @@ export function patchFog() {
   #endif`;
   THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
     float fogY = cameraPosition.y + vFogW.y;
-    float fogD = fogDensity * (1.0 + 2.2 * smoothstep(2.0, -20.0, fogY));
+    float fogD = abs(fogDensity) * (1.0 + 2.2 * smoothstep(2.0, -20.0, fogY));
     float fogF = 1.0 - exp(-fogD * fogD * vFogDepth * vFogDepth);
     vec3 fogDir = vFogW / max(vFogDepth, 0.001);
-    float fogSun = pow(max(dot(fogDir, normalize(vec3(0.45, 0.42, -0.79))), 0.0), 5.0);
+    float fogSun = step(0.0, fogDensity) * pow(max(dot(fogDir, normalize(vec3(0.45, 0.42, -0.79))), 0.0), 5.0);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * (1.0 + fogSun * 0.9) + vec3(0.16, 0.08, 0.02) * fogSun, fogF);
   #endif`;
   patchLight();

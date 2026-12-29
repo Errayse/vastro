@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
-import { CELL, type Islet, type Prop, type World } from "../world/world";
+import { CELL, type Islet, type Poi, type Prop, type World } from "../world/world";
 import { staticMesh } from "./assets";
 import { Air } from "./air";
 import { flower, pebble, tuft } from "./flora";
@@ -48,6 +48,14 @@ const DETAIL = [[1, 85], [2, 190], [4, Infinity]] as const;
 const TILE = 56;
 const WOOD_NEAR = 105;
 const GRASS = 20;
+/** Lamps, crystals and the like that really shine under the ground: only so many of the nearest at once. */
+const SHINE: Record<string, { color: number; y: number; power: number; far?: number } | undefined> = {
+  lamp: { color: 0xffb866, y: 3.5, power: 60 }, beacon: { color: 0xffa050, y: 7, power: 90 }, crystal: { color: 0xb8a0ff, y: 1.6, power: 34 },
+  mushroom: { color: 0x7affd8, y: 2.6, power: 34 }, boiler: { color: 0xff8a40, y: 2.4, power: 60 }, forge: { color: 0xff8a40, y: 1.6, power: 50 }, tram: { color: 0xffd9a0, y: 4.5, power: 80 },
+  // The hall of the boss is lit from above, or the fight would be lost in the dark.
+  gate: { color: 0xcfe0ff, y: 17, power: 520, far: 70 },
+};
+const SHINING = 6;
 /** Squares of grass sown in one frame while running. */
 const SOW = 2;
 
@@ -63,6 +71,7 @@ export class Environment {
   readonly sun: THREE.DirectionalLight;
   readonly beaconBeams: THREE.Mesh[] = [];
   readonly poiMeshes = new Map<number, THREE.Mesh>();
+  private readonly mouths = new Map<number, THREE.Mesh>();
   /** Grass grows only around the player. A square without any is null. */
   private readonly grass = new Map<number, { mesh: THREE.Group | null; x: number; z: number }>();
   private blade!: { geometry: THREE.BufferGeometry; material: THREE.Material; patch: ReturnType<typeof makeNoise> };
@@ -79,12 +88,17 @@ export class Environment {
   private readonly air: Air;
   private gateOpen = 0;
   private readonly glow: THREE.WebGLRenderTarget | null;
+  /** Under the ground: places that shine, the lights shared between them, and the lamp the player carries. */
+  private readonly shine: { x: number; y: number; z: number; color: number; power: number; far: number }[] = [];
+  private readonly lights: { light: THREE.PointLight; at: number }[] = [];
+  private lantern: THREE.PointLight | null = null;
 
   constructor(readonly world: World, scene: THREE.Scene, private readonly q: Quality) {
     const b = world.biome;
     this.sky = new Sky(b);
-    this.group.add(this.sky.group);
-    scene.fog = new THREE.FogExp2(b.fog, b.fogDensity);
+    if (!world.roof) this.group.add(this.sky.group);
+    scene.background = world.roof ? new THREE.Color(b.fog) : null;
+    scene.fog = new THREE.FogExp2(b.fog, world.roof ? -b.fogDensity : b.fogDensity);
     shared.uRim.value.set(b.hemiSky);
     for (const v of shared.uLit.value) v.set(0, -999, 0, 0);
 
@@ -95,10 +109,11 @@ export class Environment {
     // What the star does not reach is lit by the whole sky at once.
     this.glow = skyLight({ top: b.skyTop, mid: b.skyMid, low: b.skyLow, ground: b.hemiGround, star: b.moon, sun: shared.uSunDir.value });
     scene.environment = this.glow?.texture ?? null;
-    scene.environmentIntensity = 0.9;
-    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, this.glow ? 0.95 : 1.7));
+    scene.environmentIntensity = world.roof ? 0.35 : 0.9;
+    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
     this.sun = new THREE.DirectionalLight(b.moon, b.moonIntensity);
-    if (q.shadow) {
+    // The vault would keep every ray of the star out.
+    if (q.shadow && !world.roof) {
       this.sun.castShadow = true;
       this.sun.shadow.mapSize.set(q.shadow, q.shadow);
       const c = this.sun.shadow.camera;
@@ -114,7 +129,12 @@ export class Environment {
     this.group.add(this.sun, this.sun.target);
 
     this.view = Math.min(620, 2.05 / b.fogDensity);
-    this.buildTerrain();
+    const mat = this.groundMaterial();
+    this.buildTerrain(world.heights, mat, false);
+    if (world.roof) {
+      this.buildTerrain(world.roof, mat, true);
+      this.buildLights();
+    }
     this.buildGrass();
     this.buildProps();
     this.buildIslets();
@@ -132,9 +152,12 @@ export class Environment {
   }
 
   /** One set of points for the whole island; near and far squares pick more or fewer of them. */
-  private buildTerrain() {
+  private buildTerrain(heights: Float32Array, mat: THREE.Material, over: boolean) {
     const w = this.world;
-    const { grid, half, heights } = w;
+    const { grid, half } = w;
+    const side = over ? -1 : 1;
+    const hidden = this.deepRock();
+    const gone = (k: number) => heights[k] < -60 || hidden?.[k] === 1;
     // Every border of a square exists twice: the second row hangs lower and closes the cracks between coarse and fine neighbours.
     const lines = Math.floor((grid - 1) / CHUNK) + 1;
     const across = grid * grid;
@@ -145,14 +168,14 @@ export class Environment {
     const put = (k: number, i: number, j: number, drop: number) => {
       const at = j * grid + i;
       pos[k * 3] = i * CELL - half;
-      pos[k * 3 + 1] = heights[at] - drop;
+      pos[k * 3 + 1] = heights[at] - drop * side;
       pos[k * 3 + 2] = j * CELL - half;
       const nx = heights[i > 0 ? at - 1 : at] - heights[i < grid - 1 ? at + 1 : at];
       const nz = heights[j > 0 ? at - grid : at] - heights[j < grid - 1 ? at + grid : at];
       const l = Math.sqrt(nx * nx + nz * nz + 4 * CELL * CELL);
-      normal[k * 3] = nx / l;
-      normal[k * 3 + 1] = (2 * CELL) / l;
-      normal[k * 3 + 2] = nz / l;
+      normal[k * 3] = (nx / l) * side;
+      normal[k * 3 + 1] = ((2 * CELL) / l) * side;
+      normal[k * 3 + 2] = (nz / l) * side;
       trail[k] = w.trail[at];
     };
     for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) put(j * grid + i, i, j, 0);
@@ -164,7 +187,6 @@ export class Environment {
       }
     }
     const points = { position: new THREE.BufferAttribute(pos, 3), normal: new THREE.BufferAttribute(normal, 3), aTrail: new THREE.BufferAttribute(trail, 1) };
-    const mat = this.groundMaterial();
     for (let cj = 0; cj < grid - 1; cj += CHUNK) {
       for (let ci = 0; ci < grid - 1; ci += CHUNK) {
         const ei = Math.min(grid - 1, ci + CHUNK);
@@ -174,6 +196,7 @@ export class Environment {
         for (let j = cj; j <= ej; j++) {
           for (let i = ci; i <= ei; i++) {
             const h = heights[j * grid + i];
+            if (hidden?.[j * grid + i]) continue;
             if (h < bottom) bottom = h;
             if (h > top) top = h;
           }
@@ -188,12 +211,13 @@ export class Environment {
               const i1 = Math.min(ei, i + step);
               const j1 = Math.min(ej, j + step);
               const q = [j * grid + i, j1 * grid + i, j * grid + i1, j1 * grid + i1];
-              if (Math.max(heights[q[0]], heights[q[1]], heights[q[2]], heights[q[3]]) < -60) continue;
-              idx.push(q[0], q[1], q[2], q[2], q[1], q[3]);
+              if (q.every(gone)) continue;
+              if (over) idx.push(q[0], q[2], q[1], q[2], q[3], q[1]);
+              else idx.push(q[0], q[1], q[2], q[2], q[1], q[3]);
             }
           }
           const hem = (a: number, b: number, c: number, d: number) => {
-            if (Math.max(heights[a], heights[b]) > -60) idx.push(a, b, c, b, d, c, a, c, b, b, c, d);
+            if (!gone(a) || !gone(b)) idx.push(a, b, c, b, d, c, a, c, b, b, c, d);
           };
           for (const j of [cj, ej]) if (j % CHUNK === 0) for (let i = ci; i < ei; i += step) {
             const i1 = Math.min(ei, i + step);
@@ -220,6 +244,72 @@ export class Environment {
     }
   }
 
+  /** Grid points so far inside the rock that nobody can see them. */
+  private deepRock(): Uint8Array | null {
+    const w = this.world;
+    if (!w.roof) return null;
+    const { grid } = w;
+    const reach = 5;
+    // Open air spreads by a few points along the rows, then along the columns.
+    const spread = (from: Uint8Array, step: number, other: number) => {
+      const to = new Uint8Array(from.length);
+      for (let a = 0; a < grid; a++) {
+        let last = -99;
+        for (let b = 0; b < grid + reach; b++) {
+          if (b < grid && from[a * other + b * step]) last = b;
+          const at = b - reach;
+          if (at >= 0 && last >= at - reach) to[a * other + at * step] = 1;
+        }
+      }
+      return to;
+    };
+    const open = Uint8Array.from({ length: grid * grid }, (_, k) => (w.rock(k) ? 0 : 1));
+    return spread(spread(open, 1, grid), grid, 1).map((v) => 1 - v);
+  }
+
+  /** Where light comes from when there is no sky. */
+  private buildLights() {
+    const w = this.world;
+    const things = [...w.props, ...w.pois.map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 })), ...(w.level.delve ? [{ model: "gate", ...w.arena, s: 1 }] : [])];
+    for (const p of things) {
+      const o = SHINE[p.model];
+      if (o) this.shine.push({ x: p.x, y: p.y + o.y * p.s, z: p.z, color: o.color, power: o.power, far: o.far ?? 30 });
+    }
+    for (let i = 0; i < SHINING; i++) {
+      const light = new THREE.PointLight(0xffffff, 0, 30, 1.6);
+      this.lights.push({ light, at: -1 });
+      this.group.add(light);
+    }
+    this.lantern = new THREE.PointLight(0xffe2b8, 26, 30, 1.5);
+    this.group.add(this.lantern);
+  }
+
+  /** The nearest lamps shine. One left behind fades before its light moves on. */
+  private relight(cam: THREE.Vector3, dt: number) {
+    this.lantern?.position.copy(cam);
+    const near: { i: number; d: number }[] = [];
+    this.shine.forEach((s, i) => {
+      const d = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z);
+      if (d < 75) near.push({ i, d });
+    });
+    const want = near.sort((a, b) => a.d - b.d).slice(0, SHINING).map((n) => n.i);
+    const waiting = want.filter((i) => !this.lights.some((l) => l.at === i));
+    for (const l of this.lights) {
+      const keep = want.includes(l.at);
+      if (!keep && l.light.intensity < 0.5) {
+        l.at = waiting.shift() ?? -1;
+        const s = this.shine[l.at];
+        if (s) {
+          l.light.position.set(s.x, s.y, s.z);
+          l.light.color.set(s.color);
+          l.light.distance = s.far;
+        }
+      }
+      const goal = want.includes(l.at) ? this.shine[l.at].power : 0;
+      l.light.intensity += (goal - l.light.intensity) * (1 - Math.exp(-5 * dt));
+    }
+  }
+
   private groundMaterial() {
     const b = this.world.biome;
     const fine = this.q.detail && !!surfaces.uSurf.value;
@@ -231,7 +321,7 @@ export class Environment {
     const shore = this.world.rule === "tide" ? this.world.tideY : -999;
     m.customProgramCacheKey = () => `ground${fine}${b.vein}`;
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore } });
+      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore }, uWorm: { value: new THREE.Color(b.mote).multiplyScalar(this.world.roof ? 1 : 0) } });
       s.vertexShader = s.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aTrail; varying float vTrail; varying vec3 vW; varying vec3 vWN;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTrail = aTrail; vW = (modelMatrix * vec4(position,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);");
@@ -249,7 +339,7 @@ export class Environment {
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
           ${fine ? SURF_PARS : ""}
-          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime, uShore; ${TERRAIN_FRAG} ${LAMP_PARS}
+          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime, uShore; uniform vec3 uWorm; ${TERRAIN_FRAG} ${LAMP_PARS}
           vec3 meadow(vec2 p, vec3 a, vec3 b, float fine) { float big = tn(p * 0.045) * 0.6 + tn(p * 0.13) * 0.4; return mix(a, b, clamp(big * 0.95 + fine * 0.3 - 0.18, 0.0, 1.0)); }`)
         .replace("#include <color_fragment>", `
           vec3 wn = normalize(vWN);
@@ -309,6 +399,14 @@ export class Environment {
           for (int i = 0; i < 3; i++) {
             float d = length(vW - uLit[i].xyz);
             totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.66, 0.32) * uLit[i].w * (1.15 * exp(-d * d / 1100.0) + 0.5 * exp(-d * d / 60.0));
+          }
+          // Glow-worms hang from the vault in flocks.
+          if (vWN.y < -0.5) {
+            vec2 cell = floor(vW.xz * 1.6);
+            float pick = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+            vec2 off = vec2(pick, fract(pick * 57.0)) * 0.5 + 0.25;
+            float dotW = smoothstep(0.13, 0.0, length(fract(vW.xz * 1.6) - off)) * step(0.55, pick);
+            totalEmissiveRadiance += uWorm * dotW * smoothstep(0.42, 0.7, tn(vW.xz * 0.06 + 9.0)) * (1.1 + 0.6 * sin(uTime * (0.4 + pick) + pick * 60.0));
           }`);
     };
     return m;
@@ -402,10 +500,10 @@ export class Environment {
       const x = (cx + r()) * GRASS;
       const z = (cz + r()) * GRASS;
       const h = w.height(x, z);
-      if (h < -3 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
+      if (h < -3 || w.room(x, z) < 2 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
       if (w.normal(x, z).y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)] > 0.5) continue;
       const patch = this.blade.patch.fbm(x * 0.05, z * 0.05, 2);
-      if (patch < -0.16 && r() < 0.75) continue;
+      if (patch < (w.roof ? 0.12 : -0.16) && r() < (w.roof ? 0.95 : 0.75)) continue;
       at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
     }
     // Flowers keep together in patches; stones lie anywhere, more of them by the roads.
@@ -677,6 +775,17 @@ export class Environment {
           this.poiMeshes.set(p.id, m);
           break;
         }
+        case "stash": {
+          const m = make("crystal", p.x, p.y - 0.1, p.z, p.yaw);
+          m.scale.setScalar(0.42);
+          this.poiMeshes.set(p.id, m);
+          break;
+        }
+        case "haven":
+          break;
+        case "cave":
+          this.buildMouth(p);
+          break;
         case "altar":
         case "mailbox":
         case "well":
@@ -692,6 +801,55 @@ export class Environment {
       }
     }
     for (const p of this.world.pads) this.pads.push(make("jumppad", p.x, p.y, p.z, 0));
+  }
+
+  private lockMesh: THREE.Mesh | null = null;
+  /** The veil around a hall that was shut. */
+  setLock(l: { x: number; z: number; r: number } | null) {
+    if (!l) {
+      if (this.lockMesh) this.lockMesh.visible = false;
+      return;
+    }
+    if (!this.lockMesh) {
+      this.lockMesh = new THREE.Mesh(this.track(new THREE.CylinderGeometry(1, 1, 1, 72, 1, true).translate(0, 0.5, 0)), this.track(new THREE.ShaderMaterial({
+        transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: shared.uTime, uMist: surfaces.uMist },
+        vertexShader: "varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+        fragmentShader: `varying vec2 vU; uniform float uTime; uniform sampler2D uMist;
+          void main(){
+            // Thorns of light: threads that grow from the ground and never stand still.
+            vec2 q = vec2(vU.x * 9.0, vU.y * 1.1 - uTime * 0.05);
+            float n = texture2D(uMist, q * 0.5).x, m = texture2D(uMist, q * vec2(1.0, 0.7) + uTime * 0.02 + n * 0.15).y;
+            float thread = 1.0 - smoothstep(0.015, 0.07, abs(n - m));
+            float foot = 1.0 - smoothstep(0.0, 0.05, abs(vU.y - 0.17));
+            float k = (0.10 + thread * 0.95 + foot * 0.35) * pow(1.0 - vU.y, 1.8);
+            gl_FragColor = vec4(mix(vec3(0.95, 0.12, 0.26), vec3(1.0, 0.62, 0.55), thread) * k, 1.0); }`,
+      })));
+      this.group.add(this.lockMesh);
+    }
+    this.lockMesh.visible = true;
+    this.lockMesh.position.set(l.x, this.world.height(l.x, l.z) - 2, l.z);
+    this.lockMesh.scale.set(l.r, 13, l.r);
+  }
+
+  /** The dark under the arch of a dungeon: it swallows light and turns slowly. */
+  private buildMouth(p: Poi) {
+    const m = this.track(new THREE.ShaderMaterial({
+      transparent: true, side: THREE.DoubleSide,
+      uniforms: { uTime: shared.uTime, uMist: surfaces.uMist, uC: { value: new THREE.Color(this.world.roof ? 0xffd9a0 : 0x8f7bff) } },
+      vertexShader: "varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: `varying vec2 vU; uniform float uTime; uniform vec3 uC; uniform sampler2D uMist;
+        void main(){ vec2 q = vec2(vU.x, vU.y * 1.15 + 0.1); float r = length(q), a = atan(q.y, q.x);
+          float turn = a * 0.955 + log(max(r, 0.05)) * 1.4;
+          float sw = smoothstep(0.35, 0.75, texture2D(uMist, vec2(turn - uTime * 0.03, log(max(r, 0.05)) * 0.5 + uTime * 0.09)).x);
+          float rim = smoothstep(0.55, 0.98, r);
+          vec3 c = mix(vec3(0.004, 0.004, 0.014), uC * 0.8, smoothstep(0.3, 1.0, r) * sw * 0.75 + rim * 0.2);
+          gl_FragColor = vec4(c, smoothstep(1.06, 0.9, r)); }`,
+    }));
+    const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(4.2, 5)), m);
+    mesh.position.set(p.x, p.y + 2.2, p.z);
+    mesh.rotation.y = p.yaw;
+    this.group.add(mesh);
+    this.mouths.set(p.id, mesh);
   }
 
   private buildGate() {
@@ -738,6 +896,9 @@ export class Environment {
   }
 
   setPoiUsed(id: number) {
+    // The way down has fallen in.
+    const mouth = this.mouths.get(id);
+    if (mouth) mouth.visible = false;
     const m = this.poiMeshes.get(id);
     const kind = this.world.pois[id]?.kind;
     if (!m || kind === "beacon") return;
@@ -759,6 +920,7 @@ export class Environment {
     shared.uViewer.value.copy(feet);
     this.reveal(cam.x, cam.z, SOW);
     this.air.update(cam, dt);
+    if (this.lights.length) this.relight(cam, dt);
     // Snap the shadow camera to texels so shadow edges do not crawl.
     const snap = 92 / Math.max(this.q.shadow, 1);
     const sx = Math.round(feet.x / snap) * snap;
@@ -773,6 +935,7 @@ export class Environment {
 
   dispose(scene: THREE.Scene) {
     scene.remove(this.group);
+    scene.background = null;
     for (const g of this.grass.values()) if (g.mesh) lift(g.mesh);
     this.glow?.dispose();
     scene.environment = null;
