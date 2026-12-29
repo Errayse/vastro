@@ -298,7 +298,7 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .ware:hover:not(:disabled) { border-image-source: var(--plate-lit); } .ware:disabled { opacity: 0.5; }
 /* The camp: the panel stands on the left, so the gun in hand or the figure at the mirror stays in view. */
 .modal-side { right: auto; width: min(47rem, 62vw); align-items: stretch; justify-content: flex-start; gap: 1rem; padding: 1.6rem 1.8rem; background: linear-gradient(90deg, rgb(8 12 25 / 0.95) 82%, transparent); }
-.modal-side.modal-wide { width: 100%; align-items: center; background: radial-gradient(ellipse at 50% 40%, rgb(20 28 58 / 0.9), rgb(8 12 25 / 0.96)); } .modal-wide > header { width: min(66rem, 100%); }
+.modal-side.modal-wide { width: 100%; align-items: stretch; background: radial-gradient(ellipse at 50% 40%, rgb(20 28 58 / 0.9), rgb(8 12 25 / 0.96)); } .modal-wide > .web-wrap { flex: 1; }
 .modal-side > header { display: flex; gap: 1.2rem; align-items: flex-start; } .modal-side header p { color: var(--soft); max-width: 30em; } .purses { display: flex; gap: 1.2rem; margin-left: auto; } .purses .purse { font-size: 1.4rem; }
 .modal-side > .seg { align-self: flex-start; } .modal-side > .scroll { flex: 1; } .modal-side > .actions { margin-top: auto; }
 .part { width: 0.95em; height: 0.95em; flex: none; color: #e0b878; } .sparks .part { margin-left: 0.7rem; } .primary .part { color: #6b3d0c; }
