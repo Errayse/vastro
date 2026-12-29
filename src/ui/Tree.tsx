@@ -9,6 +9,7 @@ import {
 } from "@/game/data/tree";
 import { clamp } from "@/game/core/util";
 import type { Game } from "@/game/game";
+import { picture } from "@/lib/files";
 import { Art, Lamps } from "./art";
 import { Ember } from "./icons";
 
@@ -140,7 +141,7 @@ export function Tree({ game }: { game: Game }) {
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); press(n.id); } }}
               >
                 {n.kind === "keystone" ? <rect className="rim" x={-r} y={-r} width={2 * r} height={2 * r} rx="1" transform="rotate(45)" /> : <circle className="rim" r={r} />}
-                <image href={start ? `/ui/face_${p.cls}.webp` : `/ui/art/${n.art}.webp`} x={-r * 0.86} y={-r * 0.86} width={r * 1.72} height={r * 1.72} clipPath="url(#round)" />
+                <image href={start ? picture(`face_${p.cls}.webp`) : picture(`art/${n.art}.webp`)} x={-r * 0.86} y={-r * 0.86} width={r * 1.72} height={r * 1.72} clipPath="url(#round)" />
               </g>
             );
           })}

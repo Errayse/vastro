@@ -5,6 +5,7 @@ import { kitOf } from "@/game/data/meta";
 import { SPELLS } from "@/game/data/spells";
 import { WEAPONS } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
+import { picture } from "@/lib/files";
 import { Art, Face, Gun, Lamps, tone } from "./art";
 
 const GAUGES = ["Здоровье", "Скорость", "Оружие", "Заклинания"] as const;
@@ -22,7 +23,7 @@ export function HeroPicker({ game, action }: { game: Game; action: React.ReactNo
   const c = CLASSES[game.profile.cls];
   return (
     <div className="hero" style={tone(c.color)}>
-      <div className="hero-figure"><img key={c.id} src={`/ui/class_${c.id}.webp`} alt="" draggable={false} /></div>
+      <div className="hero-figure"><img key={c.id} src={picture(`class_${c.id}.webp`)} alt="" draggable={false} /></div>
       <section className="hero-about" aria-label={c.name}>
         <div><span>{c.tag}</span><h2>{c.name}</h2><p className="hero-lead">{c.desc}</p></div>
         <div className="knack">
