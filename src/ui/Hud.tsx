@@ -16,9 +16,8 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
       {h && (
         <div className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
           <div className="hud-tl">
-            <div className="lvl" title="Уровень отряда"><b>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
+            <div key={h.level} className="lvl" title="Уровень отряда"><b>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
             <div className="sparks"><Spark />{h.sparks}<Part />{h.parts}</div>
-            {h.picks > 0 && <div className="picks"><kbd>Tab</kbd> Осколки: {h.picks}</div>}
             <ul className="team">
               {h.team.map((t) => (
                 <li key={t.slot} className={t.down || t.dead ? "down" : ""}>
@@ -95,6 +94,12 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               {h.mag > 0 && <><b className={h.ammo <= h.mag * 0.25 ? "low" : ""}>{h.reloading > 0 ? <i style={{ transform: `scaleX(${h.reloading})` }} /> : h.ammo}</b><em>/{h.mag}</em></>}
             </div>
           </div>
+          {h.picks > 0 && !h.down && (
+            <div key={h.picks} className="picks" role="status">
+              <span className="picks-fan" aria-hidden="true"><i /><i /><i /></span>
+              <p><b>{h.picks > 1 ? `Ждут осколки: ${h.picks}` : "Осколок ждёт"}</b><span><kbd>Tab</kbd> выбрать усиление</span></p>
+            </div>
+          )}
           <div className="hud-bottom">
             {h.prompt && (
               <div className={h.prompt.bad ? "prompt bad" : "prompt"}>
@@ -111,11 +116,23 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
           )}
         </div>
       )}
-      {s.banner && s.modal === "none" && <div key={s.banner.id} className={`banner banner-${s.banner.tone}`}><h2>{s.banner.title}</h2><p>{s.banner.sub}</p></div>}
+      {s.banner && !s.grown && s.modal === "none" && <div key={s.banner.id} className={`banner banner-${s.banner.tone}`}><h2>{s.banner.title}</h2><p>{s.banner.sub}</p></div>}
+      {s.grown && s.modal === "none" && !s.map && <LevelUp key={s.grown.id} level={s.grown.level} />}
       <ul className="toasts" aria-live="polite">{s.toasts.map((t) => <li key={t.id} className={`toast-${t.tone}`}><b>{t.text}</b>{t.sub && <span>{t.sub}</span>}</li>)}</ul>
       {s.line && s.modal !== "letter" && s.modal !== "perks" && s.modal !== "trophy" && <Speech line={s.line} />}
       {!s.locked && s.modal === "none" && <button className="relock" onClick={() => game.input.lock()}>Нажми, чтобы продолжить</button>}
     </>
+  );
+}
+
+/** The medal of a new level, struck in the middle of the screen. */
+function LevelUp({ level }: { level: number }) {
+  return (
+    <div className="grown" role="status">
+      <div className="medal"><i /><b>{level}</b></div>
+      <h2>Новый уровень</h2>
+      <p>Немного здоровья вернулось, осколок ждёт. <kbd>Tab</kbd></p>
+    </div>
   );
 }
 

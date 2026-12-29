@@ -188,6 +188,8 @@ export class Game {
   private mateHook = new Map<number, V3>();
   private toastId = 0;
   private bannerT = 0;
+  /** Since the waiting shards were last heard. */
+  private nagT = 0;
   private hint = 0;
   private hintT = 0;
   private bossBar = 0;
@@ -195,7 +197,6 @@ export class Game {
   private lastT = 0;
   private worker: Worker | null = null;
   private stopCrew = () => {};
-  private warnedPicks = false;
   private rng = makeRng(randomSeed());
   private disposed = false;
   private frames = 0;
@@ -549,7 +550,7 @@ export class Game {
     this.leave();
     this.stopPlaying();
     this.loadWorld(new World(20261, 0, HOME[0]));
-    this.store.set({ screen: "menu", modal: "none", lobby: null, hud: null, end: null, banner: null, toasts: [], error: "" });
+    this.store.set({ screen: "menu", modal: "none", lobby: null, hud: null, end: null, banner: null, toasts: [], grown: null, error: "" });
     this.showMenuScene();
     this.audio.setMusic("menu");
   }
@@ -981,9 +982,7 @@ export class Game {
       }
       case "level":
         this.picks.push({ floor: "common", title: `Уровень ${m.level}`, list: null });
-        audio.play("level_up");
-        this.flashFx = Math.max(this.flashFx, 0.35);
-        fx.shell({ ...this.body.p, y: this.body.p.y + 1 }, 0.5, 6, 0.7, 0xffd98a);
+        this.showLevel(m.level);
         this.heal(this.stats.maxHp * 0.12);
         break;
       case "used":
@@ -1645,6 +1644,12 @@ export class Game {
       crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
       spread: combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
     });
+    // Shards nobody has looked at call again every now and then.
+    this.nagT = this.picks.length && modal === "none" ? this.nagT + real : 0;
+    if (this.nagT > 14) {
+      this.nagT = 0;
+      this.audio.play("card_open", { vol: 0.45 });
+    }
     this.uiT -= real;
     if (this.uiT <= 0) {
       this.uiT = 0.07;
@@ -2296,6 +2301,21 @@ export class Game {
     }, time * 1000);
   }
 
+  /** A new level is for the whole squad: everyone flares up, and the medal stands on the screen for a while. */
+  private showLevel(level: number) {
+    const { fx } = this;
+    this.audio.play("level_up");
+    this.flashFx = Math.max(this.flashFx, 0.6);
+    fx.levelUp(this.body.p, true);
+    for (const a of this.avatars.list.values()) if (!(a.snap.flags & (PF.down | PF.dead))) fx.levelUp(a.snap, false);
+    const id = ++this.toastId;
+    this.nagT = 0;
+    this.store.set({ grown: { id, level } });
+    setTimeout(() => {
+      if (this.store.state.grown?.id === id) this.store.set({ grown: null });
+    }, 3400);
+  }
+
   private markers(): Marker[] {
     const out: Marker[] = [];
     const beacons = this.world.pois.filter((p) => p.kind === "beacon");
@@ -2445,10 +2465,6 @@ export class Game {
   private pushHud() {
     const { combat, body, stats } = this;
     if (!combat) return;
-    if (this.picks.length && !this.warnedPicks) {
-      this.warnedPicks = true;
-      if (this.profile.stats.runs < 2) this.toast("Осколок ждёт", "gold", "Tab: выбрать усиление");
-    }
     const slot = combat.slots[combat.cur];
     this.store.set({
       hud: {

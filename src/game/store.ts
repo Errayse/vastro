@@ -80,6 +80,8 @@ export interface UiState {
   hud: HudUi | null;
   toasts: Toast[];
   banner: { id: number; title: string; sub: string; tone: "stage" | "boss" | "good" } | null;
+  /** The squad has just grown to this level. */
+  grown: { id: number; level: number } | null;
   cards: { list: PerkDef[]; floor: Rarity; title: string; style: boolean; rerolls: number; left: number } | null;
   trophy: { list: Trophy[]; left: number } | null;
   letter: Letter | null;
@@ -110,7 +112,7 @@ export interface UiState {
 export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
-    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, camp: "bench", line: null, shop: null,
+    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, grown: null, cards: null, trophy: null, letter: null, camp: "bench", line: null, shop: null,
     build: [], lobby: null, rooms: null, nearby: null, crew: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;

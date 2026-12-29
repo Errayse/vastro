@@ -47,7 +47,7 @@ export interface NodeDef {
   id: string;
   kind: "small" | "notable" | "keystone" | "craft";
   branch: Branch;
-  /** Place on the web: the centre is 0, the rim is about 85. */
+  /** Place on the web: the centre is 0, the rim is about 85 up and `WIDE` times as far sideways. */
   x: number;
   y: number;
   art: string;
@@ -79,8 +79,11 @@ interface Sector {
   r: Side;
   rim: readonly [Small, Small];
   ks: readonly [Big, Big];
-  /** Joins this branch with the next one. */
+  /** The notable on the outer edge, straight ahead. */
+  crown: Big;
+  /** Joins this branch with the next one, and the notable that belongs to both. */
   bridge: Small;
+  gate: Big;
 }
 
 const WEB: Record<Branch, Sector> = {
@@ -110,7 +113,9 @@ const WEB: Record<Branch, Sector> = {
       ["ks_verdict", "Приговор", "mask", { crit: 0.12, critMul: 0.6, noncrit: -0.4 }],
       ["ks_glass", "Стеклянная душа", "glass", { more: 0.35, hpPct: -0.5, shieldMul: -1 }],
     ],
+    crown: ["fire_white", "Добела", "g_chain", { gun: 0.08, critMul: 0.15 }],
     bridge: ["Стрельба на бегу", "step", { gun: 0.04, speed: 0.015 }],
+    gate: ["gate_fire", "С разбега", "step", { rate: 0.06, speed: 0.04 }],
   },
   wind: {
     ring: ["Лёгкие шарниры", "step", { speed: 0.02 }],
@@ -138,7 +143,9 @@ const WEB: Record<Branch, Sector> = {
       ["ks_storm", "Вечное движение", "trail", {}, "До +50% к урону на полной скорости, но −30%, пока стоишь", "storm"],
       ["ks_feather", "Без якоря", "glide", { dashes: 1, jumps: 1, speed: 0.12, taken: 0.25 }],
     ],
+    crown: ["wind_spring", "Полный завод", "dash", { dashCd: 0.12, reload: 0.12 }],
     bridge: ["Лёгкий жест", "spring", { spellCd: 0.03, speed: 0.015 }],
+    gate: ["gate_wind", "Лёгкая рука", "echo", { spellCd: 0.06, dashCd: 0.08 }],
   },
   star: {
     ring: ["Чистое масло", "shard", { spell: 0.05 }],
@@ -166,7 +173,9 @@ const WEB: Record<Branch, Sector> = {
       ["ks_steel", "Звёздная сталь", "seal_light", { attune: 0.6, spellCd: -0.35 }],
       ["ks_mind", "Чистый разум", "s_charge", { spellCd: 0.4, moreSpell: 0.2, moreDmg: -0.4 }],
     ],
+    crown: ["star_full", "Полная луна", "s_nova", { spell: 0.1, spellCd: 0.05 }],
     bridge: ["Световая плёнка", "shell", { shield: 6, spell: 0.03 }],
+    gate: ["gate_star", "Тёплая звезда", "orbit", { shield: 16, spell: 0.08 }],
   },
   body: {
     ring: ["Обжиг", "porcelain", { hp: 9 }],
@@ -194,7 +203,9 @@ const WEB: Record<Branch, Sector> = {
       ["ks_weight", "Вес фарфора", "t_quake", { weight: 0.045, rate: -0.15 }],
       ["ks_iron", "Чугунная статуя", "bastion", { taken: -0.25, speed: -0.12, dashes: -1 }],
     ],
+    crown: ["body_glaze", "Вторая глазурь", "bastion", { hp: 16, regen: 0.6 }],
     bridge: ["Стойка", "t_ram", { hp: 8, melee: 0.05 }],
+    gate: ["gate_body", "Живая крепость", "t_ram", { hp: 12, melee: 0.1 }],
   },
   fist: {
     ring: ["Крепкая хватка", "hands", { melee: 0.05, hp: 3 }],
@@ -222,7 +233,9 @@ const WEB: Record<Branch, Sector> = {
       ["ks_fists", "Честная драка", "duel", { moreMelee: 0.4, guard: 0.3, moreGun: -0.5 }],
       ["ks_frenzy", "Багровый след", "blood", { leech: 0.006, regenMul: -1 }, "Каждый ближний удар по врагу даёт +5% к ближнему урону на 3 с, до +50%", "frenzy"],
     ],
+    crown: ["fist_round", "Круговой замах", "ghost", { reach: 0.1, swing: 0.05 }],
     bridge: ["В упор", "close", { melee: 0.04, gun: 0.04 }],
+    gate: ["gate_fist", "Рука и порох", "close", { melee: 0.08, gun: 0.08 }],
   },
 };
 
@@ -238,6 +251,9 @@ const CRAFT_ART: Record<ClassId, readonly [string, string]> = {
 
 /** The free node each hero stands on. The stoker starts between porcelain and fists, everybody else in the middle of a branch. */
 export const START: Record<ClassId, string> = { gunner: "fire_core1", runner: "wind_core1", stargazer: "star_core1", stoker: "body_core2" };
+
+/** The web is wider than it is tall, as screens are. */
+export const WIDE = 1.45;
 
 function weave() {
   const nodes = new Map<string, NodeDef>();
@@ -279,6 +295,8 @@ function weave() {
     }
     const bridge = small("b", w.bridge, 36, 55);
     link(r.c2, bridge, `${BRANCH_IDS[(BRANCH_IDS.indexOf(b) + 1) % 5]}_l3`);
+    link(bridge, small("b2", w.bridge, 36, 66), big("notable", w.gate, 36, 78));
+    link(m.n, small("m5", w.m.road, 0, 74), big("notable", w.crown, 0, 84));
   }
   for (const cls of CLASS_IDS) {
     const { skill } = CLASSES[cls];
@@ -297,6 +315,7 @@ function weave() {
     const two = craft("b", 180, b[0], CRAFT_ART[cls][1], {}, b[1], `${cls}_b`);
     link(start.id, pow, cd, two, one, pow);
   }
+  for (const n of nodes.values()) n.x *= WIDE;
   return { nodes, edges };
 }
 const web = weave();

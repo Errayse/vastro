@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { RARITIES, RARITY } from "@/game/data/perks";
+import { RARITY } from "@/game/data/perks";
 import { LETTERS } from "@/game/data/story";
 import { ELEMENT_COLOR, WEAPONS, type Element } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
@@ -39,20 +39,22 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
   if (!c) return null;
   return (
     <div className="modal modal-cards">
-      <h2>{c.title}</h2>
+      <header className="cards-head"><h2>{c.title}</h2>{!c.style && <p>Выбери осколок</p>}</header>
       {c.style && <p className="lead">Одна карточка на каждый остров. Она меняет то, как ты двигаешься и дерёшься, и берёт за это плату.</p>}
       <div className="cards" key={c.list.map((p) => p.id).join() + c.left}>
         {c.list.map((p, i) => {
           const n = game.build[p.id] ?? 0;
           return (
-            <button key={p.id} className={`card card-${c.style ? "style" : p.rarity}`} style={tone(c.style ? "#ffb45c" : RARITY[p.rarity].color, { "--i": i })} onClick={() => game.choose(i)}>
-              <span className="card-art"><Art id={p.id} />{p.cls && <Face who={p.cls} />}</span>
-              <span className="card-rank">{c.style ? "Стиль боя" : <>{RARITY[p.rarity].name}<Lamps n={RARITIES.indexOf(p.rarity) + 1} max={RARITIES.length} label="Редкость" /></>}</span>
+            <div key={p.id} className={`deal deal-${c.style ? "style" : p.rarity}`} style={tone(c.style ? "#ffb45c" : RARITY[p.rarity].color, { "--i": i })}><button className={`card card-${c.style ? "style" : p.rarity}`} onClick={() => game.choose(i)}>
+              <span className="card-art"><Art id={p.id} /></span>
+              {p.cls && <Face who={p.cls} />}
+              <span className="card-rank">{c.style ? "Стиль боя" : RARITY[p.rarity].name}</span>
               <b>{p.name}</b>
               <span className="card-text">{p.desc}</span>
               {"price" in p && typeof p.price === "string" && <span className="card-price"><small>Плата</small>{p.price}</span>}
-              <span className="card-foot"><kbd>{i + 1}</kbd>{!c.style && (n > 0 ? `Есть ${n} из ${p.max}` : p.cls ? `Только ${CLASSES[p.cls].name}` : "Новый")}</span>
-            </button>
+              {!c.style && <span className="card-foot">{p.max > 1 && <Lamps n={n + 1} max={p.max} label="Ступень" />}{n > 0 ? `Ступень ${n + 1} из ${p.max}` : p.cls ? `Только ${CLASSES[p.cls].name}` : "Новый осколок"}</span>}
+              <kbd className="card-key">{i + 1}</kbd>
+            </button></div>
           );
         })}
       </div>
@@ -80,11 +82,13 @@ function Trophies({ game, s }: { game: Game; s: UiState }) {
           const w = WEAPONS[a.id];
           return (
             <button key={a.id} className="card card-arms" style={tone(ELEMENT_COLOR[a.seal], { "--i": i })} onClick={() => game.choose(i)}>
-              <span className="card-art"><Gun id={a.id} /><Art id={`seal_${a.seal}`} className="face" /></span>
+              <span className="card-art"><Gun id={a.id} /></span>
+              <Art id={`seal_${a.seal}`} className="face" />
               <span className="card-rank">{SEAL_NAME[a.seal]}</span>
               <b>{w.name}</b>
               <span className="card-text">{w.desc}</span>
-              <span className="card-foot"><kbd>{i + 1}</kbd>{w.tag}</span>
+              <span className="card-foot">{w.tag}</span>
+              <kbd className="card-key">{i + 1}</kbd>
             </button>
           );
         })}

@@ -473,6 +473,21 @@ export class Fx {
     this.shards.spray({ ...p, y: p.y + 0.3 }, Math.round(12 * this.density), 0x7d84a4, 11, 0.24);
   }
 
+  /** A new level: a pillar of gold, two rings and sparks that climb around the hero. */
+  levelUp(p: V3, own: boolean) {
+    const c = { x: p.x, y: p.y + 1, z: p.z };
+    const gold = 0xffd98a;
+    if (!own) this.beam({ x: p.x, y: p.y - 0.5, z: p.z }, { x: p.x, y: p.y + 26, z: p.z }, gold, 1.1, 0.9);
+    this.shell(c, 0.5, own ? 7 : 4, 0.8, gold);
+    this.ring(p, 13, 9, gold);
+    this.light(c, gold, 60, 0.9);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * TAU;
+      const at = { x: p.x + Math.cos(a) * 2.1, y: p.y + 0.2, z: p.z + Math.sin(a) * 2.1 };
+      this.burst(at, { n: 3, color: 0xffffff, color2: gold, speed: 0.6, up: 5.5, size: 0.24, life: 1.3, drag: 0.9, spread: 0.3, streak: i % 2, shape: i % 2 ? 0 : SHAPE.glint });
+    }
+  }
+
   /** One falling star: a column of light, a glint and a chart drawn on the ground. */
   star(p: V3, color: number) {
     const top = { x: p.x + (Math.random() - 0.5) * 7, y: p.y + 30, z: p.z + (Math.random() - 0.5) * 7 };
