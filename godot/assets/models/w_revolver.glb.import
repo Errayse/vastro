@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://duynhl68x4thu"
-valid=false
+uid="uid://bobuu3rg5absl"
+path="res://.godot/imported/w_revolver.glb-79cfc45aa25dd7cebbe36827d6e41467.scn"
 
 [deps]
 
 source_file="res://assets/models/w_revolver.glb"
+dest_files=["res://.godot/imported/w_revolver.glb-79cfc45aa25dd7cebbe36827d6e41467.scn"]
 
 [params]
 

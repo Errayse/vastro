@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bt18cisxauxmp"
-valid=false
+uid="uid://byhcy3lv2igqv"
+path="res://.godot/imported/jelly.glb-a6ad4758eded65b4513c532722481ef6.scn"
 
 [deps]
 
 source_file="res://assets/models/jelly.glb"
+dest_files=["res://.godot/imported/jelly.glb-a6ad4758eded65b4513c532722481ef6.scn"]
 
 [params]
 

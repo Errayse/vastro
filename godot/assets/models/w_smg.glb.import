@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://c4xrrf2r2j2n2"
-valid=false
+uid="uid://clnyj0xki50ya"
+path="res://.godot/imported/w_smg.glb-e82568ebb073d3c06d4b89a78fb93e6e.scn"
 
 [deps]
 
 source_file="res://assets/models/w_smg.glb"
+dest_files=["res://.godot/imported/w_smg.glb-e82568ebb073d3c06d4b89a78fb93e6e.scn"]
 
 [params]
 

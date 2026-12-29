@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bd4ms6s7as5fn"
-valid=false
+uid="uid://co8i8hcs717h5"
+path="res://.godot/imported/moth.glb-205f5b46d78542a2ad2ace5d6c1975e3.scn"
 
 [deps]
 
 source_file="res://assets/models/moth.glb"
+dest_files=["res://.godot/imported/moth.glb-205f5b46d78542a2ad2ace5d6c1975e3.scn"]
 
 [params]
 

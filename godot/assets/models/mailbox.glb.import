@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://r76gg40f27q6"
-valid=false
+uid="uid://dla81s4d00hv6"
+path="res://.godot/imported/mailbox.glb-3da8d37d76b9936d329beb1827bcfb2b.scn"
 
 [deps]
 
 source_file="res://assets/models/mailbox.glb"
+dest_files=["res://.godot/imported/mailbox.glb-3da8d37d76b9936d329beb1827bcfb2b.scn"]
 
 [params]
 

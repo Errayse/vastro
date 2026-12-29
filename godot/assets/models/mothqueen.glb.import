@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cnvnmpj8hx02g"
-valid=false
+uid="uid://cvqjbf0t4j47k"
+path="res://.godot/imported/mothqueen.glb-8aba166ae0c40c7e873f2c43f06b53f2.scn"
 
 [deps]
 
 source_file="res://assets/models/mothqueen.glb"
+dest_files=["res://.godot/imported/mothqueen.glb-8aba166ae0c40c7e873f2c43f06b53f2.scn"]
 
 [params]
 

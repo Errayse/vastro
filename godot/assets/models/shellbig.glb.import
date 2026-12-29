@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://c5mchnn6w6ahq"
-valid=false
+uid="uid://vrg4aq45lp2o"
+path="res://.godot/imported/shellbig.glb-abac32e72beba60af42d817b3e54706e.scn"
 
 [deps]
 
 source_file="res://assets/models/shellbig.glb"
+dest_files=["res://.godot/imported/shellbig.glb-abac32e72beba60af42d817b3e54706e.scn"]
 
 [params]
 

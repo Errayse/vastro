@@ -1,0 +1,20 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio 2012
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vastro", "Vastro.csproj", "{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		ExportDebug|Any CPU = ExportDebug|Any CPU
+		ExportRelease|Any CPU = ExportRelease|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}.ExportDebug|Any CPU.ActiveCfg = ExportDebug|Any CPU
+		{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
+		{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
+		{8E1B3C1A-5B0C-4F0E-9B43-2E5D2D0A9C11}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
+	EndGlobalSection
+EndGlobal

@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://b808t2k7pdyly"
-valid=false
+uid="uid://b150ofsnqk2vv"
+path="res://.godot/imported/valve.glb-ff1c2408c02630f6d2af244d320d3eb1.scn"
 
 [deps]
 
 source_file="res://assets/models/valve.glb"
+dest_files=["res://.godot/imported/valve.glb-ff1c2408c02630f6d2af244d320d3eb1.scn"]
 
 [params]
 

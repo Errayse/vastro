@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bl1owlgkwficy"
-valid=false
+uid="uid://cev3c8q1ko8k3"
+path="res://.godot/imported/shade.glb-e8814e3e9a373f02ce55de6348321e0e.scn"
 
 [deps]
 
 source_file="res://assets/models/shade.glb"
+dest_files=["res://.godot/imported/shade.glb-e8814e3e9a373f02ce55de6348321e0e.scn"]
 
 [params]
 

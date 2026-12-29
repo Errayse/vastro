@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://endmmedn25cp"
-valid=false
+uid="uid://d0xqfsngu20a3"
+path="res://.godot/imported/w_shotgun.glb-405fcee2a27189bdd26d553c45866518.scn"
 
 [deps]
 
 source_file="res://assets/models/w_shotgun.glb"
+dest_files=["res://.godot/imported/w_shotgun.glb-405fcee2a27189bdd26d553c45866518.scn"]
 
 [params]
 

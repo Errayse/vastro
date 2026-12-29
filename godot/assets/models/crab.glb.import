@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bqwatcxd4brvf"
-valid=false
+uid="uid://dtu23502y3bkf"
+path="res://.godot/imported/crab.glb-f692503d8ec160a55c709929cfdc4c22.scn"
 
 [deps]
 
 source_file="res://assets/models/crab.glb"
+dest_files=["res://.godot/imported/crab.glb-f692503d8ec160a55c709929cfdc4c22.scn"]
 
 [params]
 

@@ -1,8 +1,9 @@
 // Переносит данные текущей игры в проект Godot: уровни, цвета островов, оружие, врагов
 // и контрольные суммы островов, по которым --check сверяет обе версии.
 // Запуск из корня репозитория: node godot/tools/export-data.mjs
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "vite";
+import { plain } from "./plain-glb.mjs";
 
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", logLevel: "error", optimizeDeps: { noDiscovery: true } });
 const load = (p) => vite.ssrLoadModule(p);
@@ -35,5 +36,9 @@ const sounds = ["amb_tide", "amb_wind", "isle_drip", "isle_bird", "isle_leaves",
   "ignite", "jelly_zap", "jump", "jump_double", "jumppad", "kill", "land", "moth_screech", "pickup_spark", "chest_open", "reload_end", "reload_start", "shot_match", "shot_revolver", "shot_shotgun", "shot_smg", "shot_sub", "shot_tail", "slam", "slide_loop", "tide_fall", "tide_rise", "tram_arrive", "ui_click", "weapon_swap", "wave_warning", "casing_1", "casing_2", "splash_1", "splash_2"];
 for (const [dir, ext, list] of [["models", "glb", models], ["audio", "mp3", sounds]]) {
   mkdirSync(`${root}godot/assets/${dir}`, { recursive: true });
-  for (const n of list) copyFileSync(`${root}public/${dir}/${n}.${ext}`, `${root}godot/assets/${dir}/${n}.${ext}`);
+  for (const n of list) {
+    const from = `${root}public/${dir}/${n}.${ext}`, to = `${root}godot/assets/${dir}/${n}.${ext}`;
+    if (ext === "glb") writeFileSync(to, plain(readFileSync(from)));
+    else copyFileSync(from, to);
+  }
 }
