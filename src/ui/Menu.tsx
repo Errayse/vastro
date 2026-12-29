@@ -22,6 +22,9 @@ type Tab = "home" | "solo" | "crew" | "class" | "workshop" | "settings" | "story
 export function Menu({ game, s }: { game: Game; s: UiState }) {
   const [tab, setTab] = useState<Tab>("home");
   const p = game.profile;
+  // The painting stands behind the first page only; the others show the hero on the island.
+  useEffect(() => game.store.set({ title: tab === "home" }), [game, tab]);
+  useEffect(() => () => game.store.set({ title: true }), [game]);
   const back = () => setTab("home");
   const stops: { tab: Tab; name: string; note?: string }[] = [
     { tab: "solo", name: "Выйти в рейс", note: "В одиночку, три острова" },
@@ -34,10 +37,11 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className={`menu menu-${tab}`}>
       <div className="menu-shade" />
+      {tab === "home" && <Logo />}
       <div className="menu-col">
         {tab === "home" && (
           <>
-            <header><Logo /><p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p></header>
+            <p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p>
             <nav className="route" aria-label="Меню">
               {stops.map((t) => <button key={t.tab} onClick={() => setTab(t.tab)}><i /><b>{t.name}</b>{t.note && <small>{t.note}</small>}</button>)}
               {pc && <button onClick={() => pc?.quit()}><i /><b>Выйти из игры</b></button>}

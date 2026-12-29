@@ -79,6 +79,8 @@ export interface UiState {
   loadingText: string;
   /** The opening film is on, over the menu. */
   intro: boolean;
+  /** The title painting covers the island behind the menu. */
+  title: boolean;
   hud: HudUi | null;
   toasts: Toast[];
   banner: { id: number; title: string; sub: string; tone: "stage" | "boss" | "good" } | null;
@@ -112,7 +114,7 @@ export interface UiState {
 export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
-    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", intro: false, hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, camp: "bench", line: null, shop: null,
+    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", intro: false, title: true, hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, camp: "bench", line: null, shop: null,
     build: [], lobby: null, rooms: null, nearby: null, crew: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;

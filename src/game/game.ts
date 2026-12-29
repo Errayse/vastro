@@ -329,8 +329,9 @@ export class Game {
     this.session?.update(dt);
     if (this.playing) this.play(dt, real);
     else this.menu(real);
-    // Nothing of the island shows under the opening film.
-    if (render && !this.store.state.intro) this.view.render(real);
+    // Nothing of the island shows under the opening film or the title painting.
+    const { intro, title, screen } = this.store.state;
+    if (render && !intro && !(title && screen === "menu")) this.view.render(real);
     this.input.endFrame();
   }
 

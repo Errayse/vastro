@@ -79,23 +79,32 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .error { display: flex; gap: 1rem; align-items: center; justify-content: space-between; background: #4a1626; box-shadow: 0 0 0 1.5px var(--red); padding: 0.8rem 1rem; max-width: 40rem; }
 .error button { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
-.logo { position: relative; width: min(46rem, 78vw); aspect-ratio: 4570 / 1330; filter: drop-shadow(0 0.3rem 1.8rem rgb(6 9 20 / 0.7)); }
-.menu-col .logo { width: min(36rem, 100%); }
-.logo img { position: absolute; inset: 0; width: 100%; height: 100%; transition: clip-path 0.3s; }
+.title { position: fixed; inset: 0; background: var(--night); overflow: hidden; }
+.title img, .title canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .title canvas { opacity: 0; transition: opacity 0.8s; } .title canvas.on { opacity: 1; }
+/* The logo stands where the painter put it: --s is the scale of the 1920x1080 painting that covers the window. */
+.logo { --s: max(100vw / 1920, 100vh / 1080); position: absolute; z-index: 1; left: 50%; top: max(1rem, 50vh - 494 * var(--s)); translate: -50%; width: min(904 * var(--s), 94vw); aspect-ratio: 1920 / 975; pointer-events: none; }
+.logo img { position: absolute; inset: 0; width: 100%; height: 100%; transition: clip-path 0.3s; } .logo .logo-dark { filter: brightness(0.38) saturate(0.55); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The opening film. It is wider than the screen, so the words get the black bar below. */
-.intro { position: fixed; inset: 0; z-index: 30; background: #000; transition: opacity 0.7s; }
+.intro { position: fixed; inset: 0; z-index: 30; transition: opacity 0.7s; }
+.intro-playing, .intro-leaving { background: #000; } .intro-starting video, .intro-waiting video { visibility: hidden; }
 .intro video { width: 100%; height: 100%; object-fit: contain; }
 .intro-leaving { opacity: 0; pointer-events: none; }
-.intro-gate { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 2.4rem; background: radial-gradient(circle at 50% 38%, #1c2547, var(--night) 62%); }
+.intro-gate { position: absolute; inset: 0; display: grid; align-content: end; justify-items: center; padding-bottom: 12vh; background: linear-gradient(0deg, rgb(8 11 26 / 0.7), transparent 40%); }
 .intro-line { position: absolute; inset: auto 0 0; height: max(6.6rem, calc((100vh - 42.5vw) / 2)); display: grid; place-content: center; padding: 0 clamp(1.2rem, 12vw, 11rem); text-align: center; font: 400 clamp(1.15rem, 2.1vw, 2.1rem)/1.2 var(--display); text-shadow: 0 0 0.5rem #000, 0 0.1rem 0.3rem #000; pointer-events: none; }
 .intro-line span { animation: intro-line 0.35s both; } .intro-line b { display: block; font-weight: 400; font-size: 0.68em; color: var(--amber); }
 @keyframes intro-line { from { opacity: 0; } }
 .intro-skip { position: absolute; right: 2rem; bottom: 1.6rem; display: flex; align-items: center; gap: 0.6rem; color: var(--soft); opacity: 0.75; } .intro-skip:hover, .intro-skip:focus-visible { opacity: 1; color: #fff; }
-.boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1.6rem; background: radial-gradient(circle at 50% 38%, #1c2547, var(--night) 62%); text-align: center; padding: 2rem; }
-.boot-bar { width: 20rem; height: 0.4rem; background: rgb(6 9 20 / 0.8); box-shadow: 0 0 0 1px var(--brass-dark); overflow: hidden; }
-.boot-bar i { display: block; height: 100%; background: linear-gradient(90deg, #a8661f, var(--amber), #fff0cf); transform-origin: left; transition: transform 0.25s; }
-.boot p { color: var(--soft); }
+.boot { position: fixed; inset: 0; display: grid; align-content: end; justify-items: center; gap: 1rem; background: linear-gradient(0deg, rgb(8 11 26 / 0.92), rgb(8 11 26 / 0.7) 14%, transparent 34%); text-align: center; padding: 2rem; }
+.loading { position: relative; width: min(66rem, 86vw); display: grid; justify-items: center; text-align: center; } .loading p { font: 400 clamp(1.4rem, 2.5vw, 2.4rem)/1.2 var(--display); color: #fdf1da; } .loading b { display: inline-block; min-width: 2.6em; font-weight: 400; } .loading small { color: var(--soft); font-size: 1rem; text-shadow: 0 0 0.5rem #000; }
+.line { position: relative; width: 100%; height: 3.4rem; --end: 1.5rem; }
+.line::before, .line-fill { content: ""; position: absolute; left: var(--end); right: var(--end); top: 50%; translate: 0 -50%; background-size: 100% 100%; } .line::before { height: 0.5rem; background-image: url("/ui/line/track.webp"); }
+.line-fill { height: 2.6rem; background-image: url("/ui/line/fill.webp"); clip-path: inset(0 calc(100% - 100% * var(--at)) 0 0); transition: clip-path 0.25s; }
+.line-run { position: absolute; top: 50%; left: calc(var(--end) + (100% - 2 * var(--end)) * var(--at)); transition: left 0.25s; } .line-run img { position: absolute; max-width: none; translate: -50% -50%; }
+.line-star { width: 5.4rem; animation: line-star 1.6s ease-in-out infinite alternate; } .line-run .line-sparks { width: 10rem; translate: -96% -50%; opacity: min(1, var(--at) * 8); }
+@keyframes line-star { from { scale: 0.88; rotate: -4deg; } to { scale: 1.06; rotate: 4deg; } }
+.line-gem { position: absolute; top: 50%; left: 0; width: 2.9rem; translate: 0 -50%; } .line-gem:last-child { left: auto; right: 0; }
+.boot > p { position: relative; } .boot p { color: var(--paper); text-shadow: 0 0 0.5rem #000; }
 /* Plain CSS, so the hint appears even when the scripts never start. */
 .boot .boot-late { max-width: 32em; animation: boot-late 0.4s 12s both; }
 @keyframes boot-late { from { opacity: 0; } }
@@ -105,6 +114,8 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .menu { position: absolute; inset: 0; display: flex; }
 .menu-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(10 15 31 / 0.92), rgb(10 15 31 / 0.66) 36%, transparent 64%); pointer-events: none; }
 .menu-col { position: relative; width: min(43rem, 100%); padding: 2.6rem 0 2.4rem 5vw; display: flex; flex-direction: column; justify-content: safe center; gap: 1.4rem; max-height: 100%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--brass-dark) transparent; }
+.menu-home .menu-col { justify-content: flex-end; padding-top: calc(min(904 * max(100vw / 1920, 100vh / 1080), 94vw) * 0.36); padding-bottom: 6vh; gap: 1rem; } .menu-home .menu-shade { background: linear-gradient(75deg, rgb(8 11 26 / 0.92), rgb(8 11 26 / 0.62) 26%, transparent 48%); }
+@media (max-aspect-ratio: 1) { .menu-home .menu-shade { background: linear-gradient(0deg, rgb(8 11 26 / 0.94) 48%, transparent 72%); } }
 .menu-class .menu-col, .menu-workshop .menu-col { width: 100%; padding: 1.8rem 4vw; overflow: hidden; justify-content: center; }
 .menu-class .menu-shade, .menu-workshop .menu-shade { background: radial-gradient(ellipse at 50% 30%, rgb(24 33 66 / 0.86), rgb(10 15 31 / 0.96) 75%); }
 .menu-lobby .menu-col { width: min(58rem, 100%); }
@@ -348,5 +359,5 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 }
 /* Short windows: the start button stays reachable without scrolling. */
 .menu-lobby .panel > .actions { position: sticky; bottom: -2.4rem; padding: 0.7rem 0; }
-@media (max-height: 760px) { .menu-col { padding-top: 1.4rem; padding-bottom: 1.2rem; } .panel { gap: 0.9rem; } .menu-lobby .panel > .actions { bottom: -1.2rem; } .poster { min-height: 24rem; } .dossier { gap: 0.6rem; padding: 0; } .kit .gun { height: 3.4rem; } .menu-class .menu-col { padding-top: 0.8rem; padding-bottom: 0.8rem; } .seat { height: 13rem; } .seat img { height: 8.4rem; } .logo { width: min(34rem, 78vw); } }
-@media (prefers-reduced-motion: reduce) { .picks, .card, .banner, .toasts li, .bubble { animation: none; } }
+@media (max-height: 760px) { .menu-col { padding-top: 1.4rem; padding-bottom: 1.2rem; } .panel { gap: 0.9rem; } .menu-lobby .panel > .actions { bottom: -1.2rem; } .poster { min-height: 24rem; } .dossier { gap: 0.6rem; padding: 0; } .kit .gun { height: 3.4rem; } .menu-class .menu-col { padding-top: 0.8rem; padding-bottom: 0.8rem; } .seat { height: 13rem; } .seat img { height: 8.4rem; } }
+@media (prefers-reduced-motion: reduce) { .line-star, .picks, .card, .banner, .toasts li, .bubble { animation: none; } }
