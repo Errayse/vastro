@@ -217,6 +217,8 @@ export class IslandView {
     this.beat -= dt;
     const beat = this.beat <= 0;
     if (beat) this.beat = 0.08;
+    // Counted anew every frame, for the dead as well.
+    this.g.body.footing = 1;
     const kind = this.g.world.rule;
     switch (kind) {
       case "tide": this.tide(dt); break;
@@ -234,7 +236,7 @@ export class IslandView {
     const { body, world } = this.g;
     const on = body.grounded && !this.wet && world.onTrail(body.p.x, body.p.z);
     this.road = damp(this.road, on ? 1 : 0, on ? 1.6 : 0.8, dt);
-    body.haste *= 1 + ROAD * this.road;
+    body.footing *= 1 + ROAD * this.road;
   }
 
   private tide(dt: number) {
@@ -253,7 +255,7 @@ export class IslandView {
     }
     this.wet = wet;
     if (!wet) return;
-    if (body.dashT <= 0 && body.lungeT <= 0) body.haste *= 0.76;
+    if (body.dashT <= 0 && body.lungeT <= 0) body.footing *= 0.76;
     // Water carries spells: they come back twice as fast.
     for (const s of g.combat?.spells ?? []) s.cd = Math.max(0, s.cd - dt);
     if (body.speed > 4 && Math.random() < dt * 22) {

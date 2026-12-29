@@ -11,6 +11,8 @@ const KEYS = ["colliders", "props", "islets", "pads", "pois", "vents", "clearing
 const PART = 24_000;
 export const MAX_PARTS = 120;
 const FINE = 256;
+/** Heights: up to 256 m either way, the tallest peaks pass 160. */
+const TALL = 128;
 
 const pack = (list: ArrayLike<number>, k: number) => {
   let s = "";
@@ -31,7 +33,7 @@ function unpack(v: unknown, k: number): Float32Array | null {
 
 export function dumpWorld(w: World): string[] {
   const rest = Object.fromEntries(KEYS.map((k) => [k, w[k]]));
-  const raw = JSON.stringify({ ...rest, h: pack(w.heights, FINE), t: pack(w.trail, FINE) });
+  const raw = JSON.stringify({ ...rest, h: pack(w.heights, TALL), t: pack(w.trail, FINE) });
   return Array.from({ length: Math.ceil(raw.length / PART) }, (_, i) => raw.slice(i * PART, (i + 1) * PART));
 }
 
@@ -55,7 +57,7 @@ export function readDump(raw: string, models: readonly string[]): Dump | null {
       && list(v.pois, 200, (p) => spot(p) && has(p, ["id", "yaw"]) && POIS.includes(p.kind as string) && (p.quest === undefined || (QUESTS as readonly unknown[]).includes(p.quest)))
       && (v.pois as Fields[]).every((p, i) => p.id === i)
       && num(v.tideY) && num(v.tramYaw) && spot(v.spawn) && spot(v.arena);
-    const heights = unpack(v.h, FINE);
+    const heights = unpack(v.h, TALL);
     const trail = unpack(v.t, FINE);
     if (!fine || !heights || !trail || heights.length !== trail.length) return null;
     return { ...(Object.fromEntries(KEYS.map((k) => [k, v[k]])) as unknown as Omit<Dump, "heights" | "trail">), heights, trail };

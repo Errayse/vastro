@@ -137,6 +137,23 @@ describe("the same island for everybody", () => {
     for (let i = 0; i < w.heights.length; i += 97) expect(w.heights[i]).toBeCloseTo(sim.world.heights[i], 2);
   });
 
+  it("carries every island of the story, the tallest peaks included", { timeout: 60_000 }, () => {
+    let top = 0;
+    for (const l of LEVELS) {
+      const w = new World(3, l.chapter, l);
+      const parts = dumpWorld(w);
+      expect(parts.length, l.id).toBeLessThanOrEqual(MAX_PARTS);
+      const dump = readDump(parts.join(""), PROP_MODELS);
+      if (!dump) throw new Error(l.id);
+      for (let i = 0; i < w.heights.length; i++) {
+        top = Math.max(top, w.heights[i]);
+        if (Math.abs(dump.heights[i] - w.heights[i]) > 0.005) throw new Error(`${l.id}: ${w.heights[i]} became ${dump.heights[i]}`);
+      }
+    }
+    expect(top).toBeGreaterThan(128);
+    expect(top).toBeLessThan(230);
+  });
+
   it("refuses a broken one", () => {
     const w = new World(3, 0, HOME[0]);
     const raw = dumpWorld(w).join("");
