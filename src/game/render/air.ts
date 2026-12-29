@@ -24,18 +24,22 @@ export class Air {
   constructor(world: World, q: Quality) {
     const { air, mote, drift } = world.biome;
     this.sparks(Math.round(air.density * (0.4 + 0.6 * q.grass)), mote, new THREE.Vector3(air.x, air.y, air.size));
-    if (q.detail) this.halos();
-    // Under a vault there is no wind, and the lamps there are real lights.
     for (const v of shared.uLamp.value) v.set(0, -999, 0, 1);
     for (const c of shared.uLampC.value) c.set(0, 0, 0);
-    if (world.roof) return;
-    if (q.detail) this.shafts(world);
-    this.leaves(Math.round((air.density / 5) * (0.4 + 0.6 * q.grass)), drift, new THREE.Vector3(Math.max(0.8, air.x), 0, 0));
-    if (q.detail) this.mist(world);
     for (const p of [...world.props, ...world.pois.map((v) => ({ model: v.kind, x: v.x, y: v.y, z: v.z, s: 1 }))]) {
       const l = LAMPS[p.model];
       if (l) this.lamps.push({ x: p.x, y: p.y + l.y * p.s, z: p.z, far: l.far * Math.sqrt(p.s), power: l.power, color: new THREE.Color(l.color) });
     }
+    // In the abyss nothing glows by itself.
+    if (q.detail && world.level.depth === undefined) this.halos();
+    // Under a vault there is no wind, and the lamps there are real lights.
+    if (world.roof) {
+      this.lamps.length = 0;
+      return;
+    }
+    if (q.detail) this.shafts(world);
+    this.leaves(Math.round((air.density / 5) * (0.4 + 0.6 * q.grass)), drift, new THREE.Vector3(Math.max(0.8, air.x), 0, 0));
+    if (q.detail) this.mist(world);
   }
 
   private keep<T extends { dispose(): void }>(d: T): T {
@@ -86,7 +90,7 @@ export class Air {
     g.setAttribute("iAt", new THREE.InstancedBufferAttribute(new Float32Array(this.lamps.flatMap((l) => [l.x, l.y, l.z, l.far * 0.42])), 4));
     g.setAttribute("iC", new THREE.InstancedBufferAttribute(new Float32Array(this.lamps.flatMap((l) => [l.color.r * l.power, l.color.g * l.power, l.color.b * l.power])), 3));
     const mesh = new THREE.Mesh(g, this.keep(new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: shared.uTime, uMist: surfaces.uMist },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true, uniforms: { uTime: shared.uTime, uMist: surfaces.uMist },
       vertexShader: `attribute vec4 iAt; attribute vec3 iC; varying vec2 vQ; varying vec3 vC; varying vec2 vOwn;
         void main(){ vQ = position.xy; vOwn = iAt.xz * 0.13;
           vec4 mv = viewMatrix * vec4(iAt.xyz, 1.0); float d = length(mv.xyz);
@@ -117,7 +121,7 @@ export class Air {
     g.setAttribute("position", quad.getAttribute("position"));
     g.setAttribute("iAt", new THREE.InstancedBufferAttribute(new Float32Array(at), 4));
     const mesh = new THREE.Mesh(g, this.keep(new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, premultipliedAlpha: true,
       uniforms: { uTime: shared.uTime, uMist: surfaces.uMist, uSun: shared.uSunDir, uC: { value: new THREE.Color(world.biome.moon) } },
       vertexShader: `attribute vec4 iAt; uniform vec3 uSun; varying vec2 vQ; varying float vK; varying float vOwn;
         void main(){ vQ = position.xy; vOwn = iAt.x * 0.37 + iAt.z * 0.61;
