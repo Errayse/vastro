@@ -7,7 +7,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { SPEAKERS, type Said } from "@/game/story";
 import { Art, Face, Gun, hex as css, tone } from "./art";
-import { Icon, Spark } from "./icons";
+import { Icon, Part, Spark } from "./icons";
 
 export function Hud({ game, s }: { game: Game; s: UiState }) {
   const h = s.hud;
@@ -17,7 +17,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
         <div className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
           <div className="hud-tl">
             <div className="lvl" title="Уровень отряда"><b>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
-            <div className="sparks"><Spark />{h.sparks}</div>
+            <div className="sparks"><Spark />{h.sparks}<Part />{h.parts}</div>
             {h.picks > 0 && <div className="picks"><kbd>Tab</kbd> Осколки: {h.picks}</div>}
             <ul className="team">
               {h.team.map((t) => (
@@ -34,14 +34,20 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
                 <b>{ENEMIES[h.boss.type].name}</b><span>{BOSS_TITLES[h.boss.type]}</span>
                 <div><i style={{ transform: `scaleX(${h.boss.hp})` }} /></div>
               </div>
-            ) : (
+            ) : h.phase === "camp" ? (h.meter && h.meter.total > 0 && (
+              <dl className={`dps ${h.meter.live ? "live" : ""}`} aria-label="Счётчик тира">
+                <div><dt>В секунду</dt><dd>{Math.round(h.meter.dps)}</dd></div>
+                <div><dt>Всего</dt><dd>{Math.round(h.meter.total)}</dd></div>
+                <div><dt>Криты</dt><dd>{Math.round(h.meter.crit * 100)}%</dd></div>
+              </dl>
+            )) : (
               <div className="beacons" aria-label="Маяки">
                 {h.beacons.map((b, i) => <i key={i} className={b >= 1 ? "lit" : h.active === i ? "hot" : ""} style={{ "--p": b } as React.CSSProperties} />)}
               </div>
             )}
           </div>
           <div className="hud-tr">
-            <time>{formatTime(h.time)}</time>
+            {h.phase !== "camp" && <time>{formatTime(h.time)}</time>}
             <p>{h.objective}</p>
             {h.quest && (
               <div className="errand">

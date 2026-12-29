@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { assertNever, type V3 } from "../core/util";
 import { ENEMIES } from "../data/enemies";
+import { gunDef } from "../data/gear";
 import { WEAPONS, type Element } from "../data/weapons";
 import type { Game } from "../game";
 import type { EnemyView } from "../render/actors";
@@ -183,7 +184,7 @@ export class Shots {
   /** Arrows pass through, discs turn from wall to wall and to the next enemy, needles bend toward theirs. False when it is spent. */
   private fly(s: Live, id: (typeof WEAPON_OF)[keyof typeof WEAPON_OF], dt: number): boolean {
     const { world, fx, audio, combat } = this.g;
-    const def = WEAPONS[id];
+    const def = combat?.def(id) ?? gunDef(id);
     const color = OWN[s.kind].color;
     if (s.kind === "needle") {
       if (!s.target || !this.g.enemies.views.has(s.target.id)) s.target = this.ahead(s, 26, 0.86);
@@ -253,7 +254,7 @@ export class Shots {
     if (s.kind === "arrow" && s.r > 0) {
       fx.explosion(s.p, s.r, OWN.arrow.color);
       audio.play("explosion", { at: s.p, vol: 0.55, rate: 1.3 });
-      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, WEAPONS.bow.dmg * 0.55 * s.dmg, "none", 6, false);
+      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, (this.g.combat?.def("bow") ?? WEAPONS.bow).dmg * 0.55 * s.dmg, "none", 6, false);
     } else if (s.kind === "disc") fx.burst(s.p, { n: 9, color: 0xffffff, color2: OWN.disc.color, speed: 6, size: 0.24, life: 0.4, streak: 1 });
     return false;
   }

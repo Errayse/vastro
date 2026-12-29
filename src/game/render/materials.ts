@@ -52,9 +52,16 @@ export interface StyleOptions {
   flap?: number;
   /** Leg swing for four-legged beasts: height of the leg zone. */
   legs?: number;
+  /** A skin: shadows, middle tones and lights that replace the painted colours. Lamps keep their light. */
+  tones?: readonly [number, number, number];
   /** Non-instanced flash uniform holder. */
   fx?: { uFx: { value: THREE.Vector4 } };
 }
+
+const rgb = (n: number) => {
+  const c = new THREE.Color(n);
+  return `vec3(${[c.r, c.g, c.b].map((v) => v.toFixed(4)).join(", ")})`;
+};
 
 export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE.MeshStandardMaterial {
   const key = JSON.stringify({ ...o, fx: !!o.fx });
@@ -108,6 +115,16 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         uniform vec4 uLit[3];
         varying vec3 vStyleW;
         ${inst ? "varying vec4 vFx;" : o.fx ? "uniform vec4 uFx;" : ""}`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        ${o.tones ? `{
+          vec3 c = diffuseColor.rgb;
+          float mx = max(c.r, max(c.g, c.b));
+          float mn = min(c.r, min(c.g, c.b));
+          float lamp = smoothstep(0.5, 0.9, mx) * smoothstep(0.55, 0.85, (mx - mn) / max(mx, 0.001));
+          float l = pow(clamp(dot(c, vec3(0.35, 0.5, 0.15)) * 1.15, 0.0, 1.0), 0.6);
+          vec3 t = l < 0.5 ? mix(${rgb(o.tones[0])}, ${rgb(o.tones[1])}, l * 2.0) : mix(${rgb(o.tones[1])}, ${rgb(o.tones[2])}, l * 2.0 - 1.0);
+          diffuseColor.rgb = mix(t, c, lamp * 0.85);
+        }` : ""}`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         {
           vec3 c = diffuseColor.rgb;

@@ -383,7 +383,7 @@ export class Skills {
   update(dt: number, control: boolean) {
     const { body, input, build, stats, fx, audio } = this.g;
     if (this.cd > 0) {
-      this.cd -= dt;
+      this.cd -= this.g.world.camp ? dt * 4 : dt;
       if (this.cd <= 0) this.ready();
     }
     for (const k of ["staticT", "ironT", "rageT", "dodgeT", "juggleT", "secondCd", "streakT"] as const) this[k] = Math.max(0, this[k] - dt);

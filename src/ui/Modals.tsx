@@ -7,6 +7,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Art, Face, Gun, Lamps, tone } from "./art";
 import { Spark } from "./icons";
+import { CampMenu } from "./Camp";
 import { Kick } from "./Kick";
 import { SettingsPanel } from "./Settings";
 
@@ -22,6 +23,8 @@ export function Modals({ game, s }: { game: Game; s: UiState }) {
       return <LetterSheet game={game} s={s} />;
     case "shop":
       return <Shop game={game} s={s} />;
+    case "camp":
+      return <CampMenu game={game} s={s} />;
     case "pause":
       return <Pause game={game} s={s} />;
     default: {
@@ -127,9 +130,9 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
           const color = it.perk ? RARITY[it.perk.rarity].color : "#7dffc8";
           return (
             <button key={`${i}${it.perk?.id ?? it.kind}`} className={it.kind === "perk" ? "ware" : "ware ware-small"} disabled={it.sold || poor} style={tone(color)} onClick={() => game.buy(i)}>
-              <Art id={it.perk?.id ?? (it.kind === "heal" ? "heal" : "swap")} />
-              <b>{it.perk?.name ?? (it.kind === "heal" ? "Горячее масло" : "Другой товар")}</b>
-              <span>{it.perk?.desc ?? (it.kind === "heal" ? "Полностью восстановить здоровье" : "Обновить осколки на прилавке")}</span>
+              <Art id={it.perk?.id ?? (it.kind === "spare" ? "wick" : "swap")} />
+              <b>{it.perk?.name ?? (it.kind === "spare" ? "Запасной фитиль" : "Другой товар")}</b>
+              <span>{it.perk?.desc ?? (it.kind === "spare" ? "Ещё одно возвращение в этом рейсе" : "Обновить осколки на прилавке")}</span>
               <em>{it.sold ? "Куплено" : <><Spark />{it.price}</>}</em>
             </button>
           );
@@ -138,7 +141,7 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
       <BuildRow s={s} />
       <div className="actions">
         <button className="primary" onClick={() => game.depart()}>Отправляемся</button>
-        <button className="secondary" onClick={() => game.resume()}>Выйти из вагона</button>
+        <button className="secondary" onClick={() => game.resume()}>Остаться в лагере</button>
       </div>
     </div>
   );

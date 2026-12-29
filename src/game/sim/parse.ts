@@ -2,6 +2,7 @@ import type { V3 } from "../core/util";
 import { BIOMES } from "../data/biomes";
 import { isClass } from "../data/classes";
 import { ENEMY_IDS } from "../data/enemies";
+import { SKINS } from "../data/gear";
 import { levelProblems } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELL_IDS } from "../data/spells";
@@ -14,7 +15,7 @@ type Fields = Record<string, unknown>;
 type Check = (v: unknown) => boolean;
 type Checks<K extends string> = Record<K, (m: Fields) => boolean>;
 
-const PHASES: readonly Phase[] = ["beacons", "gate", "boss", "depart"];
+const PHASES: readonly Phase[] = ["camp", "beacons", "gate", "boss", "depart"];
 const PROJ_KINDS: readonly ProjKind[] = ["orb", "spit", "queen", "eclipse", "spark", "rock", "blade"];
 const ZONES: readonly ZoneKind[] = ["fire", "shock", "void"];
 const CUES: readonly Cue[] = ["charge", "rev", "bounce", "crash", "scream", "crack", "thread", "throw", "unward", "elite", "pearl", "valve", "forge", "bow"];
@@ -40,6 +41,7 @@ const stage: Check = (v) => int(v, 0, BIOMES.length - 1);
 const weapons: Check = (v) => Array.isArray(v) && v.length === 2 && v.every((w) => oneOf(WEAPON_IDS, w));
 
 const cls: Check = (v) => v === undefined || isClass(v);
+const skin: Check = (v) => v === undefined || int(v, 0, SKINS.length - 1);
 
 const FX: Checks<PlayerFx["f"]> = {
   shot: (f) => oneOf(WEAPON_IDS, f.w) && vec(f.a) && list(f.b, 8, vec),
@@ -54,7 +56,7 @@ const FX: Checks<PlayerFx["f"]> = {
 };
 
 const CLIENT: Checks<ClientMsg["k"]> = {
-  hello: (m) => typeof m.name === "string" && int(m.color, 0, 255) && level(m.level) && weapons(m.weapons) && cls(m.cls),
+  hello: (m) => typeof m.name === "string" && int(m.color, 0, 255) && level(m.level) && weapons(m.weapons) && cls(m.cls) && skin(m.skin),
   hit: (m) => list(m.list, 256, (h) => Array.isArray(h) && h.length === 4 && h.every(num) && within(h[1], 0, 1e6) && int(h[3], 0, ELEMENTS.length - 1)),
   boom: (m) => vec(m.p) && within(m.r, 0, 40) && damage(m.dmg) && num(m.kb) && num(m.rx) && oneOf(ELEMENTS, m.el) && bool(m.fx),
   cast: (m) => oneOf(SPELL_IDS, m.s) && vec(m.p) && vec(m.d) && within(m.pow, 0, 1e6) && within(m.r, 0, 80) && num(m.rx),
@@ -72,9 +74,9 @@ const quest: Check = (v) => v === null || (obj(v) && oneOf(QUESTS, v.q) && id(v.
 
 const HOST: Checks<HostMsg["k"]> = {
   welcome: (m) => int(m.slot, 1, MAX_PLAYERS - 1),
-  lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons) && cls(p.cls))
+  lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons) && cls(p.cls) && skin(p.skin))
     && difficulty(m.difficulty) && bool(m.inRun) && typeof m.code === "string" && /^[A-Z0-9]{0,8}$/.test(m.code),
-  stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500) && levelProblems(m.isle).length === 0 && int(m.sum, 0, 2 ** 32),
+  stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500) && levelProblems(m.isle).length === 0 && int(m.sum, 0, 2 ** 32) && bool(m.camp),
   chart: (m) => int(m.n, 1, MAX_PARTS) && int(m.i, 0, MAX_PARTS - 1) && int(m.sum, 0, 2 ** 32) && typeof m.part === "string" && m.part.length <= 30_000,
   hud: (m) => oneOf(PHASES, m.phase) && within(m.time, 0, 1e6) && num(m.threat) && level(m.level) && num(m.xp)
     && Array.isArray(m.beacons) && m.beacons.length === 3 && m.beacons.every((b) => within(b, 0, 1)) && int(m.active, -1, 2)
