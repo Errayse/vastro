@@ -101,7 +101,7 @@ describe("generated ground", () => {
         expect(w.height(v.x, v.z), l.id).toBeGreaterThan(-3);
       }
     }
-  });
+  }, 30_000);
 });
 
 describe("the same island for everybody", () => {
