@@ -70,7 +70,7 @@ export function BattleHud({ game, s, a }: { game: Game; s: UiState; a: ArenaUi }
             <Gun id={m.armed && m.gun ? m.gun : m.blade} />
             <div>
               <span style={{ color: hex(m.infuse ? CORE_INFO[m.infuse.core].color : WEAPONS[m.blade].color) }}>{WEAPONS[m.armed && m.gun ? m.gun : m.blade].name}</span>
-              {m.gun ? <small><kbd>{key("swap")}</kbd> {WEAPONS[m.armed ? m.blade : m.gun].name}</small> : <small><kbd>{key("hook")}</kbd> блок</small>}
+              {m.gun ? <small><kbd>{key("swap")}</kbd> {WEAPONS[m.armed ? m.blade : m.gun].name}{m.armed && <> <kbd>{key("hook")}</kbd> прицел</>}</small> : <small><kbd>{key("hook")}</kbd> блок</small>}
             </div>
             {m.armed && m.gun
               ? <><b className={m.ammo <= m.mag * 0.25 ? "low" : ""}>{m.reloading > 0 ? <i style={bar(m.reloading)} /> : m.ammo}</b><em>/{m.mag}</em></>

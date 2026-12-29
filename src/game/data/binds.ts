@@ -8,6 +8,7 @@ export const BINDS = [
   { id: "dash", name: "Рывок", key: "ShiftLeft" },
   { id: "slide", name: "Подкат", key: "KeyC" },
   { id: "fire", name: "Огонь", key: "Mouse0" },
+  { id: "aim", name: "Прицелиться", key: "Mouse3" },
   { id: "hook", name: "Гарпун", key: "Mouse2" },
   { id: "spell1", name: "Первое заклинание", key: "KeyQ" },
   { id: "spell2", name: "Второе заклинание", key: "KeyE" },

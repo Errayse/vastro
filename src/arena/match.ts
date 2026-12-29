@@ -13,6 +13,8 @@ import type { Input } from "../game/player/input";
 import { weakPoint, type Enemies } from "../game/render/actors";
 import { QUALITY } from "../game/render/env";
 import { SHAPE as DOT, type Fx as Sparks } from "../game/render/fx";
+import { jolt } from "../game/render/actors";
+import { onScreen, slowed, steadied, zoomed } from "../game/render/aim";
 import type { Marker, Overlay } from "../game/render/overlay";
 import type { View } from "../game/render/view";
 import type { ViewModel } from "../game/render/viewmodel";
@@ -170,6 +172,7 @@ export class ArenaMatch {
     s.enemies.clear();
     s.overlay.clear();
     s.audio.blocked = (p) => !map.clear(s.view.camera.position, p);
+    s.vm.hero = me.cls;
     s.vm.setWeapon(HEROES[me.cls].arm);
     s.audio.setMusic("run", 1);
     const home = map.lamps[this.team];
@@ -293,6 +296,7 @@ export class ArenaMatch {
         const share = m.dmg / Math.max(1, this.me?.max ?? 600);
         this.hurtFx = Math.min(1, this.hurtFx + 0.12 + share * 2.2);
         this.shake(clamp(share * 3, 0.08, 0.6));
+        this.s.vm.flinch(clamp(share * 6, 0.25, 1.3));
         audio.play("hurt", { vary: 0.1, vol: clamp(0.35 + share * 4, 0.35, 1), gap: 0.22 });
         break;
       }
@@ -313,7 +317,9 @@ export class ArenaMatch {
     if (gun === gunOf(was)) return;
     this.ammo = gun ? GUNS[gun].mag : 0;
     this.reloadT = this.charge = 0;
-    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол ${this.key("swap")} или колесом`);
+    // Built now, while nobody is swinging at the hero.
+    if (gun) this.s.vm.ready([this.blade, gun]);
+    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол ${this.key("swap")} или колесом, целиться ${this.key("hook")}`);
   }
 
   /** The match has been decided. */
@@ -339,12 +345,15 @@ export class ArenaMatch {
   private wound(id: number, dmg: number, head: boolean) {
     const p = this.spot(id);
     if (p) this.s.overlay.number(p, dmg, head, head ? "#ffd35c" : "#fff6e2", id);
-    this.flash(id);
-  }
-  private flash(id: number) {
-    if (id < 16) this.heroes.hurt(id);
+    if (!p) return;
+    const d = { x: p.x - this.body.p.x, z: p.z - this.body.p.z };
+    const power = clamp((0.35 + dmg / 90) * (head ? 1.25 : 1), 0.35, 1.4);
+    if (id < 16) this.heroes.hurt(id, d, power);
+    else if (this.works.some((w) => w.id === id)) this.land.struck(id, d, power);
     const v = this.s.enemies.views.get(id);
-    if (v) v.flash = 0.7;
+    if (!v) return;
+    v.flash = 0.7;
+    jolt(v, d, power);
   }
 
   private show(f: Fx) {
@@ -696,7 +705,8 @@ export class ArenaMatch {
     const stunned = ((this.me?.flags ?? 0) & HF.stun) > 0;
     const control = free && !this.dead && !stunned && !this.over;
     this.keys(free);
-    if (free) this.body.turn(input.dx, input.dy, set.sensitivity, set.invertY);
+    if (free) this.body.turn(input.dx, input.dy, slowed(set.sensitivity, vm.aiming), set.invertY);
+    if (dt > 0) this.body.recoil.update(dt);
     this.interpolate(dt);
     if (dt > 0) {
       for (let i = this.timers.length - 1; i >= 0; i--) if ((this.timers[i].t -= dt) <= 0) this.timers.splice(i, 1)[0].f();
@@ -742,7 +752,10 @@ export class ArenaMatch {
     const gun = this.armed ? this.gun : null;
     const def = gun ? GUNS[gun] : null;
     this.guardK = damp(this.guardK, this.guard ? 1 : 0, 18, real);
+    const at = onScreen(cam, this.body.look());
     vm.update(dt || real * 0.0001, {
+      // A gun has nothing to block with, so the button of the block raises it to the eye.
+      aim: control && !!def && (input.down("hook") || input.down("aim")), at, aspect: cam.aspect,
       speed: this.body.speed, grounded: this.body.grounded, sliding: this.body.sliding, dx: free ? input.dx : 0, dy: free ? input.dy : 0,
       reload: def && this.reloadT > 0 ? 1 - this.reloadT / def.reload : 0, vy: this.body.v.y, charge: this.charge, guard: this.guardK, visible: !this.dead && !this.over && !this.build,
     });
@@ -750,7 +763,7 @@ export class ArenaMatch {
     this.look(real);
     overlay.draw(dt, cam, {
       crosshair: !this.dead && ui.modal === "none" && !ui.map && !this.over, markers: ui.map || ui.modal !== "none" ? [] : this.markers(), chart: null, yaw: this.body.yaw, charge: this.charge,
-      spread: (def ? def.spread : 0.02) + this.bloom, hookReady: false, hookAim: false,
+      spread: ((def ? def.spread : 0.02) + this.bloom) * steadied(vm.aiming), hookReady: false, hookAim: false, aiming: vm.aiming, at,
     });
     if (ui.modal === "none" || ui.modal === "pause") {
       if (!ui.map && ui.modal === "none") this.sheet.bars(cam, this.bars());
@@ -954,11 +967,12 @@ export class ArenaMatch {
     this.swungT = 0;
     this.fireT = def.gap / rate;
     const big = heavy || this.step === 2;
-    vm.swing(this.step % 2 ? 1 : -1, big, Math.min(0.36, (def.gap / rate) * 0.85));
+    vm.swing(this.step, heavy, Math.min(0.36, (def.gap / rate) * 0.85));
     this.whoosh(id, heavy);
     const eye = body.eyePos();
     const look = body.look();
-    this.arc(eye, look, body.yaw, id, this.step, heavy);
+    // The hands leave their own trail; only a strong blow lights up the air around.
+    if (heavy) this.arc(eye, look, body.yaw, id, this.step, heavy);
     // A step toward the enemy in front closes the last metres, so the blow does not fall short.
     const reach = this.reach(heavy);
     let wait = 0.07;
@@ -1016,7 +1030,12 @@ export class ArenaMatch {
     this.net.send({ k: "swing", heavy: heavy ? 1 : 0, hits: hits.map((h) => h.m.id) });
     if (!hits.length) {
       const wall = this.map.raycast(eye, look, reach);
-      if (wall) fx.impact(add(eye, look, wall.t), wall.n, WEAPONS[id].color, false);
+      if (wall) {
+        fx.impact(add(eye, look, wall.t), wall.n, WEAPONS[id].color, false);
+        audio.play("crab_block", { vol: 0.35, rate: 0.85, vary: 0.12, gap: 0.05 });
+        this.s.vm.struck(heavy ? 0.9 : 0.55, true);
+        this.shake(0.1);
+      }
       return;
     }
     for (const { m, c, d } of hits) {
@@ -1028,6 +1047,7 @@ export class ArenaMatch {
     this.s.overlay.hitmark(big);
     audio.play("blade_hit", { vol: big ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 200, 0.8, 1.3), gap: 0.04 });
     this.shake(big ? 0.4 : 0.16);
+    this.s.vm.struck(big ? 1 : 0.5);
   }
 
   /** The gun from the traders. It loads itself when it is empty or has rested. */
@@ -1076,6 +1096,8 @@ export class ArenaMatch {
     const from = this.muzzle();
     const w = WEAPONS[id];
     const marks = this.marks();
+    const steady = steadied(vm.aiming);
+    const scatter = (def.spread + this.bloom) * (def.pellets > 1 ? 1 - (1 - steady) * 0.4 : steady);
     const ends: [number, number, number][] = [];
     const hits = new Map<number, { n: number; head: boolean }>();
     const claim = (h: { id: number; head: boolean }) => {
@@ -1084,7 +1106,7 @@ export class ArenaMatch {
     };
       for (let i = 0; i < def.pellets; i++) {
         const a = Math.random() * Math.PI * 2;
-        const r = Math.sqrt(Math.random()) * (def.spread + this.bloom);
+        const r = Math.sqrt(Math.random()) * scatter;
         const d = this.spread(look, Math.cos(a) * r, Math.sin(a) * r);
         if (def.kind === "bolt") {
           const aim = add(eye, d, this.trace(eye, d, def.range, marks).t);
@@ -1116,8 +1138,9 @@ export class ArenaMatch {
     if (list.length) this.struck(list.some((h) => h[2]));
     vm.shot(w.kick, w.color);
     audio.shot(id, { vol: 0.95, weight: Math.min(1, w.kick * 0.8) });
-    this.punch.vy += w.kick * 0.85;
-    this.punch.vx += (Math.random() - 0.5) * w.kick * 0.5;
+    this.body.recoil.shot(w, 1 - 0.28 * vm.aiming.k);
+    this.punch.vy += w.kick * 0.42;
+    this.punch.vx += (Math.random() - 0.5) * w.kick * 0.4;
     this.bloom = Math.min(0.04, this.bloom + w.kick * 0.003);
   }
   private struck(head: boolean) {
@@ -1505,11 +1528,11 @@ export class ArenaMatch {
       cam.lookAt(at.x, at.y, at.z);
     } else {
       cam.position.set(body.p.x, body.p.y + body.eye - this.dip, body.p.z);
-      cam.rotation.set(body.pitch + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + Math.PI + p.x * 0.35 + n(27) * sh * 0.05, this.tilt + n(23) * sh * 0.05, "YXZ");
+      cam.rotation.set(body.pitch + body.recoil.y + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + body.recoil.x + Math.PI + p.x * 0.35 + n(27) * sh * 0.05, this.tilt + n(23) * sh * 0.05, "YXZ");
     }
     const boost = clamp((body.speed - 9) * 0.55, 0, 13) + (body.dashT > 0 ? 6 : 0) + (body.lungeT > 0 ? 16 : 0) + (this.barrage > 0 ? 3 : 0);
     this.fov = damp(this.fov, this.s.settings().fov + boost, 9, real);
-    view.setFov(this.fov);
+    view.setFov(zoomed(this.fov, this.s.vm.aiming));
     cam.updateMatrixWorld();
   }
 
@@ -1618,5 +1641,6 @@ export class ArenaMatch {
     audio.stopLoops();
     audio.mood(0, 0);
     vm.root.visible = false;
+    vm.hero = null;
   }
 }

@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
-import { CELL, type Islet, type Poi, type Prop, type World } from "../world/world";
+import { CELL, SOLID, type Islet, type Poi, type Prop, type World } from "../world/world";
+import { Wobble } from "./wobble";
+import type { V3 } from "../core/util";
 import { staticMesh } from "./assets";
 import { Air } from "./air";
 import { flower, pebble, tuft } from "./flora";
@@ -85,6 +87,8 @@ export class Environment {
   private readonly tiles: { mesh: THREE.InstancedMesh; x: number; z: number; from: number; to: number }[] = [];
   /** Past this nothing shows through the fog. */
   private readonly view: number;
+  /** What sways when it is hit. */
+  private readonly wobble = new Wobble();
   private readonly pads: THREE.Mesh[] = [];
   private readonly gate: THREE.Mesh;
   private readonly disposables: { dispose(): void }[] = [];
@@ -661,6 +665,19 @@ export class Environment {
       });
       mesh.castShadow = mesh.receiveShadow = this.q.shadow > 0 && !far;
       mesh.computeBoundingSphere();
+      if (!far) list.forEach((p, i) => {
+        const solid = SOLID[name];
+        if (!solid) return;
+        const own = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw);
+        this.wobble.add({
+          model: name, x: p.x, y: p.y, z: p.z, r: solid.r * p.s, h: solid.h * p.s,
+          pose: (lean, press) => {
+            mesh.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q.copy(lean).multiply(own), new THREE.Vector3(p.s * (1 + press * 0.5), p.s * (1 - press), p.s * (1 + press * 0.5))));
+            mesh.instanceMatrix.addUpdateRange(i * 16, 16);
+            mesh.instanceMatrix.needsUpdate = true;
+          },
+        });
+      });
       this.group.add(mesh);
       const near = !far && wood(list[0]) ? WOOD_NEAR : this.view;
       this.tiles.push({ mesh, x: (Math.floor(list[0].x / TILE) + 0.5) * TILE, z: (Math.floor(list[0].z / TILE) + 0.5) * TILE, from: far ? WOOD_NEAR : 0, to: near });
@@ -845,6 +862,21 @@ export class Environment {
       }
     }
     for (const p of this.world.pads) this.pads.push(make("jumppad", p.x, p.y, p.z, 0));
+    for (const [id, m] of this.poiMeshes) {
+      const p = this.world.pois[id];
+      const model = p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind === "nest" || p.kind === "cache" ? "chest" : p.kind === "stash" ? "crystal" : p.kind;
+      const solid = SOLID[p.kind] ?? SOLID[model];
+      if (!solid) continue;
+      // Only the difference is applied: whatever else turns the thing meanwhile stays in force.
+      const undo = new THREE.Quaternion();
+      this.wobble.add({
+        model, x: p.x, y: p.y, z: p.z, r: solid.r, h: solid.h,
+        pose: (lean) => {
+          m.quaternion.premultiply(undo).premultiply(lean);
+          undo.copy(lean).invert();
+        },
+      });
+    }
   }
 
   private lockMesh: THREE.Mesh | null = null;
@@ -959,7 +991,16 @@ export class Environment {
     this.gateOpen = open ? 1 : 0;
   }
 
+  /** A shot or a blade met something at `p`, whose surface looks along `n`. Answers what it was. */
+  knock(p: V3, n: V3, power: number) {
+    return this.wobble.hit(p, { x: -n.x, z: -n.z }, power);
+  }
+  blast(p: V3, r: number) {
+    this.wobble.blast(p, r);
+  }
+
   update(cam: THREE.Vector3, feet: THREE.Vector3, dt: number) {
+    this.wobble.update(dt);
     this.sky.update(cam, dt);
     shared.uViewer.value.copy(feet);
     this.reveal(cam.x, cam.z, SOW);

@@ -394,11 +394,36 @@ export class ArenaLand {
     this.parts.set(model, b);
     return b;
   }
+  private readonly blows = new Map<number, { x: number; z: number; k: number; t: number }>();
+  private readonly lean = new THREE.Matrix4();
+  private leaning = false;
   private put(b: Batch, x: number, y: number, z: number, sx: number, sy: number, yaw: number, c?: THREE.Color) {
-    b.add(this.M.compose(this.P.set(x, y, z), this.Q.setFromAxisAngle(this.Y, yaw), this.S.set(sx, sy, sx)), c);
+    this.M.compose(this.P.set(x, y, z), this.Q.setFromAxisAngle(this.Y, yaw), this.S.set(sx, sy, sx));
+    b.add(this.leaning ? this.M.premultiply(this.lean) : this.M, c);
   }
   private orb(x: number, y: number, z: number, r: number, color: number, k = 1.5) {
     this.put(this.orbs, x, y, z, r, r, 0, this.C.set(color).multiplyScalar(k));
+  }
+
+  /** A building was hit along `d`: it shudders to the top. */
+  struck(id: number, d: { x: number; z: number }, power: number) {
+    const l = Math.hypot(d.x, d.z) || 1;
+    this.blows.set(id, { x: d.x / l, z: d.z / l, k: Math.min(1.3, power), t: 0 });
+  }
+  /** Sets the lean of the building whose foot is at `x, y, z`; everything put after that leans with it. */
+  private shudder(id: number, x: number, y: number, z: number, dt: number) {
+    const b = this.blows.get(id);
+    this.leaning = false;
+    if (!b) return;
+    b.t += dt;
+    const left = b.k * Math.exp(-6 * b.t);
+    if (left < 0.02) {
+      this.blows.delete(id);
+      return;
+    }
+    this.leaning = true;
+    this.lean.makeRotationAxis(this.P.set(b.z, 0, -b.x), Math.sin(b.t * 44 + 0.3) * left * 0.035);
+    this.lean.setPosition(this.P.set(-x, -y, -z).applyMatrix4(this.lean).add(this.S.set(x, y, z)));
   }
 
   /** Where the light of a building is: shots leave from here. */
@@ -442,6 +467,7 @@ export class ArenaLand {
     for (const w of works) {
       const m = this.map.middle(w.kind, w.at);
       const y = this.map.height(m.x, m.z);
+      this.shudder(w.id, m.x, y, m.z, dt);
       // It grows out of the ground while it is being built.
       const was = this.shown.get(w.id) ?? w.done;
       const k = damp(was, w.done, 6, dt);
@@ -462,6 +488,7 @@ export class ArenaLand {
       if (w.kind !== "beacon" && !out) this.orb(m.x, top + 0.7 + Math.sin(t * 2 + w.id) * 0.12, m.z, 0.26, TEAMS[w.team].color);
       if (w.core) for (let i = 0; i < 3; i++) this.orb(m.x + Math.cos(t * 1.6 + i * 2.09) * 1.5, top - 0.8, m.z + Math.sin(t * 1.6 + i * 2.09) * 1.5, 0.17, CORE_INFO[w.core].color, 2);
     }
+    this.leaning = false;
     for (const id of this.shown.keys()) if (!works.some((w) => w.id === id)) this.shown.delete(id);
 
     lamps.forEach((s, i) => {

@@ -7,7 +7,8 @@ import { isNative, masteryLevel } from "../data/meta";
 import { SPELLS, type SpellId } from "../data/spells";
 import { ELEMENT_COLOR, ELEMENTS, isFlying, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
-import { weakPoint, type EnemyView } from "../render/actors";
+import { jolt, weakPoint, type EnemyView } from "../render/actors";
+import { steadied } from "../render/aim";
 import { DECAL } from "../render/decals";
 import { SHAPE } from "../render/fx";
 import { ES, SF, type HitTuple } from "../sim/protocol";
@@ -70,6 +71,8 @@ export class Combat {
     this.spells = spells.map((id) => ({ id, cd: 0, max: SPELLS[id].cd }));
     for (const s of this.slots) s.ammo = this.magOf(s.id);
     g.vm.setWeapon(this.slots[0].id);
+    // Both weapons are built now: the first change of hands must not hold up the game.
+    g.vm.ready(weapons);
   }
 
   get weapon(): GunDef {
@@ -308,6 +311,9 @@ export class Combat {
       this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 7).map(round) } });
       return;
     }
+    // A sight steadies the hands, a reflex sight steadies them more.
+    const { k: aimed } = vm.aiming;
+    body.recoil.shot(def, lerp(1, 0.72 * def.steady, aimed));
     vm.shot(def.kick, last ? 0xfff0a0 : def.color);
     const mag = this.magOf(def.id);
     if (def.kind === "cone") {
@@ -348,12 +354,13 @@ export class Combat {
 
   private volley(def: GunDef, mul: number, extra: number, muzzle: V3, ends: V3[]) {
     const { body, fx } = this.g;
+    const steady = steadied(this.g.vm.aiming);
     const eye = body.eyePos();
     const look = body.look();
     switch (def.kind) {
       case "hitscan":
         for (let i = 0; i < def.pellets; i++) {
-          const d = jitter(look, def.spread + this.bloom + extra);
+          const d = jitter(look, (def.spread + this.bloom) * (def.pellets > 1 ? lerp(1, steady, 0.4) : steady) + extra);
           const end = this.ray(eye, d, def, mul, def.bounce ?? 0, ends);
           if (def.burst && this.burst === 0) this.g.boom(end, def.aoe, def.dmg * 0.8 * mul, this.rollElement(def), 5);
           ends.push(end);
@@ -385,7 +392,7 @@ export class Combat {
         break;
       }
       case "needle": {
-        const d = jitter(look, def.spread + this.bloom + extra);
+        const d = jitter(look, (def.spread + this.bloom) * steady + extra);
         this.launch(def, eye, look, { x: d.x * 46 * def.speed, y: d.y * 46 * def.speed, z: d.z * 46 * def.speed }, mul * this.situational(12), 0, 0, 0);
         break;
       }
@@ -484,7 +491,7 @@ export class Combat {
     const heavy = def.charge > 0 ? power >= 0.98 : this.combo % 3 === 0;
     const reach = def.range * stats.reach;
     const side = this.combo % 2 ? 1 : -1;
-    vm.swing(side, heavy, Math.min(0.34, 48 / (def.rpm * this.rate())));
+    vm.swing(this.combo - 1, heavy && def.charge > 0, Math.min(0.36, 52 / (def.rpm * this.rate())));
     const near = this.targets(eye, look, 9, 1.1).find((t) => this.g.world.clear(eye, center(t.v)));
     let wait = 0.07;
     if (near && near.t > reach * 0.7) {
@@ -501,7 +508,8 @@ export class Combat {
       const s = Math.sin(a) * reach * 0.85;
       return { x: eye.x + look.x * c + right.x * s, y: eye.y - 0.35 + look.y * c + (i / 6 - 0.5) * 0.7, z: eye.z + look.z * c + right.z * s };
     });
-    arc.slice(1).forEach((b, i) => fx.beam(arc[i], b, def.color, (heavy ? 0.22 : 0.12) * (0.4 + i / 6), 0.16));
+    // The blade leaves its own light in the hands; far from them only the strong blows glow.
+    if (heavy) arc.slice(1).forEach((b, i) => fx.beam(arc[i], b, def.color, 0.13 * (0.4 + i / 6), 0.14));
     ends.push(...arc);
     // The blade lands a moment after the click, when the lunge has closed the gap.
     const sprint = def.id === "twins" && body.sinceDash < 0.6 ? 2 : 1;
@@ -534,6 +542,16 @@ export class Combat {
       if (def.id === "scythe") for (const s of this.spells) if (s.cd > 0) s.cd = Math.max(0.01, s.cd - 0.25 * hits.length);
       this.g.audio.play("blade_hit", { vol: heavy ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 260, 0.8, 1.3), gap: 0.04 });
       this.g.shake(heavy ? 0.4 : 0.14);
+      this.g.vm.struck(heavy ? 1 : 0.5);
+    } else {
+      // Nobody there: stone and wood answer with a clank, empty air with nothing.
+      const wall = world.raycast(eye, look, reach);
+      if (wall) {
+        fx.impact({ x: eye.x + look.x * wall.t, y: eye.y + look.y * wall.t, z: eye.z + look.z * wall.t }, { x: wall.nx, y: wall.ny, z: wall.nz }, def.color, false);
+        this.g.audio.play("crab_block", { vol: 0.35, rate: 0.85, vary: 0.12, gap: 0.05 });
+        this.g.vm.struck(heavy ? 0.9 : 0.55, true);
+        this.g.shake(0.1);
+      }
     }
     if (!heavy || !def.aoe) return;
     const p = { x: eye.x + look.x * reach * 0.6, y: Math.max(eye.y - 0.7 + look.y * reach * 0.6, body.p.y + 0.4), z: eye.z + look.z * reach * 0.6 };
@@ -638,7 +656,7 @@ export class Combat {
     if (v.type === "crab" && plated(v, this.g.body.p)) {
       this.g.audio.play("crab_block", { at: p, vol: 0.8, vary: 0.12, gap: 0.06 });
       this.g.fx.burst(p, { n: 5, color: 0xffffff, color2: 0x8ff0e0, speed: 7, size: 0.16, life: 0.25, streak: 1, gravity: 10 });
-      this.hit(v, def.dmg * mul * PLATE, false, "none", p, false);
+      this.hit(v, def.dmg * mul * PLATE, false, "none", p, false, true);
       return;
     }
     const crit = weak || Math.random() < def.crit + s.crit;
@@ -702,7 +720,7 @@ export class Combat {
   }
 
   /** Registers damage on this client's behalf. `proc` lets perks chain off it once. */
-  hit(v: EnemyView, dmg: number, crit: boolean, el: Element, p: V3, proc: boolean) {
+  hit(v: EnemyView, dmg: number, crit: boolean, el: Element, p: V3, proc: boolean, dull = false) {
     const { audio, overlay, fx, build, stats } = this.g;
     if (v.state === ES.spawn && ENEMIES[v.type].boss) return;
     const boss = ENEMIES[v.type].boss;
@@ -710,8 +728,10 @@ export class Combat {
     this.hits.push([v.id, Math.round(dmg * 10) / 10 + (build.snuffer && !boss && v.hp < 0.14 ? 9e4 : 0), crit ? 1 : 0, ELEMENTS.indexOf(el)]);
     this.g.meter.add(this.g.simTime, dmg * (v.status & SF.shock ? SHOCKED : 1) * (v.state === ES.frozen ? ICED : 1), crit);
     v.flash = 1;
+    const me = this.g.body.p;
+    jolt(v, { x: p.x - me.x, z: p.z - me.z }, clamp((0.3 + dmg / 60) * (crit ? 1.25 : 1), 0.3, 1.5) * (dull ? 0.35 : 1));
     overlay.number(p, dmg, crit, el !== "none" ? hex(ELEMENT_COLOR[el]) : crit ? "#ffd35c" : "#fff6e8", v.id);
-    overlay.hitmark(crit);
+    overlay.hitmark(crit, dull || (v.status & SF.ward) > 0);
     audio.play(crit ? "hit_crit" : "hit", { vol: crit ? 0.8 : 0.6, vary: 0.08, gap: 0.045 });
     if (stats.lifesteal > 0) this.g.heal(Math.min(dmg * stats.lifesteal, 7), true);
     if (!proc) return;

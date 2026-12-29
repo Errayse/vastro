@@ -515,7 +515,12 @@ export class Fx {
     }
   }
 
+  /** Told where a shot or a blade met something solid, and where something blew up. */
+  onSolid: (p: V3, n: V3) => void = () => {};
+  onBlast: (p: V3, r: number) => void = () => {};
+
   impact(p: V3, n: V3, color: number, enemy: boolean) {
+    if (!enemy) this.onSolid(p, n);
     this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: enemy ? 0.75 : 0.5, life: 0.08, drag: 0, shape: SHAPE.glint });
     this.burst(p, { n: enemy ? 6 : 5, color: 0xfff0d0, color2: color, speed: 5.5, size: 0.12, life: 0.24, streak: 1.4, gravity: 12, dir: { x: n.x * 5, y: n.y * 5, z: n.z * 5 } });
     if (enemy) return;
@@ -526,6 +531,7 @@ export class Fx {
 
   /** Every element breaks things in its own way, so that it is known without its colour. */
   element(p: V3, el: Element, r: number) {
+    this.onBlast(p, r);
     const color = ELEMENT_COLOR[el];
     const ground = this.world ? this.world.height(p.x, p.z) : p.y - 9;
     const low = p.y - ground < r * 0.7;

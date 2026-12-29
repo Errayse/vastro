@@ -1,14 +1,14 @@
 import { standsFor, type Layout } from "../data/binds";
 
 export type Action =
-  | "fire" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "skill" | "flare" | "use" | "swap" | "w1" | "w2" | "perks" | "map"
+  | "fire" | "aim" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "skill" | "flare" | "use" | "swap" | "w1" | "w2" | "perks" | "map"
   | "up" | "down" | "left" | "right" | "pick1" | "pick2" | "pick3" | "pick4" | "reroll" | "build" | "core" | "infuse" | "recall" | "ping" | "other";
 
 const KEYS: Record<string, Action[]> = {
   KeyW: ["up"], ArrowUp: ["up"], KeyS: ["down"], ArrowDown: ["down"], KeyA: ["left"], ArrowLeft: ["left"], KeyD: ["right"], ArrowRight: ["right"],
   Space: ["jump"], ShiftLeft: ["dash"], ShiftRight: ["dash"], KeyC: ["slide"], KeyR: ["reload", "reroll"], KeyQ: ["spell1"], KeyE: ["spell2"],
   KeyV: ["skill"], KeyG: ["flare", "core"], KeyF: ["use"], KeyX: ["swap"], Digit1: ["w1", "pick1"], Digit2: ["w2", "pick2"], Digit3: ["pick3"], Tab: ["perks"], KeyM: ["map"],
-  Mouse0: ["fire"], Mouse1: ["skill"], Mouse2: ["hook"],
+  Mouse0: ["fire"], Mouse1: ["skill"], Mouse2: ["hook"], Mouse3: ["aim"],
   // Only the lighthouse battle listens to these.
   Digit4: ["pick4"], KeyB: ["build"], KeyH: ["infuse"], KeyT: ["recall"], KeyZ: ["other"], KeyN: ["ping"],
 };

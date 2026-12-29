@@ -18,7 +18,7 @@ const LOOK: Slider[] = [
 const AIM: Slider = { k: "aimSize", name: "Размер", min: 0.6, max: 2, step: 0.1, show: pct };
 const GROUPS: [string, readonly Bind[]][] = [
   ["Движение", ["up", "left", "down", "right", "jump", "dash", "slide"]],
-  ["Бой", ["fire", "hook", "spell1", "spell2", "skill", "reload", "swap"]],
+  ["Бой", ["fire", "aim", "hook", "spell1", "spell2", "skill", "reload", "swap"]],
   ["Остальное", ["use", "perks", "map", "flare"]],
   ["Битва маяков", BATTLE_BINDS],
 ];
