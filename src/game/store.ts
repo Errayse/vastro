@@ -60,6 +60,7 @@ export interface HudUi {
   threat: number;
   phase: Phase;
   beacons: number[];
+  lock: { left: number; all: number } | null;
   active: number;
   boss: { type: EnemyId; hp: number } | null;
   picks: number;

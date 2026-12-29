@@ -5,7 +5,7 @@ import type { LandType, Level } from "../data/levels";
 export const CELL = 1.75;
 /** How many times wider than the first islands of the game a level is. */
 const SCALE = { small: 1.5, medium: 2.2, large: 3, huge: 3.7 } as const;
-export const scaleOf = (level: Level) => SCALE[level.size ?? "medium"];
+export const scaleOf = (level: Level) => (level.delve ? 0.85 : SCALE[level.size ?? "medium"]);
 /** Positions travel as 16 bits in steps of 1/64 m: nothing may lie farther than 512 m from the middle. */
 const MAX_HALF = 490;
 /** Points along one side of the height grid of a level. */
@@ -22,7 +22,7 @@ type Noise = ReturnType<typeof makeNoise>;
 
 /** A flat spot of the route. */
 export interface Place {
-  k: "gate" | "tram" | "beacon" | "spot";
+  k: "gate" | "tram" | "beacon" | "haven" | "spot";
   x: number;
   z: number;
   r: number;
@@ -256,7 +256,7 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
     }
   };
   const cave = level.land === "cave";
-  const anywhere = () => polar("spot", rng() * TAU, Math.sqrt(rng()) * reach, cave ? range(rng, 10, 23) : 9);
+  const anywhere = () => polar("spot", rng() * TAU, Math.sqrt(rng()) * reach, level.delve ? range(rng, 13, 20) : cave ? range(rng, 10, 23) : 9);
   const loops = (n: number) => {
     const spare: [number, number][] = [];
     for (let i = 0; i < c.places.length; i++) for (let j = i + 1; j < c.places.length; j++) if (!joined(i, j) && cost(i, j) < 85 * spread) spare.push([i, j]);
@@ -306,7 +306,7 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
   }
 
   // Beacons take the places farthest from everything that matters already.
-  for (let b = 0; b < 3; b++) {
+  for (let b = 0; b < (level.delve ? 0 : 3); b++) {
     const main = c.places.filter((p) => p.k !== "spot");
     let best: Place | null = null;
     let far = -1;
@@ -319,7 +319,14 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
     }
     if (best) Object.assign(best, { k: "beacon", r: 14 });
   }
-  const rank = { gate: 0, tram: 1, beacon: 2, spot: 3 };
+  if (level.haven) {
+    // The camp stands halfway down.
+    const [gate, tram] = c.places;
+    const off = (p: Place) => Math.abs(away(p, gate) - away(p, tram)) + (away(p, gate) + away(p, tram)) * 0.3;
+    const free = c.places.filter((p) => p.k === "spot").sort((a, b) => off(a) - off(b));
+    if (free.length) Object.assign(free[0], { k: "haven", r: 14 });
+  }
+  const rank = { gate: 0, tram: 1, beacon: 2, haven: 3, spot: 4 };
   const order = c.places.map((_, i) => i).sort((a, b) => rank[c.places[a].k] - rank[c.places[b].k] || a - b);
   links = links.map(([a, b]) => [order.indexOf(a), order.indexOf(b)]);
   c.places = order.map((i) => c.places[i]);

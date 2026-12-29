@@ -3,7 +3,7 @@ import { HOME, type Level } from "../data/levels";
 import { CELL, halfOf, VOID } from "./lands";
 import { SOLID, World, type Collider, type Prop } from "./world";
 
-export type SpotKind = "fire" | "bench" | "rack" | "mirror" | "vera" | "guest";
+export type SpotKind = "fire" | "bench" | "rack" | "mirror" | "vera" | "guest" | "shop";
 export interface Spot extends V3 {
   kind: SpotKind;
   yaw: number;

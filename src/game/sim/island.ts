@@ -2,7 +2,7 @@ import { assertNever, clamp, range, TAU, type V3 } from "../core/util";
 import type { Quest } from "../data/story";
 import { CYCLE, tideLevel, type Power } from "../world/power";
 import { Flow } from "../world/flow";
-import { VENT_R, type Poi } from "../world/world";
+import { VENT_R, type Poi, type World } from "../world/world";
 import type { Enemy, HostSim } from "./host";
 import { ES, STAR_ID, type HudState, type QuestState } from "./protocol";
 
@@ -48,10 +48,15 @@ export class Island {
   private touch = -1;
   private starT: number;
 
-  constructor(private readonly sim: HostSim, private readonly stage: number) {
+  constructor(private readonly sim: HostSim, private readonly stage: number, world: World) {
     // The first tide and the first gaze come once people have looked around.
-    this.power = { on: 0, t: sim.world.rule === "tide" ? 48 : 40 };
+    this.power = { on: 0, t: world.rule === "tide" ? 48 : 40 };
     this.starT = range(sim.rng, 55, 95);
+  }
+
+  /** Nothing is going on that would be lost by leaving. */
+  get idle() {
+    return !this.quest || (this.quest.q === "star" && this.quest.n <= 0);
   }
 
   get tide() {
