@@ -5,6 +5,7 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shado
 uniform sampler2D mist : repeat_enable, filter_linear_mipmap;
 varying flat vec4 k;
 varying flat vec3 seed;
+varying float near;
 void vertex() {
 	k = INSTANCE_CUSTOM;
 	vec3 org = MODEL_MATRIX[3].xyz;
@@ -22,7 +23,10 @@ void vertex() {
 		vec2 r = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
 		p = org + (INV_VIEW_MATRIX[0].xyz * r.x + INV_VIEW_MATRIX[1].xyz * r.y) * size;
 	}
-	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
+	vec4 v = VIEW_MATRIX * vec4(p, 1.0);
+	// У самых глаз искра закрыла бы полэкрана, поэтому там она тает.
+	near = smoothstep(0.5, 2.2 + size * 2.0, -v.z);
+	POSITION = PROJECTION_MATRIX * v;
 }
 void fragment() {
 	vec2 u = UV * 2.0 - 1.0;
@@ -35,7 +39,7 @@ void fragment() {
 	else if (k.x < 3.5) { a = smoothstep(1.0, 0.0, abs(u.x)); hot = vec3(0.8) * smoothstep(0.35, 0.0, abs(u.x)); a *= a; }
 	else if (k.x < 4.5) { a = smoothstep(0.14, 0.0, abs(r - 0.84)) + 0.25 * smoothstep(0.84, 0.3, r) * step(r, 0.84); }
 	else { a = smoothstep(1.0, 0.55, r) * 0.35 + smoothstep(0.62, 0.45, r); hot = vec3(0.8, 0.75, 0.7) * smoothstep(0.5, 0.1, r); }
-	a *= COLOR.a;
-	ALBEDO = (COLOR.rgb + hot) * a;
+	a *= COLOR.a * near;
+	ALBEDO = (COLOR.rgb + hot * near) * a;
 	ALPHA = a * (1.0 - k.y);
 }

@@ -876,7 +876,16 @@ public partial class Game : Node3D
         Sim.Foes.Clear();
         Sim.Bolts.Clear();
         Hp = MaxHp;
-        var lamp = world.Props.Where(p => p.Model == "lamp" && Fast(p.X - world.Spawn.X, p.Z - world.Spawn.Z) > 20 && world.Normal(p.X, p.Z).Y > 0.95).Skip((name.Length + name[0]) % 6).First();
+        // Самые ровные и свободные места у фонарей: чтобы камера не стояла в кустах и камнях.
+        double Rough(double x, double z)
+        {
+            var h = world.GroundAt(x, z, 200, 400);
+            var worst = 0.0;
+            for (var i = -3; i <= 3; i++) for (var j = -3; j <= 3; j++) worst = Math.Max(worst, Math.Abs(world.GroundAt(x + i * 2 - 3, z + j * 2 - 4, 200, 400) - h));
+            return worst + world.Props.Count(p => p.Model != "lamp" && Fast(p.X - x + 2, p.Z - z + 3) < 7) * 0.5;
+        }
+        var spots = world.Props.Where(p => p.Model == "lamp" && Fast(p.X - world.Spawn.X, p.Z - world.Spawn.Z) > 20).OrderBy(p => Rough(p.X + 5, p.Z + 6)).Take(6).ToArray();
+        var lamp = spots[Array.IndexOf(new[] { "revolver", "smg", "shotgun", "match", "reload", "aim" }, name.StartsWith("match") ? "match" : name) is var spot and >= 0 ? spot : 3];
         var arena = name is "boss";
         var at = arena ? world.Arena + new V3(20, 0, 6) : new V3(lamp.X + 5, 0, lamp.Z + 6);
         at.Y = world.GroundAt(at.X, at.Z, 200, 400);
@@ -892,7 +901,7 @@ public partial class Game : Node3D
         }
         else
         {
-            var kinds = name switch { "match" or "match2" => new[] { "crab" }, "smg" => ["shade", "shade", "moth"], "shotgun" => ["shade", "jelly", "jelly"], "reload" => ["moth"], _ => ["shade", "crab"] };
+            var kinds = name switch { { } mm when mm.StartsWith("match") => new[] { "crab" }, "smg" => ["shade", "shade", "moth"], "shotgun" => ["shade", "jelly", "jelly"], "reload" => ["moth"], _ => ["shade", "crab"] };
             for (var i = 0; i < kinds.Length; i++)
             {
                 var d = name.StartsWith("match") ? 3.4 : 6 + i * 1.5;
@@ -905,7 +914,7 @@ public partial class Game : Node3D
                 if (e.Def.Flying) e.P.Y = e.Prev.Y = at.Y + 2.2;
             }
         }
-        var gun = name switch { "smg" => 1, "shotgun" => 2, "match" or "match2" => 3, _ => 0 };
+        var gun = name switch { "smg" => 1, "shotgun" => 2, { } m when m.StartsWith("match") => 3, _ => 0 };
         Bot.Script = new Keys { Pick = gun };
         await Run(1);
         Bot.Script = new Keys { Pick = -1 };
@@ -917,8 +926,9 @@ public partial class Game : Node3D
         else if (!arena)
         {
             Bot.Script = new Keys { Pick = -1, Fire = true, FireHit = true };
-            await Run(name == "match" ? 2 : name == "match2" ? 11 : 1);
+            await Run(name.StartsWith("match") ? int.Parse("0" + name[5..]) is var n and > 0 ? n : 4 : 1);
         }
+        hud.Note("", "", 0);
         await shoot();
         Bot.Aim = false;
     }

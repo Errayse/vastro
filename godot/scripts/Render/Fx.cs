@@ -32,7 +32,7 @@ public partial class Fx : Node3D
         var mat = new ShaderMaterial { Shader = Assets.Shade("spark") };
         mat.SetShaderParameter("mist", Assets.Mist);
         AddChild(new MultiMeshInstance3D { Multimesh = mm, MaterialOverride = mat, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
-        for (var i = 0; i < lights.Length; i++) AddChild(lights[i] = new OmniLight3D { OmniRange = 9, Visible = false, LightVolumetricFogEnergy = 2 });
+        for (var i = 0; i < lights.Length; i++) AddChild(lights[i] = new OmniLight3D { OmniRange = 9, Visible = false, LightVolumetricFogEnergy = 0.4f });
         GradientTexture2D Spot(float[] at, float[] a) { var c = new Color[a.Length]; for (var i = 0; i < a.Length; i++) c[i] = new(1, 1, 1, a[i]); return new() { Width = 256, Height = 256, Fill = GradientTexture2D.FillEnum.Radial, FillFrom = new(0.5f, 0.5f), FillTo = new(1, 0.5f), Gradient = new Gradient { Offsets = at, Colors = c } }; }
         var scorch = Spot([0, 0.35f, 1], [0.85f, 0.5f, 0]);
         var rim = Spot([0, 0.84f, 0.9f, 0.95f, 0.99f], [0.1f, 0.16f, 1, 1, 0]);
@@ -103,10 +103,10 @@ public partial class Fx : Node3D
     public void Boom(V3 p, double radius, int color)
     {
         Burst(p, 26, 0xffffff, color, radius * 5, 0.09, 0.45, Streak, 1, default, 9);
-        Burst(p, 10, color, 0x40303a, radius * 1.3, radius * 0.3, 0.8, Puff, 0.4, new V3(0, 1, 0), -1, 2, 0.9);
-        Burst(p, 1, 0xfff0d0, color, 0, radius * 0.9, 0.14, Glow, 1, bright: 3);
+        Burst(p, 10, color, 0x40303a, radius * 1.3, radius * 0.2, 0.8, Puff, 0.25, new V3(0, 1, 0), -1, 2, 0.9);
+        Burst(p, 1, 0xfff0d0, color, 0, radius * 0.55, 0.12, Glow, 1, bright: 1.8);
         Wave(p, radius, color);
-        Light(p, color, 7, 0.3, radius * 4);
+        Light(p, color, 4, 0.3, radius * 4);
         Mark(p - new V3(0, 0.3, 0), Vector3.Up, radius * 0.9);
     }
     public void Wave(V3 p, double radius, int color) => Add(new Bit { P = p.G, C = Lin(color) * 1.6f, Life = 0.32f, Max = 0.32f, Size = 0.3f, Grow = (float)(radius * 3), Add = 1, Shape = Ring });

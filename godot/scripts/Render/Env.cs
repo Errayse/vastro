@@ -249,7 +249,12 @@ public partial class Env : Node3D
         a0[(int)Mesh.ArrayType.Normal] = nor;
         a0[(int)Mesh.ArrayType.TexUV2] = uv2;
         a0[(int)Mesh.ArrayType.Index] = full;
-        return (a0, new Godot.Collections.Dictionary { [0.11f] = Index(2), [0.26f] = Index(4) });
+        // Почти пустой квадрат у обрыва не упростить: движок не берёт подробность, которая не меньше прежней.
+        int[] half = Index(2), quarter = Index(4);
+        var lods = new Godot.Collections.Dictionary();
+        if (half.Length > 0 && half.Length < full.Length) lods[0.11f] = half;
+        if (quarter.Length > 0 && quarter.Length < (half.Length > 0 ? Math.Min(half.Length, full.Length) : full.Length)) lods[0.26f] = quarter;
+        return (a0, lods);
     }
 
     private void BuildIslets()
