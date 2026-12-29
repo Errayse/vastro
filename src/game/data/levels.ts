@@ -3,7 +3,7 @@ import { ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
 import { PLACED, type Quest } from "./story";
 
 /** The lie of the land: it decides how the level plays, not only how it looks. */
-export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring"] as const;
+export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring", "cave"] as const;
 export type LandType = (typeof LANDS)[number];
 export const SIZES = ["small", "medium", "large", "huge"] as const;
 export const RELIEFS = ["low", "normal", "high"] as const;
@@ -41,6 +41,10 @@ export interface Level {
   enemies: Partial<Record<EnemyId, number>>;
   /** Two side errands that are always there. A wide island adds others by itself. */
   events: readonly [Quest, Quest];
+  /** A small dungeon under an island: no tram, no beacons and no master, only the way in and a treasure at the bottom. */
+  delve?: boolean;
+  /** A camp under the ground, where the dark does not come. */
+  haven?: boolean;
 }
 
 /** The first level of each chapter is the island the story was written for. */
@@ -71,6 +75,11 @@ export const LEVELS: readonly Level[] = [
     lore: "Море прорезало здесь улицы и каждый день приходит проверить, все ли дома.",
     enemies: { shade: 4.6, crab: 2.4, jelly: 1.8, moth: 1.4 }, events: ["fireflies", "valves"],
   },
+  {
+    id: "sunken-vaults", chapter: 0, name: "Затонувшие своды", land: "cave", rule: "tide", secrets: 1,
+    lore: "Море ушло не всё. Часть спряталась под садами и ждёт, пока о ней забудут.",
+    enemies: { shade: 4.6, crab: 2.4, jelly: 2, moth: 1.4 }, events: ["pearls", "fireflies"],
+  },
   // ---------------------------------------------------------------- chapter 1: the amber terraces
   {
     id: "terraces", chapter: 1, name: "Янтарные террасы", land: "hills", size: "large", rule: "geysers", secrets: 1,
@@ -96,6 +105,11 @@ export const LEVELS: readonly Level[] = [
     id: "broken-works", chapter: 1, name: "Разбитый цех", land: "archipelago", size: "huge", rule: "geysers", mood: "mist", secrets: 2,
     lore: "Котёл рванул в конце смены. Цех разлетелся, но работу никто не отменял.",
     enemies: { shade: 2.8, moth: 2, wick: 2, cog: 1.4, gunner: 2 }, events: ["valves", "pearls"],
+  },
+  {
+    id: "boiler-deeps", chapter: 1, name: "Нижняя котельная", land: "cave", rule: "geysers", paths: "many", secrets: 1,
+    lore: "Под террасами до сих пор топят. Кто и для кого, в журнале не записано.",
+    enemies: { shade: 2.8, wick: 2.6, cog: 2.6, gunner: 1, brute: 1.4 }, events: ["valves", "forge"],
   },
   // ---------------------------------------------------------------- chapter 2: the porcelain waste
   {
@@ -123,10 +137,27 @@ export const LEVELS: readonly Level[] = [
     lore: "По фарфору пошли трещины. В самых глубоких можно спрятаться от неба.",
     enemies: { doll: 3.2, shade: 2, mourner: 2.2, brute: 1.2, weaver: 1 }, events: ["duel", "valves"],
   },
+  {
+    id: "shard-hollow", chapter: 2, name: "Нутро осколка", land: "cave", size: "large", rule: "geysers", secrets: 2,
+    lore: "Осколок пробил землю и остался внутри. Здесь темно, потому что весь свет он держит при себе.",
+    enemies: { doll: 3, shade: 2.6, mourner: 2, weaver: 1.4, brute: 1 }, events: ["bells", "duel"],
+  },
 ];
 
 /** The islands the story was written for, one per chapter. */
 export const HOME: readonly Level[] = [0, 1, 2].map((c) => LEVELS.find((l) => l.chapter === c) as Level);
+
+const DELVES = [
+  { name: "Погреб прилива", lore: "Садовники прятали здесь то, что не хотели отдавать морю. Кто-то нашёл это раньше вас." },
+  { name: "Заваленный забой", lore: "Смену завалило, а наряд на добычу никто не закрыл. Внизу всё ещё стучат." },
+  { name: "Трещина", lore: "Осколок треснул, и внутрь натекла ночь. На дне что-то светится." },
+] as const;
+
+/** The dungeon under an island: its foes, in a cave of its chapter. */
+export const delveUnder = (l: Level): Level => ({
+  id: `delve-${l.chapter}`, chapter: l.chapter, ...DELVES[l.chapter], land: "cave", delve: true, haven: true, secrets: 0,
+  rule: l.rule === "gaze" ? "geysers" : l.rule, enemies: l.enemies, events: l.events,
+});
 
 /** The levels of a run: one per chapter, and no kind of land comes twice. */
 export function planRun(seed: number): readonly Level[] {
@@ -140,7 +171,7 @@ export function planRun(seed: number): readonly Level[] {
   });
 }
 
-const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "rule", "enemies", "events"];
+const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "rule", "enemies", "events", "delve", "haven"];
 /** Foes the errands bring themselves, and the target of the camp range. */
 const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy"];
 export const ROAMERS: readonly EnemyId[] = ENEMY_IDS.filter((id) => !ENEMIES[id].boss && !GUESTS.includes(id));
@@ -166,6 +197,9 @@ export function levelProblems(v: unknown): string[] {
   word("trees", AMOUNTS);
   word("mood", MOODS);
   word("rule", RULES, true);
+  say(l.land !== "cave" || l.rule !== "gaze", "rule: gaze не работает в cave, под землёй нет неба. Выберите tide или geysers.");
+  say(l.haven === undefined || (typeof l.haven === "boolean" && l.land === "cave"), "haven: true или false, и только для cave.");
+  say(l.delve === undefined || (typeof l.delve === "boolean" && l.land === "cave"), "delve: true или false, и только для cave. В список уровней его ставить не нужно.");
   say(l.secrets === undefined || [0, 1, 2, 3].includes(l.secrets as number), "secrets: 0, 1, 2 или 3.");
   const foes = typeof l.enemies === "object" && l.enemies !== null && !Array.isArray(l.enemies) ? Object.entries(l.enemies) : [];
   for (const [id, w] of foes) {

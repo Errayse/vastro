@@ -55,14 +55,14 @@ export function drawMaps(worlds: readonly World[]): Buffer {
       const cy = ((z + half) / (2 * half)) * SIDE;
       for (let j = Math.floor(cy - r); j <= cy + r; j++) for (let i = Math.floor(cx - r); i <= cx + r; i++) if (Math.hypot(i - cx, j - cy) <= r) px(i, j, c, a);
     };
-    const top = w.heights.reduce((a, b) => Math.max(a, b), 1);
+    const top = w.heights.reduce((a, b, k) => (w.rock(k) ? a : Math.max(a, b)), 1);
     const [low, high, rock, dirt] = [w.biome.grassA, w.biome.grassB, w.biome.rock, w.biome.dirt].map(rgb);
     for (let j = 0; j < SIDE; j++) {
       for (let i = 0; i < SIDE; i++) {
         const x = (i / SIDE - 0.5) * 2 * half;
         const z = (j / SIDE - 0.5) * 2 * half;
         const h = w.height(x, z);
-        if (h < -12) continue;
+        if (h < -12 || w.room(x, z) < 1) continue;
         const nn = w.normal(x, z);
         const light = clamp(0.3 + nn.y * 0.75 + (nn.x + nn.z) * -0.55, 0.25, 1.35);
         const flat = smoothstep(0.62, 0.8, nn.y);

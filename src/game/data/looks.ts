@@ -23,10 +23,21 @@ const MOOD: Record<Mood, (b: Biome) => Partial<Biome>> = {
   }),
 };
 
+/** No sky and no moon: darkness of the chapter's own colour, and what grows and stands without the sun. */
+const underground = (b: Biome): Partial<Biome> => {
+  const dark = mix(b.fog, 0x05060f, 0.8);
+  return {
+    skyTop: dark, skyMid: dark, skyLow: mix(b.skyLow, dark, 0.75), fog: dark, fogDensity: 0.0165, moonIntensity: 0.25,
+    hemiSky: mix(b.hemiSky, 0x20264a, 0.45), hemiGround: mix(b.hemiGround, 0x1a1c38, 0.35),
+    trees: [["mushroom"], ["pillar", "gear"], ["crystal"]][BIOMES.indexOf(b)], air: { ...b.air, x: 0.15, y: 0.12 },
+  };
+};
+
 /** The chapter's colours and models under the name, mood and rule of a level. */
 export function levelLook(l: Level): Biome {
   const b = BIOMES[l.chapter];
   const look = { ...b, ...MOOD[l.mood ?? "clear"](b) };
+  if (l.land === "cave") Object.assign(look, underground(b));
   // Over a wide land one sees farther, or it would not look wide.
   return { ...look, fogDensity: look.fogDensity / scaleOf(l) ** 0.4, name: l.name, lore: l.lore, power: BIOMES[RULES.indexOf(l.rule)].power };
 }
