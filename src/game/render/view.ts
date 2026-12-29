@@ -2,8 +2,12 @@ import * as THREE from "three";
 import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, ToneMappingEffect, ToneMappingMode, Effect, BlendFunction } from "postprocessing";
 import type { Quality } from "./env";
 import type { Ripple } from "./fx";
+import type { Biome } from "../data/biomes";
+import { SoftPass } from "./soft";
+import { disposeSurfaces, drawSurfaces, surfaces } from "./surface";
 
 const GRADE = `
+uniform vec3 uLow, uHigh;
 uniform float uHurt, uFocus, uDead, uFlash, uSpeed, uWarm, uSlow;
 float gh(float x) { return fract(sin(x * 127.1) * 43758.5453); }
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
@@ -11,9 +15,13 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float r = dot(c * vec2(1.15, 1.0), c * vec2(1.15, 1.0));
   vec3 col = inputColor.rgb;
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(lum), col, 1.12 - uDead * 0.95);
-  col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
-  col *= 1.0 - smoothstep(0.16, 0.62, r) * 0.42;
+  col = mix(vec3(lum), col, 1.24 - uDead * 1.1);
+  // Shadows lean to the colour of the sky and lights to that of the star.
+  float dark = 1.0 - smoothstep(0.0, 0.42, lum);
+  col = mix(col, col * 0.86 + uLow * 0.11, dark * 0.8);
+  col *= mix(vec3(1.0), uHigh, smoothstep(0.35, 0.95, lum) * 0.6);
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.55) * 1.06;
+  col *= 1.0 - smoothstep(0.2, 0.7, r) * 0.32;
   col = mix(col, vec3(0.85, 0.1, 0.22), uHurt * smoothstep(0.08, 0.5, r) * 0.7);
   col += vec3(1.0, 0.78, 0.45) * uFlash * 0.55;
   col += vec3(0.3, 0.75, 0.8) * uFocus * smoothstep(0.12, 0.5, r) * 0.35;
@@ -29,6 +37,8 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float lick = 0.5 + 0.5 * sin(uv.x * 34.0 + time * 9.0) * sin(uv.x * 13.0 - time * 6.0);
   col += vec3(1.0, 0.42, 0.1) * uWarm * (smoothstep(0.16, 0.5, r) * 0.35 + smoothstep(0.24 + 0.1 * lick, 0.0, uv.y) * 0.4);
   col = mix(col, vec3(lum) * vec3(0.72, 0.9, 1.15), uSlow * 0.45);
+  // A grain too fine to see keeps the sky from breaking into bands.
+  col += (fract(sin(dot(uv + fract(time), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
   outputColor = vec4(col, inputColor.a);
 }`;
 
@@ -36,8 +46,15 @@ class GradeEffect extends Effect {
   constructor() {
     super("Grade", GRADE, {
       blendFunction: BlendFunction.NORMAL,
-      uniforms: new Map(["uHurt", "uFocus", "uDead", "uFlash", "uSpeed", "uWarm", "uSlow"].map((k) => [k, new THREE.Uniform(0)])),
+      uniforms: new Map<string, THREE.Uniform>([
+        ...["uHurt", "uFocus", "uDead", "uFlash", "uSpeed", "uWarm", "uSlow"].map((k): [string, THREE.Uniform] => [k, new THREE.Uniform(0)]),
+        ["uLow", new THREE.Uniform(new THREE.Color(0x203050))], ["uHigh", new THREE.Uniform(new THREE.Color(0xffffff))],
+      ]),
     });
+  }
+  tint(low: number, high: number) {
+    this.uniforms.get("uLow")?.value.set(low);
+    this.uniforms.get("uHigh")?.value.set(high);
   }
   put(k: string, v: number) {
     const u = this.uniforms.get(k);
@@ -85,11 +102,15 @@ export class View {
   private readonly tmp = new THREE.Vector3();
   private composer: EffectComposer;
   private quality: Quality;
+  private soft: SoftPass | null = null;
+  private readonly rays = new THREE.Color(0, 0, 0);
 
   constructor(readonly canvas: HTMLCanvasElement, q: Quality) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false, depth: false });
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    drawSurfaces(this.renderer);
+    surfaces.detail = q.detail;
     this.quality = q;
     this.composer = this.build();
     this.resize();
@@ -97,6 +118,14 @@ export class View {
 
   setQuality(q: Quality) {
     this.quality = q;
+    if (surfaces.detail !== q.detail) {
+      surfaces.detail = q.detail;
+      // Foes, heroes and guns outlive the change, so their shaders are built again.
+      for (const scene of [this.scene, this.gunScene]) scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        for (const it of Array.isArray(m) ? m : m ? [m] : []) if (it instanceof THREE.MeshStandardMaterial) it.needsUpdate = true;
+      });
+    }
     this.composer.dispose();
     this.composer = this.build();
     this.resize();
@@ -107,13 +136,18 @@ export class View {
     this.renderer.shadowMap.enabled = q.shadow > 0;
     const c = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0 });
     c.addPass(new RenderPass(this.scene, this.camera));
+    this.soft = q.soft ? new SoftPass(this.camera, q.soft) : null;
+    if (this.soft) {
+      this.soft.rays.copy(this.rays);
+      c.addPass(this.soft);
+    }
     // The gun gets its own depth range so it never clips into walls.
     const gun = new RenderPass(this.gunScene, this.gunCamera);
     gun.clearPass.setClearFlags(false, true, false);
     c.addPass(gun);
     const fx: Effect[] = [this.ripple];
-    if (q.bloom) fx.push(new BloomEffect({ intensity: 1.15, luminanceThreshold: 0.72, luminanceSmoothing: 0.3, mipmapBlur: true, radius: 0.72 }));
-    fx.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.grade);
+    if (q.bloom) fx.push(new BloomEffect({ intensity: 0.95, luminanceThreshold: 0.85, luminanceSmoothing: 0.35, mipmapBlur: true, radius: 0.74 }));
+    fx.push(new ToneMappingEffect({ mode: ToneMappingMode.AGX }), this.grade);
     c.addPass(new EffectPass(this.camera, ...fx));
     // SMAA samples its input buffer directly, so it needs the finished image of the previous pass.
     if (q.smaa) c.addPass(new EffectPass(this.camera, new SMAAEffect()));
@@ -136,6 +170,13 @@ export class View {
     if (Math.abs(this.camera.fov - v) < 0.01) return;
     this.camera.fov = v;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** The mood of the island in the whole picture: rays of its star and the tint of light and shade. */
+  setAir(b: Biome, sky = true) {
+    this.rays.set(b.moon).multiplyScalar(sky ? 0.26 : 0);
+    this.soft?.rays.copy(this.rays);
+    this.grade.tint(b.tint.low, b.tint.high);
   }
 
   /** Projects world-space pressure waves into the distortion pass. */
@@ -163,11 +204,15 @@ export class View {
   }
 
   render(dt: number) {
+    // The hands are lit by the same sky.
+    this.gunScene.environment = this.scene.environment;
+    this.gunScene.environmentIntensity = 1.5 * this.scene.environmentIntensity;
     this.composer.render(dt);
   }
 
   dispose() {
     this.composer.dispose();
+    disposeSurfaces();
     this.renderer.dispose();
   }
 }

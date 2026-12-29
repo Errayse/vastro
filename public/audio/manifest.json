@@ -1510,5 +1510,77 @@
   "loopStart": 0,
   "loopEnd": 0.25483,
   "dur": 0.25483
+ },
+ "isle_drip": {
+  "file": "isle_drip.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 1.258934,
+  "dur": 1.258934
+ },
+ "isle_bird": {
+  "file": "isle_bird.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 2.503152,
+  "dur": 2.503152
+ },
+ "isle_leaves": {
+  "file": "isle_leaves.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 1.527642,
+  "dur": 1.527642
+ },
+ "amber_creak": {
+  "file": "amber_creak.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 1.874943,
+  "dur": 1.874943
+ },
+ "amber_steam": {
+  "file": "amber_steam.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 1.546848,
+  "dur": 1.546848
+ },
+ "amber_bell": {
+  "file": "amber_bell.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 5.064308,
+  "dur": 5.064308
+ },
+ "waste_crack": {
+  "file": "waste_crack.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 2.205351,
+  "dur": 2.205351
+ },
+ "waste_sigh": {
+  "file": "waste_sigh.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 5.030068,
+  "dur": 5.030068
+ },
+ "waste_glass": {
+  "file": "waste_glass.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 5.424014,
+  "dur": 5.424014
  }
 }
