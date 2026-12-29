@@ -27,7 +27,8 @@ export function drawChart(world: World): ChartImage {
   const c = out.getContext("2d");
   if (!s || !c) return done(out);
   const img = s.createImageData(grid, grid);
-  const h = world.heights;
+  // Under the ground only halls and tunnels are drawn.
+  const h = world.heights.map((v, k) => (world.rock(k) ? -99 : v));
   let top = 1;
   for (const v of h) top = Math.max(top, v);
   const b = world.biome;

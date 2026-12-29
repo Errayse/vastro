@@ -2,7 +2,7 @@ import { assertNever, clamp, range, TAU, type V3 } from "../core/util";
 import type { Quest } from "../data/story";
 import { CYCLE, tideLevel, type Power } from "../world/power";
 import { Flow } from "../world/flow";
-import { VENT_R, type Poi } from "../world/world";
+import { VENT_R, type Poi, type World } from "../world/world";
 import type { Enemy, HostSim } from "./host";
 import { ES, STAR_ID, type HudState, type QuestState } from "./protocol";
 
@@ -48,10 +48,15 @@ export class Island {
   private touch = -1;
   private starT: number;
 
-  constructor(private readonly sim: HostSim, private readonly stage: number) {
+  constructor(private readonly sim: HostSim, private readonly stage: number, world: World) {
     // The first tide and the first gaze come once people have looked around.
-    this.power = { on: 0, t: sim.world.rule === "tide" ? 48 : 40 };
+    this.power = { on: 0, t: world.rule === "tide" ? 48 : 40 };
     this.starT = range(sim.rng, 55, 95);
+  }
+
+  /** Nothing is going on that would be lost by leaving. */
+  get idle() {
+    return !this.quest || (this.quest.q === "star" && this.quest.n <= 0);
   }
 
   get tide() {
@@ -87,14 +92,14 @@ export class Island {
   /** Now and then a spark falls near the crew, wherever they are. */
   private fall(dt: number) {
     const { sim } = this;
-    if ((sim.phase !== "beacons" && sim.phase !== "gate") || sim.active >= 0) return;
+    if ((sim.phase !== "beacons" && sim.phase !== "gate") || sim.active >= 0 || sim.world.roof) return;
     this.starT -= dt;
     if (this.starT > 0) return;
     this.starT = range(sim.rng, 95, 150);
     const alive = sim.alive();
     const s = alive[Math.floor(sim.rng() * alive.length)]?.s;
     if (!s) return;
-    this.around = new Flow(sim.world.heights, s.x, s.z, 200);
+    this.around = new Flow(sim.world.footing, s.x, s.z, 200);
     const p = this.spot(s, 38, 75, [], 0);
     if (!p) return;
     this.quest = { q: "star", id: STAR_ID, n: 0, max: WARM, t: TIME.star + this.around.far(p.x, p.z) / PACE, pts: [[p.x, p.y, p.z, 0]] };
@@ -167,7 +172,7 @@ export class Island {
     let at = from;
     this.road = 0;
     for (let i = 0; i < n; i++) {
-      const flow = (this.around = new Flow(sim.world.heights, at.x, at.z, far * 2.6));
+      const flow = (this.around = new Flow(sim.world.footing, at.x, at.z, far * 2.6));
       let best: V3 | null = null;
       let high = -Infinity;
       for (let k = 0; k < 7; k++) {
@@ -190,7 +195,7 @@ export class Island {
   private lay(poi: Poi, q: Quest): QuestState["pts"] | null {
     const { sim } = this;
     this.road = 0;
-    this.around = new Flow(sim.world.heights, poi.x, poi.z, 260);
+    this.around = new Flow(sim.world.footing, poi.x, poi.z, 260);
     const pts: QuestState["pts"] = [];
     const many = (n: number, near: number, far: number, gap: number) => {
       // In a gorge or on a small rock there is less room: look farther and closer together.
@@ -209,7 +214,7 @@ export class Island {
       case "fireflies": {
         const end = this.spot(poi, 44, 60, [], 0) ?? this.spot(poi, 28, 44, [], 0) ?? this.spot(poi, 14, 28, [], 0);
         this.leg = null;
-        this.way = end && new Flow(sim.world.heights, end.x, end.z);
+        this.way = end && new Flow(sim.world.footing, end.x, end.z);
         return end && [[poi.x, poi.y + 2, poi.z, 0], [end.x, end.y, end.z, 0]];
       }
       case "pearls":
