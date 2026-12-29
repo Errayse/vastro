@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { BUILDINGS, CAMPS, CORE_INFO, CORES, HEROES, isFormat, MAX_TEAM, QUICK, SEARCH_FILL, sizes, SKILL_DEFS, SPELL_DEFS, TEAMS, type Format, type Team } from "@/arena/data";
+import { ARMS, BOSS_INFO, BOSSES, BUILDINGS, CAMPS, CORE_INFO, CORES, HEROES, isFormat, MAX_TEAM, QUICK, SEARCH_FILL, sizes, SKILL_DEFS, SPELL_DEFS, TEAMS, type Format, type Team } from "@/arena/data";
+import { TALENT_LEVELS, TALENTS } from "@/arena/gear";
 import type { Seat } from "@/arena/protocol";
 import type { ArenaUi } from "@/arena/store";
 import { CLASS_IDS, CLASSES } from "@/game/data/classes";
@@ -53,7 +54,7 @@ function Door({ game, s, a }: { game: Game; s: UiState; a: ArenaUi }) {
         {([["find", "Найти матч"], ["bots", "С ботами"], ["room", "Своя комната"], ["rules", "Правила"]] as const).map(([id, name]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{name}</button>)}
       </div>
     }>
-      {tab !== "rules" && <p className="lead">Две команды, две базы. Захватывай маяки, строй башни и бараки и погаси главный маяк врага. Прокачка из рейсов здесь не действует: все начинают с нуля.</p>}
+      {tab !== "rules" && <p className="lead">Две команды, две базы. Захватывай маяки, строй башни и бараки и погаси главный маяк врага. Все начинают с нуля и врукопашную: прокачка из рейсов здесь не действует.</p>}
       {tab !== "rules" && <Picker game={game} />}
       {tab === "find" && (
         <>
@@ -114,11 +115,12 @@ function Picker({ game }: { game: Game }) {
         ))}
       </div>
       <div className="plate battle-kit" style={tone(CLASSES[id].color)}>
-        <div className="battle-guns">{h.arms.map((w) => <figure key={w}><Gun id={w} /><figcaption>{WEAPONS[w].name}</figcaption></figure>)}</div>
+        <div className="battle-guns"><figure><Gun id={h.arm} /><figcaption>{WEAPONS[h.arm].name}</figcaption></figure><p>{ARMS[h.arm].desc}. {ARMS[h.arm].third}. {ARMS[h.arm].strong}.</p></div>
         <ul>
           {([["Q", SPELL_DEFS[h.q]], ["E", SPELL_DEFS[h.e]], ["V", SKILL_DEFS[id]]] as const).map(([key, d]) => <li key={key}><Art id={d.art} /><div><b>{d.name}<kbd>{key}</kbd></b><span>{d.desc}</span></div></li>)}
         </ul>
         <p className="muted">{h.passive}</p>
+        <details className="battle-talents"><summary>Таланты по уровням</summary><ul>{TALENTS[id].map((pair, i) => <li key={i}><b>{TALENT_LEVELS[i]}</b>{pair.map((t) => <span key={t.name}><strong>{t.name}</strong> {t.desc}</span>)}</li>)}</ul></details>
       </div>
     </div>
   );
@@ -244,9 +246,10 @@ function Teams({ game, a, seats }: { game: Game; a: ArenaUi; seats: Seat[] }) {
 }
 
 const KEYS: readonly [string, string][] = [
-  ["ЛКМ", "стрелять"], ["X, колесо", "сменить оружие"], ["Q  E  V", "умения"], ["1 2 3 4", "усилить Q, E, V или оружие за очко уровня"], ["B", "строить: 1 башня, 2 барак, 3 горн, ЛКМ поставить"],
-  ["F", "улучшить постройку перед тобой"], ["G", "вставить сердечник в постройку"], ["H", "вставить сердечник в оружие"], ["Z", "выбрать другой сердечник"], ["Tab", "лавка у маяка и горна"],
-  ["T", "вернуться на базу"], ["M", "карта"], ["ПКМ", "метка для своих"], ["Shift  C", "рывок и подкат"],
+  ["ЛКМ", "удар; три подряд дают серию"], ["ЛКМ держать", "сильный удар"], ["ПКМ", "блок; поднятый вовремя отбивает и оглушает"], ["Q  E  V", "умения"], ["1 2 3 4", "усилить Q, E, V или клинок; выбрать талант"],
+  ["Tab", "товары торговцев"], ["R", "применить вещь: фляга, рог, карманное время"], ["X, колесо", "клинок или купленный ствол"], ["B", "строить: 1 башня, 2 барак, 3 горн, ЛКМ поставить"],
+  ["F", "улучшить постройку, говорить с торговцем"], ["G", "вставить сердечник в постройку"], ["H", "вставить сердечник в клинок"], ["Z", "выбрать другой сердечник"],
+  ["T", "вернуться на базу"], ["M", "карта"], ["N", "метка для своих"], ["Shift  C", "рывок и подкат"],
 ];
 
 /** Everything a newcomer needs to know; also shown on the pause screen. */
@@ -255,6 +258,8 @@ export function Rules() {
     <div className="scroll battle-rules">
       <h3>Как победить</h3>
       <p>Погаси главный маяк врага. Он уязвим, только пока твоя команда держит хотя бы один соседний с ним маяк. После 17-й минуты оба главных маяка догорают сами, быстрее у того, у кого меньше земли.</p>
+      <h3>Ближний бой</h3>
+      <p>Огнестрела на старте нет ни у кого. Каждый третий удар серии сильнее, а сильный удар ломает блок и дистанцию. Блок держит удары и снаряды спереди, но тратит силы, и от умений и ударов боссов не спасает. Поднял блок в последний миг: удар отбит, враг оглушён, твой ответ вдвое сильнее.</p>
       <h3>Земля</h3>
       <p>Встань в круг маяка и подожди. Забрать можно только маяк рядом со своей землёй, и сначала надо разрушить там постройки врага. Каждый маяк даёт латунь и место для пяти построек.</p>
       <h3>Постройки за латунь команды</h3>
@@ -266,12 +271,18 @@ export function Rules() {
           const core = CAMPS[k].core;
           return core && <li key={k}><b>{CAMPS[k].name}</b> Роняют сердечник «{CORE_INFO[core].name}».</li>;
         })}
-        <li><b>{CAMPS.bell.name}</b> Просыпается на пятой минуте. Победи его, и он пойдёт ломать базу врага.</li>
       </ul>
+      <h3>Боссы</h3>
+      <ul>{BOSSES.map((b) => <li key={b}><b>{CAMPS[b].name}</b> {BOSS_INFO[b].sub}. Награда: {BOSS_INFO[b].prize.toLowerCase()}.</li>)}</ul>
+      <p>Звонарь и королева просыпаются на пятой минуте в логовах у реки, Затмение приходит в центр на двенадцатой. Их удары заранее видны кругами на земле.</p>
+      <h3>Торговцы</h3>
+      <p>Лавка стоит на базе и открыта у горнов. В лесах прячутся торговцы с редкостями, с 8-й минуты они продают стволы. Ночной трамвай приходит к реке каждые четыре минуты и привозит реликвии. Две простые вещи складываются в одну сильную.</p>
+      <h3>Уровни и дары</h3>
+      <p>Уровней 25. На 5, 10, 15 и 20-м выбираешь один из двух талантов, и они меняют умения. У бродов каждые сто секунд появляются дары реки: ярость, ветер, стекло или ясность.</p>
       <h3>Сердечники</h3>
-      <ul>{CORES.map((c) => <li key={c} style={tone(CORE_INFO[c].color)}><b>{CORE_INFO[c].name}</b> В оружии: {CORE_INFO[c].weapon.toLowerCase()}. В башне: {CORE_INFO[c].tower.toLowerCase()}. В бараке: {CORE_INFO[c].barracks.toLowerCase()}.</li>)}</ul>
+      <ul>{CORES.map((c) => <li key={c} style={tone(CORE_INFO[c].color)}><b>{CORE_INFO[c].name}</b> В клинке: {CORE_INFO[c].weapon.toLowerCase()}. В башне: {CORE_INFO[c].tower.toLowerCase()}. В бараке: {CORE_INFO[c].barracks.toLowerCase()}.</li>)}</ul>
       <h3>Искры</h3>
-      <p>Твои личные. Их дают время, бойцы, нейтралы и победы над героями. Трать их в лавке: урон, здоровье, бег и умения.</p>
+      <p>Твои личные. Их дают время, бойцы, нейтралы и победы над героями. Трать их у торговцев.</p>
       <h3>Клавиши</h3>
       <dl className="battle-keys">{KEYS.map(([k, t]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{t}</dd></div>)}</dl>
     </div>

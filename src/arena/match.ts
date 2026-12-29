@@ -3,7 +3,7 @@ import type { AudioSys } from "../game/audio/audio";
 import { SnapClock } from "../game/core/clock";
 import { clamp, clamp01, damp, lerp, wrapAngle, type V3 } from "../game/core/util";
 import type { ClassId } from "../game/data/classes";
-import { ENEMIES } from "../game/data/enemies";
+import { ENEMIES, type EnemyId } from "../game/data/enemies";
 import type { Settings } from "../game/data/meta";
 import { baseStats } from "../game/data/perks";
 import { ELEMENT_COLOR, WEAPONS } from "../game/data/weapons";
@@ -17,12 +17,15 @@ import type { View } from "../game/render/view";
 import type { ViewModel } from "../game/render/viewmodel";
 import type { EnemySnap } from "../game/sim/protocol";
 import {
-  ARMS, BUILDABLE, BUILDINGS, CAMPS, CORE_INFO, CORES, DASH_CD, HERO_H, HERO_R, HEROES, LAMP_R, RANK_KEYS, SIGHT, SKILL_DEFS, SPELL_DEFS, STATS, TEAMS,
-  type AbilityDef, type AbilityKey, type ArmDef, type ArmId, type Core, type SkillKind, type SpellKind, type Team,
+  ARMS, BOSS_INFO, BUILDABLE, BUILDINGS, CAMPS, COMBO_TIME, CORE_INFO, CORES, GUARD, GUNS, HERO_H, HERO_R, HEROES, isBoss, LAMP_R, RANK_KEYS, SIGHT, SKILL_DEFS, SPELL_DEFS, TEAMS,
+  type AbilityDef, type AbilityKey, type ArmId, type Core, type GunDef, type GunId, type SkillKind, type SpellKind, type Team,
 } from "./data";
+import { gunOf, ITEMS, RUNE_IDS, RUNE_INFO, SELLERS, TALENT_LEVELS, TALENTS, type ItemId } from "./gear";
 import { enemyOf, SHAPE, type ArenaMap } from "./map";
-import { HF, type ArenaHud, type ArenaSnap, type Fx, type HeroSnap, type HostMsg, type LampSnap, type Note, type Seat, type UnitSnap, type WorkSnap } from "./protocol";
+import { GUN_IDS, HF, type ArenaHud, type ArenaSnap, type Fx, type HeroSnap, type HostMsg, type LampSnap, type Note, type Seat, type UnitSnap, type WorkSnap } from "./protocol";
 import { besieged, placeProblem, upProblem } from "./rules";
+import { CAMP_IDS } from "./sim";
+import { RUNES, TRAM_STOPS } from "./terrain";
 import type { ArenaSession } from "./session";
 import type { ArenaStore, Buildable, MatchUi } from "./store";
 import { Heroes } from "./view/heroes";
@@ -56,8 +59,7 @@ interface Bolt {
   p: V3;
   d: V3;
   left: number;
-  arm: 0 | 1;
-  def: ArmDef;
+  def: GunDef;
   color: number;
   draw: number;
   hit: Set<number>;
@@ -83,6 +85,7 @@ const ORB = [0, 0xff8a3c, 0x8fe8ff, 0xc69bff, 0xb7ffe0] as const;
 const SPELL_COLOR: Record<SpellKind | SkillKind, number> = {
   fire: 0xff8a3c, frost: 0x8fe8ff, chain: 0xc69bff, swarm: 0xffe9a0, well: 0xff5fd2, dome: 0xffd98a, gunner: 0xffb45c, runner: 0x8ff0ff, stoker: 0xffc860, stargazer: 0xffe9a0,
 };
+const BOSS_NAME: Partial<Record<EnemyId, string>> = { ringer: CAMPS.bell.name, mothqueen: CAMPS.queen.name, eclipse: CAMPS.eclipse.name };
 const HOLDERS = { beacon: "Главный маяк", tower: "Башня", barracks: "Барак", forge: "Горн" } as const;
 const add = (a: V3, d: V3, k: number): V3 => ({ x: a.x + d.x * k, y: a.y + d.y * k, z: a.z + d.z * k });
 const gap = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -110,13 +113,20 @@ export class ArenaMatch {
   private zones: { x: number; z: number; r: number; t: number; pull: boolean }[] = [];
   private timers: { t: number; f: () => void }[] = [];
   private pings: { x: number; z: number; t: number; name: string }[] = [];
-  private arm: 0 | 1 = 0;
-  private readonly ammo: [number, number];
+  /** Whether the gun is in the hands instead of the blade. */
+  private armed = false;
+  private ammo = 0;
+  /** Place in the series of swings, as the host counts it. */
+  private step = 0;
+  private swungT = 9;
+  /** A click that came while the blade was still moving. */
+  private wish = 0;
+  private guard = false;
+  private guardK = 0;
   private fireT = 0;
   private reloadT = 0;
   private charge = 0;
   private bloom = 0;
-  private burning = 0;
   private readonly cd: Record<AbilityKey, number> = { q: 0, e: 0, v: 0 };
   private build: Buildable | null = null;
   private site: { at: number; why: string | null } = { at: 0, why: null };
@@ -147,8 +157,6 @@ export class ArenaMatch {
     const me = seats.find((q) => q.slot === net.slot) ?? seats[0];
     this.team = me.team;
     this.cls = me.cls;
-    const arms = HEROES[me.cls].arms;
-    this.ammo = [ARMS[arms[0]].mag, ARMS[arms[1]].mag];
     const q = s.settings().quality;
     this.land = new ArenaLand(map, s.view.scene, QUALITY[q]);
     this.heroes = new Heroes(s.view.scene, q !== "low");
@@ -158,7 +166,7 @@ export class ArenaMatch {
     s.enemies.clear();
     s.overlay.clear();
     s.audio.blocked = (p) => !map.clear(s.view.camera.position, p);
-    s.vm.setWeapon(arms[0]);
+    s.vm.setWeapon(HEROES[me.cls].arm);
     s.audio.setMusic("run", 1);
     const home = map.lamps[this.team];
     this.body.gravity = 1;
@@ -183,8 +191,14 @@ export class ArenaMatch {
   private sideOf(slot: number): Team {
     return this.seat(slot)?.team ?? 0;
   }
-  private get armId(): ArmId {
-    return HEROES[this.cls].arms[this.arm];
+  private get blade(): ArmId {
+    return HEROES[this.cls].arm;
+  }
+  private get gun(): GunId | null {
+    return gunOf(this.hud?.items ?? []);
+  }
+  private has(tier: number, side: 0 | 1) {
+    return this.hud?.talents[tier] === side;
   }
   private get me() {
     return this.last?.heroes.find((h) => h.slot === this.net.slot);
@@ -209,9 +223,25 @@ export class ArenaMatch {
     this.last = s;
     for (const w of s.works) if (!old?.works.some((o) => o.id === w.id)) this.map.put(w.id, w.kind, w.at);
     for (const w of old?.works ?? []) if (!s.works.some((o) => o.id === w.id)) this.map.drop(w.id);
+    for (const h of s.heroes) if (h.level > (old?.heroes.find((o) => o.slot === h.slot)?.level ?? 99)) this.risen(h);
     const dead = ((this.me?.flags ?? 0) & HF.dead) > 0;
     if (dead && !this.dead) this.fall();
     this.dead = dead;
+  }
+
+  /** A new level is seen by everybody around: a pillar of light and a ring. */
+  private risen(h: HeroSnap) {
+    const p = h.slot === this.net.slot ? this.body.p : h;
+    if (gap(p, this.body.p) > 60) return;
+    const { fx, audio } = this.s;
+    const color = 0xffd98a;
+    const talent = (TALENT_LEVELS as readonly number[]).includes(h.level);
+    fx.ring({ x: p.x, y: p.y + 0.3, z: p.z }, 9, talent ? 9 : 5, color);
+    fx.shell({ x: p.x, y: p.y + 1, z: p.z }, 0.4, talent ? 5 : 3, 0.7, color);
+    fx.beam({ x: p.x, y: p.y, z: p.z }, { x: p.x, y: p.y + 16, z: p.z }, color, talent ? 0.9 : 0.5, 0.8);
+    fx.burst({ x: p.x, y: p.y + 0.4, z: p.z }, { n: talent ? 60 : 34, color: 0xffffff, color2: color, speed: 5, up: 5, size: 0.3, life: 1.1, drag: 2, gravity: -1 });
+    fx.light({ x: p.x, y: p.y + 2, z: p.z }, color, 30, 0.6);
+    if (h.slot !== this.net.slot) audio.play("level_up", { at: { x: p.x, y: p.y + 1, z: p.z }, vol: 0.5 });
   }
 
   onMsg(m: HostMsg) {
@@ -225,9 +255,8 @@ export class ArenaMatch {
           this.fixes++;
         } else {
           this.dead = false;
-          const arms = HEROES[this.cls].arms;
-          this.ammo[0] = ARMS[arms[0]].mag;
-          this.ammo[1] = ARMS[arms[1]].mag;
+          const gun = this.gun;
+          this.ammo = gun ? GUNS[gun].mag : 0;
           this.reloadT = 0;
           this.s.audio.play(m.why === "recall" ? "tram_arrive" : "revived", { vol: 0.6 });
           this.s.fx.shell({ ...this.body.p, y: this.body.p.y + 1 }, 0.5, 5, 0.6, TEAMS[this.team].color);
@@ -237,8 +266,11 @@ export class ArenaMatch {
       case "hud":
         if (this.hud && m.level > this.hud.level) {
           this.s.audio.play("level_up");
-          this.note(m.level === 4 ? `Уровень ${m.level}: открыто особое умение, жми 3` : `Уровень ${m.level}: усиль умение клавишами 1–4`);
+          const talent = (TALENT_LEVELS as readonly number[]).includes(m.level);
+          this.banner(`Уровень ${m.level}`, talent ? "Выбери талант: 1 или 2" : m.level === 4 ? "Открыто особое умение, жми 3" : "Усиль умение клавишами 1–4", "good");
+          this.shake(0.25);
         }
+        if (this.hud) this.bag(m.items, this.hud.items);
         this.hud = m;
         for (const a of ["q", "e", "v"] as const) if (Math.abs(this.cd[a] - m.cd[a]) > 0.7) this.cd[a] = m.cd[a];
         break;
@@ -266,6 +298,15 @@ export class ArenaMatch {
         break;
       default:
     }
+  }
+
+  /** The bag has changed: a gun came or went. */
+  private bag(now: readonly ItemId[], was: readonly ItemId[]) {
+    const gun = gunOf(now);
+    if (gun === gunOf(was)) return;
+    this.ammo = gun ? GUNS[gun].mag : 0;
+    this.reloadT = this.charge = 0;
+    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол X или колесом`);
   }
 
   /** The match has been decided. */
@@ -302,28 +343,45 @@ export class ArenaMatch {
   private show(f: Fx) {
     const { fx, audio } = this.s;
     switch (f.f) {
+      case "swing": {
+        if (f.s === this.net.slot) break;
+        const h = this.people.find((q) => q.slot === f.s);
+        if (!h) break;
+        const id = HEROES[this.clsOf(f.s)].arm;
+        this.heroes.swung(f.s, f.step, f.heavy === 1, ARMS[id].gap);
+        const at = { x: h.x, y: h.y + 1.3, z: h.z };
+        this.whoosh(id, f.heavy === 1, at);
+        if (gap(at, this.body.p) < 45) this.arc(at, { x: Math.sin(h.yaw), y: 0, z: Math.cos(h.yaw) }, h.yaw, id, f.step, f.heavy === 1);
+        break;
+      }
+      case "block":
+        this.blocked(f.id, f.c);
+        break;
+      case "warn": {
+        const p = { x: f.p[0], y: f.p[1], z: f.p[2] };
+        fx.telegraph(p, f.r, f.t, f.c);
+        audio.play("boss_slam", { at: p, vol: 0.35, gap: 0.3 });
+        break;
+      }
+      case "pool":
+        fx.pool({ x: f.p[0], y: f.p[1], z: f.p[2] }, f.r, f.t, f.c);
+        break;
       case "shot": {
         if (f.s === this.net.slot) break;
         const h = this.people.find((q) => q.slot === f.s);
-        if (!h || !f.e.length) break;
-        this.heroes.fired(f.s);
-        const cls = this.clsOf(f.s);
-        const id = HEROES[cls].arms[f.arm === 1 ? 1 : 0];
-        const def = ARMS[id];
-        const from = this.heroes.muzzle(h, cls);
-        const far = gap(from, this.body.p);
-        if (id === "flame") audio.play("shot_flame", { at: from, vol: 0.5, gap: 0.12 });
-        else audio.shot(id, { at: from, vol: 0.75, weight: Math.min(1, WEAPONS[id].kick * 0.6) });
-        if (far > 75) break;
+        const id = GUN_IDS[f.g];
+        if (!h || !id || !f.e.length) break;
+        const def = GUNS[id];
+        const from = this.heroes.muzzle(h, id);
+        audio.shot(id, { at: from, vol: 0.75, weight: Math.min(1, WEAPONS[id].kick * 0.6) });
+        if (gap(from, this.body.p) > 75) break;
         fx.burst(from, { n: 1, color: 0xffffff, color2: WEAPONS[id].color, speed: 0, size: 0.8, life: 0.07, drag: 0, shape: DOT.glint });
         for (const e of f.e) {
           const to = { x: e[0], y: e[1], z: e[2] };
           if (def.kind === "ray") fx.beam(from, to, WEAPONS[id].color, id === "rail" ? 0.16 : 0.045, id === "rail" ? 0.25 : 0.09);
           else {
             const l = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) || 1;
-            const d = { x: (to.x - from.x) / l, y: (to.y - from.y) / l, z: (to.z - from.z) / l };
-            if (def.kind === "cone") fx.flame(from, d, def.range * 0.9, { x: h.vx, y: 0, z: h.vz });
-            else this.bolts.push({ p: from, d, left: l, arm: 0, def, color: WEAPONS[id].color, draw: 1, hit: new Set(), own: false });
+            this.bolts.push({ p: from, d: { x: (to.x - from.x) / l, y: (to.y - from.y) / l, z: (to.z - from.z) / l }, left: l, def, color: WEAPONS[id].color, draw: 1, hit: new Set(), own: false });
           }
         }
         break;
@@ -370,6 +428,48 @@ export class ArenaMatch {
     }
   }
 
+  private whoosh(id: ArmId, heavy: boolean, at?: V3) {
+    this.s.audio.play(id === "hammer" || id === "scythe" ? "shot_scythe" : "shot_match", { at, vol: at ? 0.55 : heavy ? 1 : 0.8, rate: (id === "twins" ? 1.35 : id === "hammer" ? 0.8 : 1) * (heavy ? 0.82 : 1), vary: 0.08 });
+  }
+  /** The trail of a blade through the air. */
+  private arc(eye: V3, look: V3, yaw: number, id: ArmId, step: number, heavy: boolean) {
+    const def = ARMS[id];
+    const reach = (heavy ? def.heavy.range : def.range) * (this.hud?.reach ?? 1) + 0.6;
+    const side = step % 2 ? 1 : -1;
+    const wide = heavy && id === "twins" ? 0.25 : Math.min(1.25, def.arc);
+    const right = { x: -Math.cos(yaw), z: Math.sin(yaw) };
+    const p = Array.from({ length: 8 }, (_, i) => {
+      const a = ((i / 7) * 2 - 1) * wide * side;
+      const c = Math.cos(a) * reach * 0.85;
+      const w = Math.sin(a) * reach * 0.85;
+      return { x: eye.x + look.x * c + right.x * w, y: eye.y - 0.35 + look.y * c + (i / 7 - 0.5) * (step === 2 ? 1.5 : 0.7), z: eye.z + look.z * c + right.z * w };
+    });
+    for (let i = 1; i < p.length; i++) this.s.fx.beam(p[i - 1], p[i], WEAPONS[id].color, (heavy || step === 2 ? 0.26 : 0.13) * (0.4 + i / 7), heavy ? 0.24 : 0.16);
+  }
+  private blocked(id: number, kind: number) {
+    const { fx, audio, overlay } = this.s;
+    const mine = id === this.net.slot;
+    const p = mine ? add(this.body.eyePos(), this.body.look(), 1.1) : this.spot(id);
+    if (!p) return;
+    if (kind === 1) {
+      fx.shell(p, 0.2, 2.2, 0.3, 0xfff2c8);
+      fx.burst(p, { n: 26, color: 0xffffff, color2: 0xffd35c, speed: 11, size: 0.22, life: 0.35, drag: 5, shape: DOT.glint });
+      fx.light(p, 0xffe9a0, 26, 0.2);
+      overlay.word(mine ? add(p, this.body.look(), 2) : p, "Отбито!", "#ffe08a");
+      audio.play("shield_break", { at: mine ? undefined : p, vol: 0.9, rate: 1.35 });
+      if (mine) this.shake(0.45);
+    } else if (kind === 2) {
+      fx.burst(p, { n: 20, color: 0xffb0a0, speed: 8, size: 0.25, life: 0.5, drag: 4 });
+      overlay.word(mine ? add(p, this.body.look(), 2) : p, "Блок сбит", "#ff8a7a");
+      audio.play("shield_break", { at: mine ? undefined : p });
+      if (mine) this.shake(0.7);
+    } else {
+      fx.burst(p, { n: 8, color: 0xffffff, color2: 0xffc870, speed: 6, size: 0.18, life: 0.25, drag: 5, shape: DOT.glint });
+      audio.play("crab_block", { at: mine ? undefined : p, vol: 0.7, vary: 0.1, gap: 0.06 });
+      if (mine) this.shake(0.22);
+    }
+  }
+
   private spell(f: Extract<Fx, { f: "cast" }>) {
     const { fx, audio } = this.s;
     const h = this.people.find((q) => q.slot === f.s);
@@ -379,7 +479,7 @@ export class ArenaMatch {
     const p = { x: f.p[0], y: f.p[1], z: f.p[2] };
     const mine = f.s === this.net.slot;
     const at = mine ? undefined : p;
-    const from = mine ? this.muzzle() : h ? this.heroes.muzzle(h, cls) : { ...p, y: p.y + 1.4 };
+    const from = mine ? this.muzzle() : h ? this.heroes.muzzle(h, HEROES[cls].arm) : { ...p, y: p.y + 1.4 };
     const enemy = this.sideOf(f.s) !== this.team;
     const targets = (f.to ?? []).map((id) => this.spot(id)).filter((q): q is V3 => q !== null);
     switch (kind) {
@@ -469,6 +569,10 @@ export class ArenaMatch {
           audio.play("kill");
           this.s.overlay.kill();
           this.note(`Ты погасил врага: ${victim.name}`);
+          if (this.cls === "runner" && this.has(2, 0)) {
+            this.body.dashes = 1;
+            this.cd.q = this.cd.e = this.cd.v = 0;
+          }
         } else audio.play(won ? "event_tick" : "downed", { vol: 0.45 });
         break;
       }
@@ -487,14 +591,38 @@ export class ArenaMatch {
           audio.play("pickup_spark");
         }
         break;
-      case "bell":
+      case "boss": {
+        const info = BOSS_INFO[n.kind];
         if (n.team === null) {
-          this.banner("Проснулся Звонарь", "Победи его, и он пойдёт за твою команду", "boss");
-          audio.play("ringer_bell");
+          this.banner(n.kind === "eclipse" ? "Затмение взошло" : `Проснулся: ${CAMPS[n.kind].name}`, info.sub, "boss");
+          audio.play(n.kind === "bell" ? "ringer_bell" : n.kind === "queen" ? "moth_screech" : "boss_intro");
         } else {
-          this.banner(n.team === this.team ? "Звонарь идёт с нами" : "Звонарь идёт на нас", n.team === this.team ? "Наступай вместе с ним" : "Встречайте его у башен", n.team === this.team ? "good" : "boss");
-          audio.play("boss_roar");
+          this.banner(n.team === this.team ? info.ours : info.theirs, info.prize, n.team === this.team ? "good" : "boss");
+          audio.play("boss_death");
         }
+        break;
+      }
+      case "rune": {
+        const who = this.seat(n.slot);
+        if (!who) break;
+        this.feed(`${who.name}: ${RUNE_INFO[n.kind].name.toLowerCase()}`, who.team);
+        if (n.slot === this.net.slot) {
+          this.banner(RUNE_INFO[n.kind].name, RUNE_INFO[n.kind].desc, "good");
+          this.s.fx.shell({ ...this.body.p, y: this.body.p.y + 1 }, 0.4, 4, 0.6, RUNE_INFO[n.kind].color);
+          audio.play("trophy");
+        }
+        break;
+      }
+      case "candle": {
+        const who = this.seat(n.slot);
+        if (who) this.feed(`${who.name} встаёт со второй свечой`, who.team);
+        audio.play("revived", { vol: n.slot === this.net.slot ? 1 : 0.4 });
+        break;
+      }
+      case "tram":
+        if (n.here) this.banner("Пришёл ночной трамвай", "Реликвии у реки, стоит чуть больше минуты", "stage");
+        else this.feed("Ночной трамвай ушёл", null);
+        audio.play(n.here ? "tram_arrive" : "tram_depart", { vol: 0.8 });
         break;
       case "beacon":
         if (n.team === this.team) {
@@ -537,6 +665,7 @@ export class ArenaMatch {
     this.build = null;
     this.charge = 0;
     this.barrage = 0;
+    this.guard = false;
     this.s.audio.play("downed");
     this.shake(0.8);
   }
@@ -568,9 +697,10 @@ export class ArenaMatch {
       this.barrage = Math.max(0, this.barrage - dt);
       if (!this.dead) {
         this.stats.speed = this.hud?.haste ?? HEROES[this.cls].speed;
-        this.stats.jumps = HEROES[this.cls].jumps;
+        this.stats.jumps = this.hud?.jumps ?? HEROES[this.cls].jumps;
         this.stats.dashes = 1;
-        this.stats.dashCd = DASH_CD / 2.1;
+        this.stats.dashCd = (this.hud?.dash ?? 2.4) / 2.1;
+        this.body.haste = this.guard ? GUARD.slow : this.charge > 0 && !this.armed ? 0.8 : 1;
         this.drag(dt);
         this.body.update(dt, control ? input : null, this.stats, this.map);
         this.steps();
@@ -595,24 +725,26 @@ export class ArenaMatch {
     this.camera(real);
     const cam = view.camera;
     const drops = (this.hud?.drops ?? []).map(([, core, x, z]) => ({ core: CORES[core] ?? "fire", x, z }));
-    this.land.update(cam.position, this.body.p, real, this.works, this.lamps, drops, this.stands());
+    this.land.update(cam.position, this.body.p, real, this.works, this.lamps, drops, this.stands(), (this.hud?.runes ?? []).flatMap(([i, k]) => (RUNES[i] && RUNE_IDS[k] ? [{ x: RUNES[i][0], z: RUNES[i][1], color: RUNE_INFO[RUNE_IDS[k]].color }] : [])), this.hud?.tram[0] ?? -1, this.hud?.dark ?? [0, 0]);
     audio.listener(cam.position, this.body.yaw);
     this.sound(real);
-    const def = ARMS[this.armId];
+    const gun = this.armed ? this.gun : null;
+    const def = gun ? GUNS[gun] : null;
+    this.guardK = damp(this.guardK, this.guard ? 1 : 0, 18, real);
     vm.update(dt || real * 0.0001, {
       speed: this.body.speed, grounded: this.body.grounded, sliding: this.body.sliding, dx: free ? input.dx : 0, dy: free ? input.dy : 0,
-      reload: this.reloadT > 0 ? 1 - this.reloadT / def.reload : 0, vy: this.body.v.y, charge: this.charge, visible: !this.dead && !this.over && !this.build,
+      reload: def && this.reloadT > 0 ? 1 - this.reloadT / def.reload : 0, vy: this.body.v.y, charge: this.charge, guard: this.guardK, visible: !this.dead && !this.over && !this.build,
     });
     this.post(real);
     this.look(real);
     overlay.draw(dt, cam, {
       crosshair: !this.dead && ui.modal === "none" && !ui.map && !this.over, markers: ui.map || ui.modal !== "none" ? [] : this.markers(), chart: null, yaw: this.body.yaw, charge: this.charge,
-      spread: (def.kind === "cone" ? def.spread * 0.25 : def.spread) + this.bloom, hookReady: false, hookAim: false,
+      spread: (def ? def.spread : 0.02) + this.bloom, hookReady: false, hookAim: false,
     });
     if (ui.modal === "none" || ui.modal === "pause") {
       if (!ui.map && ui.modal === "none") this.sheet.bars(cam, this.bars());
       this.sheet.draw(real, {
-        me: { x: this.body.p.x, z: this.body.p.z, yaw: this.body.yaw }, team: this.team, lamps: this.lamps, works: this.works, camps: this.hud?.camps ?? [], drops, open: ui.map, pings: this.pings,
+        me: { x: this.body.p.x, z: this.body.p.z, yaw: this.body.yaw }, team: this.team, lamps: this.lamps, works: this.works, camps: (this.hud?.camps ?? []).map(([id, kind, wait]) => ({ id, kind: CAMP_IDS[kind] ?? "pack", wait })), drops, runes: (this.hud?.runes ?? []).map(([i, k]) => ({ x: RUNES[i]?.[0] ?? 0, z: RUNES[i]?.[1] ?? 0, id: RUNE_IDS[k] ?? "rage" })), tram: this.hud?.tram ?? [-1, 0], open: ui.map, pings: this.pings,
         heroes: this.people.filter((h) => h.slot !== this.net.slot && !(h.flags & HF.dead) && (this.sideOf(h.slot) === this.team || this.seen.has(h.slot))).map((h) => ({ x: h.x, z: h.z, r: 3.4, color: this.sideOf(h.slot) === this.team ? "#8dffc4" : ENEMY })),
         units: this.crowd.filter((u) => u.side === this.team || this.seen.has(u.id)),
       });
@@ -648,7 +780,7 @@ export class ArenaMatch {
     const { p, v, yaw, pitch, grounded, sliding } = this.body;
     if (this.dead || this.over) return;
     const turn = Math.PI * 2;
-    this.net.sendState({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, yaw: ((yaw % turn) + turn) % turn, pitch, flags: (grounded ? HF.ground : 0) | (sliding ? HF.slide : 0) | (this.arm ? HF.arm2 : 0), epoch: this.epoch });
+    this.net.sendState({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, yaw: ((yaw % turn) + turn) % turn, pitch, flags: (grounded ? HF.ground : 0) | (sliding ? HF.slide : 0) | (this.guard ? HF.guard : 0) | (this.armed ? HF.gun : 0) | (!this.armed && this.charge > 0.2 ? HF.wind : 0), epoch: this.epoch });
   }
 
   /** An enemy well pulls the hero who stands in it. */
@@ -749,29 +881,164 @@ export class ArenaMatch {
   }
 
   private arms(dt: number, control: boolean) {
-    const { input, audio } = this.s;
-    const id = this.armId;
-    const def = ARMS[id];
     this.fireT -= dt;
-    this.burning -= dt;
+    this.swungT += dt;
+    this.wish -= dt;
     this.bloom = damp(this.bloom, 0, 7, dt);
-    audio.loop("flame_loop", this.burning > 0 ? 0.7 : 0);
+    const gun = this.gun;
+    if (this.armed && !gun) this.draw(false);
+    const was = this.guard;
+    const left = this.hud?.guard ?? 1;
+    this.guard = control && !this.armed && this.s.input.down("hook") && this.fireT < 0.12 && left > (was ? 0 : 0.15);
+    if (this.guard !== was) {
+      if (this.guard) this.s.audio.play("weapon_swap", { vol: 0.35, rate: 1.5 });
+      this.tell();
+    }
+    if (this.armed && gun) this.trigger(gun, dt, control);
+    else this.edge(dt, control);
+  }
+  /** Changes what is in the hands. */
+  private draw(gun: boolean) {
+    this.armed = gun;
+    this.reloadT = this.charge = 0;
+    this.guard = false;
+    this.fireT = Math.max(this.fireT, 0.22);
+    this.s.vm.setWeapon(gun ? (this.gun ?? this.blade) : this.blade);
+    this.s.audio.play("weapon_swap");
+  }
+
+  /** The blade: clicks make a series of three, a button that is held makes one strong blow. */
+  private edge(dt: number, control: boolean) {
+    const { input, audio } = this.s;
+    if (!control || this.guard) {
+      this.charge = 0;
+      return;
+    }
+    const def = ARMS[this.blade];
+    const rate = this.hud?.rate ?? 1;
+    if (input.hit("fire")) this.wish = 0.22;
+    if (this.fireT > 0) return;
+    if (this.wish > 0) {
+      this.wish = 0;
+      this.swing(false);
+    } else if (input.down("fire")) {
+      if (this.charge === 0) audio.play("rail_charge", { vol: 0.3, rate: 0.55 });
+      const full = this.charge >= 1;
+      this.charge = Math.min(1, Math.max(0.01, this.charge) + (dt * rate) / def.heavy.time);
+      if (this.charge >= 1 && !full) audio.play("skill_ready", { vol: 0.4, rate: 1.4 });
+    } else if (this.charge > 0) {
+      const ready = this.charge > 0.85;
+      this.charge = 0;
+      if (ready) this.swing(true);
+    }
+  }
+
+  private swing(heavy: boolean) {
+    const { vm } = this.s;
+    const { body } = this;
+    const id = this.blade;
+    const def = ARMS[id];
+    const rate = this.hud?.rate ?? 1;
+    this.step = heavy || this.swungT > COMBO_TIME + def.gap ? 0 : (this.step + 1) % 3;
+    this.swungT = 0;
+    this.fireT = def.gap / rate;
+    const big = heavy || this.step === 2;
+    vm.swing(this.step % 2 ? 1 : -1, big, Math.min(0.36, (def.gap / rate) * 0.85));
+    this.whoosh(id, heavy);
+    const eye = body.eyePos();
+    const look = body.look();
+    this.arc(eye, look, body.yaw, id, this.step, heavy);
+    // A step toward the enemy in front closes the last metres, so the blow does not fall short.
+    const reach = this.reach(heavy);
+    let wait = 0.07;
+    let near = Infinity;
+    for (const m of this.marks()) {
+      const dx = m.x - eye.x;
+      const dz = m.z - eye.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const ahead = (dx * Math.sin(body.yaw) + dz * Math.cos(body.yaw)) / d;
+      if (ahead > 0.9 && m.y0 < eye.y + 2.5 && m.y1 > eye.y - 3) near = Math.min(near, d - m.r);
+    }
+    const far = heavy ? 6.5 : 4.5;
+    if (near > reach * 0.75 && near < reach + far) {
+      const pull = clamp(near * 3.4, 11, heavy ? 24 : 18);
+      wait = clamp((near - reach * 0.7) / (pull * 0.8), wait, 0.24);
+      body.v.x = Math.sin(body.yaw) * pull;
+      body.v.z = Math.cos(body.yaw) * pull;
+    }
+    this.punch.vx += (this.step % 2 ? -1 : 1) * (big ? 0.7 : 0.35);
+    this.later(wait, () => this.cut(heavy));
+  }
+  private reach(heavy: boolean) {
+    const def = ARMS[this.blade];
+    return (heavy ? def.heavy.range : def.range) * (this.hud?.reach ?? 1);
+  }
+
+  /** Who stands under the blade now. */
+  private cut(heavy: boolean) {
+    if (this.dead || this.over) return;
+    const { fx, audio } = this.s;
+    const id = this.blade;
+    const def = ARMS[id];
+    const eye = this.body.eyePos();
+    const look = this.body.look();
+    const reach = this.reach(heavy) + 0.35;
+    const all: (Mark & { work?: number })[] = this.marks();
+    for (const w of this.works) {
+      if (w.team === this.team) continue;
+      const m = this.map.middle(w.kind, w.at);
+      const y = this.map.height(m.x, m.z);
+      all.push({ id: w.id, x: m.x, z: m.z, r: SHAPE[w.kind].r, y0: y - 2, y1: y + SHAPE[w.kind].h, head: { x: 0, y: -99, z: 0, r: 0 }, work: w.id });
+    }
+    const hits = all.flatMap((m) => {
+      const dx = m.x - eye.x;
+      const dz = m.z - eye.z;
+      const d = Math.hypot(dx, dz);
+      if (d - m.r > reach || m.y0 > eye.y + 2.2 || m.y1 < eye.y - 3.2) return [];
+      const off = Math.abs(wrapAngle(Math.atan2(dx, dz) - this.body.yaw));
+      if (d > m.r + 0.6 && off > def.arc + Math.atan2(m.r, d)) return [];
+      const c = { x: m.x, y: clamp(eye.y - 0.4, m.y0 + 0.3, m.y1), z: m.z };
+      return this.map.clear(eye, c, m.work) ? [{ m, c, d: d - m.r + off * 0.6 }] : [];
+    }).sort((a, b) => a.d - b.d).slice(0, def.most);
+    // The host must know where this hero stands and looks before it hears of the blow.
+    this.tell();
+    this.net.send({ k: "swing", heavy: heavy ? 1 : 0, hits: hits.map((h) => h.m.id) });
+    if (!hits.length) {
+      const wall = this.map.raycast(eye, look, reach);
+      if (wall) fx.impact(add(eye, look, wall.t), wall.n, WEAPONS[id].color, false);
+      return;
+    }
+    for (const { m, c, d } of hits) {
+      const l = Math.max(0.5, d);
+      const p = { x: c.x - ((m.x - eye.x) / l) * Math.min(m.r, l) * 0.6, y: c.y, z: c.z - ((m.z - eye.z) / l) * Math.min(m.r, l) * 0.6 };
+      fx.impact(p, { x: -look.x, y: 0.3, z: -look.z }, WEAPONS[id].color, true);
+    }
+    const big = heavy || this.step === 2;
+    this.s.overlay.hitmark(big);
+    audio.play("blade_hit", { vol: big ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 200, 0.8, 1.3), gap: 0.04 });
+    this.shake(big ? 0.4 : 0.16);
+  }
+
+  /** The gun from the traders. It loads itself when it is empty or has rested. */
+  private trigger(id: GunId, dt: number, control: boolean) {
+    const { input, audio } = this.s;
+    const def = GUNS[id];
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
-        this.ammo[this.arm] = def.mag;
+        this.ammo = def.mag;
         audio.play("reload_end");
       }
       return;
     }
-    if (!control) {
-      this.charge = 0;
-      return;
-    }
-    if ((input.hit("reload") && this.ammo[this.arm] < def.mag) || this.ammo[this.arm] <= 0) {
+    if (this.ammo <= 0 || (this.ammo < def.mag && this.fireT < -2.5 && this.charge === 0)) {
       this.reloadT = def.reload;
       this.charge = 0;
       audio.play("reload_start");
+      return;
+    }
+    if (!control) {
+      this.charge = 0;
       return;
     }
     if (def.charge > 0) {
@@ -788,11 +1055,11 @@ export class ArenaMatch {
     if (this.fireT <= 0 && (def.auto ? input.down("fire") : input.hit("fire"))) this.shoot(id, def, 1);
   }
 
-  private shoot(id: ArmId, def: ArmDef, draw: number) {
+  private shoot(id: GunId, def: GunDef, draw: number) {
     const { audio, fx, vm } = this.s;
-    this.fireT = def.gap / (this.hud?.rate ?? 1);
+    this.fireT = def.gap;
     this.charge = 0;
-    this.ammo[this.arm]--;
+    this.ammo--;
     const eye = this.body.eyePos();
     const look = this.body.look();
     const from = this.muzzle();
@@ -804,20 +1071,6 @@ export class ArenaMatch {
       const old = hits.get(h.id);
       hits.set(h.id, { n: (old?.n ?? 0) + 1, head: h.head || (old?.head ?? false) });
     };
-    if (def.kind === "cone") {
-      for (const m of marks) {
-        const c = { x: m.x, y: (m.y0 + m.y1) / 2, z: m.z };
-        const v = { x: c.x - eye.x, y: c.y - eye.y, z: c.z - eye.z };
-        const l = Math.hypot(v.x, v.y, v.z) || 1;
-        if (l - m.r > def.range || (v.x * look.x + v.y * look.y + v.z * look.z) / l < Math.cos(def.spread + m.r / Math.max(l, 1))) continue;
-        if (this.map.clear(eye, c)) claim({ id: m.id, head: false });
-      }
-      const wall = this.trace(eye, look, def.range, []);
-      if (wall.id >= 0) claim(wall);
-      const e = add(eye, look, wall.t);
-      ends.push([e.x, e.y, e.z]);
-      fx.flame(from, look, def.range * 0.9, this.body.v);
-    } else {
       for (let i = 0; i < def.pellets; i++) {
         const a = Math.random() * Math.PI * 2;
         const r = Math.sqrt(Math.random()) * (def.spread + this.bloom);
@@ -827,7 +1080,7 @@ export class ArenaMatch {
           const l = Math.hypot(aim.x - from.x, aim.y - from.y, aim.z - from.z);
           const at = l > 1.5 ? { x: (aim.x - from.x) / l, y: (aim.y - from.y) / l, z: (aim.z - from.z) / l } : d;
           ends.push([aim.x, aim.y, aim.z]);
-          this.bolts.push({ p: from, d: at, left: def.range, arm: this.arm, def, color: w.color, draw, hit: new Set(), own: true });
+          this.bolts.push({ p: from, d: at, left: def.range, def, color: w.color, draw, hit: new Set(), own: true });
           continue;
         }
         const skip = new Set<number>();
@@ -847,15 +1100,11 @@ export class ArenaMatch {
         ends.push([end.x, end.y, end.z]);
         fx.beam(from, end, w.color, id === "rail" ? 0.16 : 0.035, id === "rail" ? 0.25 : 0.07);
       }
-    }
     const list = [...hits].slice(0, 16).map(([hid, h]): [number, number, 0 | 1] => [hid, Math.min(12, h.n), h.head ? 1 : 0]);
-    this.net.send({ k: "shot", arm: this.arm, e: ends.map((e) => e.map((v) => Math.round(clamp(v, -400, 400) * 100) / 100) as [number, number, number]), hits: list, draw });
+    this.net.send({ k: "shot", e: ends.map((e) => e.map((v) => Math.round(clamp(v, -400, 400) * 100) / 100) as [number, number, number]), hits: list, draw });
     if (list.length) this.struck(list.some((h) => h[2]));
     vm.shot(w.kick, w.color);
-    if (def.kind === "cone") {
-      if (this.burning <= 0) audio.play("shot_flame", { vol: 0.8 });
-      this.burning = 0.16;
-    } else audio.shot(id, { vol: id === "smg" || id === "needle" ? 0.7 : 0.95, weight: Math.min(1, w.kick * 0.8) });
+    audio.shot(id, { vol: 0.95, weight: Math.min(1, w.kick * 0.8) });
     this.punch.vy += w.kick * 0.85;
     this.punch.vx += (Math.random() - 0.5) * w.kick * 0.5;
     this.bloom = Math.min(0.04, this.bloom + w.kick * 0.003);
@@ -889,7 +1138,7 @@ export class ArenaMatch {
         go -= h.t;
         fx.impact(b.p, h.n, b.color, h.id >= 0);
         if (h.id >= 0 && b.own) {
-          this.net.send({ k: "shot", arm: b.arm, e: [], hits: [[h.id, 1, h.head ? 1 : 0]], draw: b.draw });
+          this.net.send({ k: "shot", e: [], hits: [[h.id, 1, h.head ? 1 : 0]], draw: b.draw });
           this.struck(h.head);
         }
         b.hit.add(h.id);
@@ -934,9 +1183,22 @@ export class ArenaMatch {
       audio.play(ui.map ? "map_close" : "map_open");
     }
     if (this.build) return;
+    if (this.pick >= 0) {
+      if (input.hit("pick1") || input.hit("pick2")) this.learn(input.hit("pick1") ? 0 : 1);
+      return;
+    }
     RANK_KEYS.forEach((key, i) => {
       if (input.hit(`pick${i + 1}` as "pick1") && (this.hud?.points ?? 0) > 0) this.rank(key);
     });
+  }
+  /** The level of talents that waits for a choice, or -1. */
+  private get pick() {
+    const n = this.hud?.talents.length ?? 0;
+    return (this.hud?.level ?? 0) >= (TALENT_LEVELS[n] ?? 99) ? n : -1;
+  }
+  learn(side: 0 | 1) {
+    this.net.send({ k: "talent", side });
+    this.s.audio.play("card_legendary", { vol: 0.8 });
   }
   rank(key: (typeof RANK_KEYS)[number]) {
     this.net.send({ k: "rank", key });
@@ -951,9 +1213,13 @@ export class ArenaMatch {
     this.store.set({ modal: "none" });
     this.s.input.lock();
   }
-  buy(stat: keyof typeof STATS) {
-    this.net.send({ k: "buy", stat });
-    if (this.hud?.shop) this.s.audio.play("buy");
+  buy(item: ItemId) {
+    this.net.send({ k: "buy", item });
+    if (this.hud?.shop === ITEMS[item].seller) this.s.audio.play("buy");
+  }
+  sell(i: number) {
+    this.net.send({ k: "sell", i });
+    if (this.hud?.shop) this.s.audio.play("tree_refund", { vol: 0.7 });
   }
   /** Puts a carried core into the weapon. */
   infuse(core: Core) {
@@ -963,16 +1229,8 @@ export class ArenaMatch {
 
   private actions() {
     const { input, audio } = this.s;
-    if (input.hit("swap") || (!this.build && !this.hud?.points && (input.hit("w1") || input.hit("w2")))) {
-      const next = input.hit("w1") ? 0 : input.hit("w2") ? 1 : this.arm ? 0 : 1;
-      if (next !== this.arm) {
-        this.arm = next;
-        this.reloadT = this.charge = 0;
-        this.fireT = Math.max(this.fireT, 0.22);
-        this.s.vm.setWeapon(this.armId);
-        audio.play("weapon_swap");
-      }
-    }
+    if (input.hit("swap") && this.gun) this.draw(!this.armed);
+    if (input.hit("reload")) this.net.send({ k: "use" });
     if (input.hit("build")) {
       this.build = this.build ? null : "tower";
       audio.play(this.build ? "map_open" : "map_close");
@@ -983,10 +1241,11 @@ export class ArenaMatch {
       });
       if (input.hit("hook")) this.build = null;
       else if (input.hit("fire")) this.place();
-    } else if (input.hit("hook")) {
+    }
+    if (input.hit("ping")) {
       const h = this.trace(this.body.eyePos(), this.body.look(), 140, []);
       const p = add(this.body.eyePos(), this.body.look(), h.t);
-      this.net.send({ k: "ping", x: clamp(p.x, -200, 200), z: clamp(p.z, -200, 200) });
+      this.net.send({ k: "ping", x: clamp(p.x, -199, 199), z: clamp(p.z, -199, 199) });
     }
     if (input.hit("spell1")) this.cast("q");
     if (input.hit("spell2")) this.cast("e");
@@ -1000,7 +1259,10 @@ export class ArenaMatch {
       else this.note("Сердечники выпадают из фитилеедов, гроздьев и катунов");
     }
     const w = this.faced();
-    if (w && input.hit("use")) this.net.send({ k: "up", id: w.id });
+    if (input.hit("use")) {
+      if (w) this.net.send({ k: "up", id: w.id });
+      else if (this.trader()) this.openShop();
+    }
     if (w && core && input.hit("core")) this.net.send({ k: "core", id: w.id, core });
   }
 
@@ -1008,7 +1270,7 @@ export class ArenaMatch {
     const { audio, vm } = this.s;
     const rank = this.hud?.ranks[a] ?? 0;
     if (rank < 1) {
-      this.note(a === "v" ? "Откроется на 4 уровне" : "Сначала вложи очко: 1 или 2");
+      this.note(a === "v" ? "Откроется на 4-м уровне" : "Сначала вложи очко: 1 или 2");
       audio.play("denied");
       return;
     }
@@ -1035,12 +1297,24 @@ export class ArenaMatch {
     }
     this.tell();
     this.net.send({ k: "cast", a, p: [p.x, p.y, p.z].map((v) => Math.round(clamp(v, -400, 400) * 100) / 100) as [number, number, number] });
-    this.cd[a] = def.cd[rank - 1] * (1 - STATS.haste.step * (this.hud?.stats.haste ?? 0));
+    this.cd[a] = def.cd[rank - 1] * this.wait(a);
     vm.cast(SPELL_COLOR[kind]);
     this.shake(0.18);
     if (a !== "v") audio.play(`spell_${kind}`);
     if (kind === "runner") this.body.lunge({ x: Math.sin(this.body.yaw), y: 0, z: Math.cos(this.body.yaw) }, 0.17);
     if (kind === "stoker") this.body.leap(look);
+  }
+
+  private wait(a: AbilityKey) {
+    return (this.hud?.cdr ?? 1) * (a === "v" && this.cls === "runner" && this.has(3, 0) ? 0.5 : 1);
+  }
+  /** A trader within arm's reach: his name, or nothing. */
+  private trader(): string | null {
+    const at = this.hud?.shop ?? 0;
+    const [stop] = this.hud?.tram ?? [-1];
+    if (at === 3 && stop >= 0) return SELLERS[3].name;
+    const t = this.map.traders.find((q) => gap(q, this.body.p) < 6.5 && (q.team === null || q.team === this.team));
+    return t ? SELLERS[t.team === null ? 2 : 1].name : null;
   }
 
   // --- building -------------------------------------------------------------
@@ -1110,11 +1384,11 @@ export class ArenaMatch {
     }
     for (const u of this.crowd) {
       const d = gap(u, from);
-      if (d > 38 || (u.hp > 0.99 && d > 12 && u.type !== "ringer")) continue;
+      if (d > 38 || (u.hp > 0.99 && d > 12 && !BOSS_NAME[u.type])) continue;
       const def = ENEMIES[u.type];
       const p = { x: u.x, y: u.y + (def.flying ? def.h * 0.7 : def.h * (u.elite ? 1.3 : 1) + 0.35), z: u.z };
       if (!this.map.clear(from, p)) continue;
-      out.push({ p, hp: u.hp, shield: 0, color: u.side === 2 ? WILD : u.side === this.team ? FRIEND : ENEMY, name: u.type === "ringer" ? "Звонарь" : "", level: 0, width: u.type === "ringer" ? 130 : 38 });
+      out.push({ p, hp: u.hp, shield: 0, color: u.side === 2 ? WILD : u.side === this.team ? FRIEND : ENEMY, name: BOSS_NAME[u.type] ?? "", level: 0, width: BOSS_NAME[u.type] ? 150 : 38 });
     }
     for (const w of this.works) {
       const m = this.map.middle(w.kind, w.at);
@@ -1163,6 +1437,12 @@ export class ArenaMatch {
     const foe = enemyOf(this.team);
     const home = this.map.lamps[foe];
     if (besieged(this.map, owners, foe)) out.push({ p: { x: home.x, y: 15, z: home.z }, label: "Погаси", color: ENEMY, icon: "goal", clampEdge: true });
+    for (const [i, k] of this.hud?.runes ?? []) {
+      const rune = RUNE_INFO[RUNE_IDS[k]];
+      if (rune && Math.hypot(RUNES[i][0] - this.body.p.x, RUNES[i][1] - this.body.p.z) < 60) out.push({ p: { x: RUNES[i][0], y: this.map.height(...RUNES[i]) + 3.4, z: RUNES[i][1] }, label: rune.name, color: `#${rune.color.toString(16).padStart(6, "0")}`, icon: "quest", clampEdge: false });
+    }
+    const [stop] = this.hud?.tram ?? [-1];
+    if (stop >= 0) out.push({ p: { x: TRAM_STOPS[stop][0], y: this.map.height(TRAM_STOPS[stop][0], TRAM_STOPS[stop][1]) + 7.5, z: TRAM_STOPS[stop][1] }, label: "Трамвай", color: "#ffd98a", icon: "quest", clampEdge: false });
     for (const p of this.pings) out.push({ p: { x: p.x, y: this.map.height(p.x, p.z) + 2, z: p.z }, label: p.name, color: "#7cf0dc", icon: "quest", clampEdge: true });
     for (const h of this.people) {
       if (h.slot === this.net.slot || h.flags & HF.dead || this.sideOf(h.slot) !== this.team || gap(h, this.body.p) < NAMED) continue;
@@ -1275,16 +1555,20 @@ export class ArenaMatch {
       const core = cores[this.coreAt % Math.max(1, cores.length)];
       if (core && w.core !== core && (w.kind === "tower" || w.kind === "barracks")) this.prompts.push({ key: "G", text: `Вставить «${CORE_INFO[core].name}»: ${CORE_INFO[core][w.kind].toLowerCase()}`, bad: false });
     }
+    const trader = this.dead || this.build || w ? null : this.trader();
+    if (trader) this.prompts.push({ key: "F", text: `${trader}: посмотреть товар`, bad: false });
     const beacons = [0, 1].map((t) => this.works.find((q) => q.kind === "beacon" && q.team === t)?.hp ?? 0) as [number, number];
     const owners = this.lamps.map((l) => l.owner);
-    const cdMax = (a: AbilityKey) => (this.ability(a).cd[Math.max(0, h.ranks[a] - 1)] ?? 1) * (1 - STATS.haste.step * h.stats.haste);
-    const def = ARMS[this.armId];
+    const cdMax = (a: AbilityKey) => (this.ability(a).cd[Math.max(0, h.ranks[a] - 1)] ?? 1) * this.wait(a);
+    const gun = this.gun;
+    const def = gun ? GUNS[gun] : null;
     this.store.set({
       match: {
         time: this.last.time, slot: this.net.slot, team: this.team, seats: this.seats, scores: h.scores, down: this.last.heroes.filter((q) => q.flags & HF.dead).map((q) => q.slot),
         hp: me.hp, max: me.max, shield: me.shield, dash: this.body.dashes > 0 ? 1 : this.body.dashFill, level: h.level, xp: h.xp, next: h.next, points: h.points, sparks: h.sparks, brass: h.brass, income: h.income,
-        ranks: h.ranks, stats: h.stats, cores, coreAt: this.coreAt % Math.max(1, cores.length), infuse: h.infuse, cd: { ...this.cd }, cdMax: { q: cdMax("q"), e: cdMax("e"), v: cdMax("v") },
-        arm: this.armId, other: HEROES[this.cls].arms[this.arm ? 0 : 1], ammo: this.ammo[this.arm], mag: def.mag, reloading: this.reloadT > 0 ? 1 - this.reloadT / def.reload : 0,
+        ranks: h.ranks, items: h.items, talents: h.talents, pick: this.pick, cores,
+        guard: h.guard, guarding: this.guard, active: h.active, rune: h.rune, wings: h.wings, dark: h.dark, tram: h.tram, camps: h.camps.map(([id, kind, wait]) => ({ id, kind: CAMP_IDS[kind] ?? "pack", wait })), runes: h.runes.length, coreAt: this.coreAt % Math.max(1, cores.length), infuse: h.infuse, cd: { ...this.cd }, cdMax: { q: cdMax("q"), e: cdMax("e"), v: cdMax("v") },
+        blade: this.blade, gun, armed: this.armed, step: this.swungT < COMBO_TIME + ARMS[this.blade].gap ? this.step : -1, charge: this.armed ? 0 : this.charge, ammo: this.ammo, mag: def?.mag ?? 0, reloading: def && this.reloadT > 0 ? 1 - this.reloadT / def.reload : 0,
         respawn: h.respawn, recall: h.recall, stunned: (me.flags & HF.stun) > 0, shop: h.shop, homes: beacons, besieged: [besieged(this.map, owners, 0), besieged(this.map, owners, 1)],
         land: [owners.filter((o) => o === 0).length, owners.filter((o) => o === 1).length], capture: this.capture(owners), prompt: this.prompts, build: this.build && { kind: this.build, why: this.site.why }, goal: this.goal(owners), hour: this.hour,
       },

@@ -4,14 +4,19 @@ import { ENEMIES, type EnemyId } from "../game/data/enemies";
 import { ES, SF, type EnemyState } from "../game/sim/protocol";
 import { Bots } from "./bots";
 import {
-  ABILITY_KEYS, ARMOR_FAR, ARMOR_REACH, ARMS, BARRACKS_WAVE, BRASS, BUILDINGS, CAMPS, CAPTURE_TIME, CORE_WAVE, CORES, DASH_CD, falloff, FIRST_WAVE, GROWTH,
-  HANDICAP, HERO_H, HERO_R, HEROES, LAMP_R, LANE_WAVE, LAST_HOUR, LEASH, LEVEL_DMG, MAX_CORES, MAX_INFUSE, MAX_LEVEL, RANKS, RECALL_TIME, respawnTime,
-  SKILL_DEFS, SKILL_LEVELS, SNAP_HZ, SOLDIER_CAP, SPARKS, SPELL_DEFS, STAT_COST, STATS, TICK, UNITS, WAVE_EVERY, WEAPON_RANK, xpFor,
-  type AbilityDef, type AbilityKey, type ArmDef, type BuildingId, type Core, type RankKey, type Side, type SkillKind, type SpellKind, type StatKey, type Team, type UnitDef,
+  ABILITY_KEYS, ARMS, BARRACKS_WAVE, BOSS_ACT, BRASS, BUILDINGS, CAMPS, CAPTURE_TIME, COMBO_TIME, CORE_WAVE, CORES, DARK_TIME, DASH_CD, falloff, FIRST_WAVE, GROWTH, GUARD, GUN_SIEGE, GUNS,
+  HANDICAP, HERO_H, HERO_R, HEROES, isBoss, LAMP_R, LANE_WAVE, LAST_HOUR, LEASH, LEVEL_DMG, MAX_CORES, MAX_INFUSE, MAX_LEVEL, PARRY, RANKS, RECALL_TIME, respawnTime,
+  SKILL_DEFS, SKILL_LEVELS, SNAP_HZ, SOLDIER_CAP, SPARKS, SPELL_DEFS, STEADY, TICK, UNITS, WAVE_EVERY, WEAPON_RANK, WINGS, xpFor,
+  type AbilityDef, type AbilityKey, type ArmDef, type BuildingId, type CampId, type Core, type RankKey, type Side, type SkillKind, type SpellKind, type Team, type UnitDef,
 } from "./data";
-import { ArenaMap, CLIFF_Y, enemyOf, SHAPE, type Camp } from "./map";
-import { HF, type ArenaHud, type ArenaSnap, type ClientMsg, type Fx, type HeroState, type HostMsg, type LampSnap, type Note, type Score, type Seat, type WorkSnap } from "./protocol";
+import {
+  ACTIVE, buyProblem, deal, gunOf, ITEMS, noMods, RESALE, RUNE_EVERY, RUNE_FIRST, RUNE_IDS, RUNE_INFO, sumMods, TALENT_LEVELS, TRAM, worth,
+  type ItemId, type Mods, type RuneId, type Seller,
+} from "./gear";
+import { ArenaMap, CLIFF_Y, enemyOf, HALF_X, HALF_Z, SHAPE, type Camp } from "./map";
+import { GUN_IDS, HF, type ArenaHud, type ArenaSnap, type ClientMsg, type Fx, type HeroState, type HostMsg, type LampSnap, type Note, type Score, type Seat, type WorkSnap } from "./protocol";
 import { besieged, placeProblem, upProblem } from "./rules";
+import { RUNES, TRAM_STOPS } from "./terrain";
 
 interface Pained {
   slowT: number;
@@ -44,13 +49,36 @@ export interface Hero extends V3, Pained {
   points: number;
   sparks: number;
   ranks: Record<RankKey, number>;
-  stats: Record<StatKey, number>;
+  items: ItemId[];
+  talents: (0 | 1)[];
+  /** What the items and the talents add up to. */
+  mods: Mods;
+  /** Seconds until a thing works again. */
+  itemCd: Partial<Record<ItemId, number>>;
   cores: Core[];
   infuse: { core: Core; n: number } | null;
   cd: Record<AbilityKey, number>;
   dashT: number;
-  /** Shots the host still allows: refills with the fire rate of the weapon. */
+  /** Swings the host still allows: refills with the pace of the blade. */
+  swings: number;
+  /** Place in the series of three and the time of the last swing. */
+  step: number;
+  swungAt: number;
+  /** Swings that have hit somebody. */
+  landed: number;
+  /** Seconds while the first blow after a dash is stronger. */
+  rushT: number;
+  guard: boolean;
+  /** Shots the host still allows and hits that arrows in flight may bring. */
   ammo: number;
+  bolts: number;
+  guardAt: number;
+  stamina: number;
+  /** Seconds while a new stun does not take hold. */
+  steadyT: number;
+  rune: { id: RuneId; t: number } | null;
+  hornT: number;
+  flaskT: number;
   heat: number;
   heatT: number;
   barrageT: number;
@@ -58,8 +86,6 @@ export interface Hero extends V3, Pained {
   recall: number;
   /** Metres the hero may still move this moment. */
   stride: number;
-  /** Hits that bolts still in flight may bring. */
-  bolts: number;
   /** The last place on firm land. */
   firm: { x: number; z: number };
   /** Seconds since the last wound and the last hit on somebody. */
@@ -90,6 +116,8 @@ export interface Unit extends V3, Pained {
   camp: Lair | null;
   home: { x: number; z: number };
   hurtBy: Map<number, number>;
+  /** Blows a boss has struck: they come in turn. */
+  beat: number;
 }
 export interface Work extends V3 {
   t: "work";
@@ -111,6 +139,8 @@ export interface Work extends V3 {
 export type Ent = Hero | Unit | Work;
 interface Lair {
   camp: Camp;
+  /** Who comes next: the two pits change their masters. */
+  kind: CampId;
   units: Unit[];
   wait: number;
   /** Hits on this camp by team: the last blow decides who gets the brass. */
@@ -124,7 +154,7 @@ interface Drop {
   t: number;
 }
 interface Zone {
-  kind: "well" | "dome";
+  kind: "well" | "dome" | "lava";
   by: Hero;
   p: V3;
   r: number;
@@ -132,12 +162,20 @@ interface Zone {
   power: number;
   beat: number;
 }
+/** What a blow is made of: a raised blade holds back steel and bolts, but not magic. */
+type How = "blade" | "bolt" | "magic";
 export type Emit = (m: HostMsg, to?: number) => void;
 
 const round = (p: V3): [number, number, number] => [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100, Math.round(p.z * 100) / 100];
 const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 /** Models that float are drawn from their middle. */
-export const lift = (type: EnemyId) => (ENEMIES[type].flying ? 1.5 : 0);
+export const lift = (type: EnemyId) => (type === "eclipse" ? 4.2 : type === "mothqueen" ? 2.2 : ENEMIES[type].flying ? 1.5 : 0);
+/** Bosses: nothing stuns or drags them. */
+const BIG: ReadonlySet<EnemyId> = new Set(["ringer", "mothqueen", "eclipse"]);
+/** The order of camps on the wire. */
+export const CAMP_IDS = Object.keys(CAMPS) as CampId[];
+/** Blades are made for flesh, stone takes less. */
+const SIEGE = 0.8;
 export const middle = (e: Ent): V3 => ({ x: e.x, y: e.t === "hero" ? e.y + 1.1 : e.t === "work" ? e.y + 2.4 : e.y + (ENEMIES[e.type].flying ? 0 : ENEMIES[e.type].h * 0.55), z: e.z });
 export const radius = (e: Ent) => (e.t === "hero" ? HERO_R : e.t === "work" ? SHAPE[e.kind].r : e.def.r);
 
@@ -163,7 +201,17 @@ export class ArenaSim {
   private slowBeat = 0;
   private hudT = 0;
   private snapT = 0;
-  private bellNext = 0;
+  /** Seconds of wings and of darkness for each team. */
+  readonly wings: [number, number] = [0, 0];
+  readonly dark: [number, number] = [0, 0];
+  /** Gifts of the river that lie there now. */
+  readonly runes: (RuneId | null)[] = RUNES.map(() => null);
+  private runeT = RUNE_FIRST;
+  /** At which stop the night tram stands, or -1, and seconds until that changes. */
+  tram = { at: -1, t: TRAM.first as number };
+  private lastStop = 1;
+  /** Circles where a blow is about to fall, for heroes of the computer to step out of. */
+  dangers: { x: number; z: number; r: number; until: number; side: Side; id: number }[] = [];
   private hour = false;
   private readonly weak: [number, number];
 
@@ -176,7 +224,7 @@ export class ArenaSim {
       const l = this.map.lamps[team];
       this.addWork("beacon", team, this.map.corner("beacon", l.x, l.z)).done = 1;
     }
-    this.lairs = this.map.camps.map((camp) => ({ camp, units: [], wait: CAMPS[camp.kind].first, done: 0 }));
+    this.lairs = this.map.camps.map((camp) => ({ camp, kind: camp.kind, units: [], wait: CAMPS[camp.kind].first, done: 0 }));
     this.heroes = seats.map((s) => this.newHero(s));
     for (const h of this.heroes) this.place(h, "spawn");
     this.bots = new Bots(this);
@@ -187,8 +235,8 @@ export class ArenaSim {
   private newHero(seat: Seat): Hero {
     const h: Hero = {
       t: "hero", id: seat.slot, side: seat.team, seat, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, flags: HF.ground, epoch: 0, hp: 1, max: 1, shield: 0, dead: false, respawn: 0,
-      level: 1, xp: 0, points: 1, sparks: SPARKS.start, ranks: { q: 0, e: 0, v: 0, w: 0 }, stats: { power: 0, body: 0, boots: 0, haste: 0 }, cores: [], infuse: null,
-      cd: { q: 0, e: 0, v: 0 }, dashT: 0, ammo: 3, heat: 0, heatT: 0, barrageT: 0, charged: 0, recall: 0, stride: 10, bolts: 0, firm: { x: 0, z: 0 }, calm: 9, hurtBy: new Map(),
+      level: 1, xp: 0, points: 1, sparks: SPARKS.start, ranks: { q: 0, e: 0, v: 0, w: 0 }, items: [], talents: [], mods: noMods(), itemCd: {}, cores: [], infuse: null,
+      cd: { q: 0, e: 0, v: 0 }, dashT: 0, swings: 2, step: 0, swungAt: -9, landed: 0, rushT: 0, guard: false, ammo: 1, bolts: 0, guardAt: -9, stamina: GUARD.full, steadyT: 0, rune: null, hornT: 0, flaskT: 0, heat: 0, heatT: 0, barrageT: 0, charged: 0, recall: 0, stride: 10, firm: { x: 0, z: 0 }, calm: 9, hurtBy: new Map(),
       score: { slot: seat.slot, kills: 0, deaths: 0, assists: 0, level: 1, siege: 0 }, trail: [], ...painless(),
     };
     h.max = this.maxHp(h);
@@ -200,25 +248,50 @@ export class ArenaSim {
   }
   private maxHp(h: Hero) {
     const d = HEROES[h.seat.cls];
-    return Math.round((d.hp + d.hpUp * (h.level - 1) + STATS.body.step * h.stats.body) * (1 + HANDICAP.hp * this.weak[h.side]));
+    return Math.round((d.hp + d.hpUp * (h.level - 1) + h.mods.hp) * (1 + HANDICAP.hp * this.weak[h.side]));
   }
   private regen(h: Hero) {
-    return HEROES[h.seat.cls].regen + 0.35 * h.level + 2 * h.stats.body;
+    return HEROES[h.seat.cls].regen + 0.35 * h.level + h.mods.regen;
+  }
+  /** Whether the hero has taken this side at this level of talents. */
+  has(h: Hero, cls: ClassId, tier: number, side: 0 | 1) {
+    return h.seat.cls === cls && h.talents[tier] === side;
+  }
+  private rune(h: Hero, id: RuneId) {
+    return h.rune?.id === id;
+  }
+  private fury(h: Hero) {
+    return (this.rune(h, "rage") ? 0.6 : 0) + (h.hornT > 0 ? 0.25 : 0) + (this.has(h, "stoker", 2, 1) && h.hp < h.max / 2 ? 0.4 : 0);
   }
   power(h: Hero) {
-    return (1 + LEVEL_DMG * (h.level - 1)) * (1 + WEAPON_RANK * h.ranks.w + STATS.power.step * h.stats.power) * (1 + HANDICAP.dmg * this.weak[h.side]);
+    return (1 + LEVEL_DMG * (h.level - 1)) * (1 + WEAPON_RANK * h.ranks.w + h.mods.dmg + this.fury(h)) * (1 + HANDICAP.dmg * this.weak[h.side]);
+  }
+  private magic(h: Hero) {
+    return (1 + h.mods.spell + this.fury(h)) * (1 + HANDICAP.dmg * this.weak[h.side]);
   }
   rate(h: Hero) {
-    return 1 + (h.seat.cls === "gunner" ? h.heat * 0.03 : 0) + (h.barrageT > 0 ? SKILL_DEFS.gunner.power[h.ranks.v - 1] ?? 0 : 0);
+    return 1 + h.mods.rate + (h.seat.cls === "gunner" ? h.heat * 0.03 : 0) + (h.barrageT > 0 ? SKILL_DEFS.gunner.power[h.ranks.v - 1] ?? 0 : 0);
   }
   haste(h: Hero) {
-    return HEROES[h.seat.cls].speed * (1 + STATS.boots.step * h.stats.boots) * (h.slowT > 0 ? 1 - h.slow : 1) * (h.barrageT > 0 ? 1.08 : 1);
+    const more = h.mods.speed + (this.rune(h, "swift") ? 0.35 : 0) + (h.hornT > 0 ? 0.25 : 0) + (this.wings[h.side] > 0 ? WINGS.speed : 0);
+    return HEROES[h.seat.cls].speed * (1 + more) * (h.slowT > 0 ? 1 - h.slow : 1) * (h.barrageT > 0 ? 1.08 : 1);
+  }
+  dashCd(h: Hero) {
+    return DASH_CD * (h.items.includes("boots") ? 0.67 : 1) * (this.has(h, "runner", 0, 1) ? 0.5 : 1);
+  }
+  jumps(h: Hero) {
+    return HEROES[h.seat.cls].jumps + (h.items.includes("feather") ? 1 : 0) + (this.wings[h.side] > 0 ? 1 : 0);
   }
   ability(h: Hero, a: AbilityKey): AbilityDef {
     return a === "v" ? SKILL_DEFS[h.seat.cls] : SPELL_DEFS[HEROES[h.seat.cls][a]];
   }
-  inShop(h: Hero) {
-    return h.dead || this.works.some((w) => w.side === h.side && w.done >= 1 && ((w.kind === "beacon" && flat(w, h) < 15) || (w.kind === "forge" && flat(w, h) < 9)));
+  /** Who trades beside the hero: 1 the shop at home, 2 a trader in the woods, 3 the night tram. */
+  shopAt(h: Hero): 0 | Seller {
+    if (h.dead) return 1;
+    if (this.tram.at >= 0 && Math.hypot(TRAM_STOPS[this.tram.at][0] - h.x, TRAM_STOPS[this.tram.at][1] - h.z) < 9) return 3;
+    const t = this.map.traders.find((q) => (q.team === null || q.team === h.side) && flat(q, h) < 6.5);
+    if (t) return t.team === null ? 2 : 1;
+    return this.works.some((w) => w.side === h.side && w.done >= 1 && ((w.kind === "beacon" && flat(w, h) < 15) || (w.kind === "forge" && flat(w, h) < 9))) ? 1 : 0;
   }
 
   /** Puts a hero at home, or back where the host believes it was. */
@@ -259,7 +332,15 @@ export class ArenaSim {
     if (this.map.height(s.x, s.z) > -1.5) h.firm = { x: s.x, z: s.z };
     if (h.recall > 0 && d > 0.25) h.recall = 0;
     Object.assign(h, { x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz, yaw: s.yaw, pitch: s.pitch });
-    h.flags = s.flags & (HF.ground | HF.slide | HF.arm2);
+    h.flags = s.flags & (HF.ground | HF.slide | HF.wind | HF.gun);
+    this.raise(h, (s.flags & HF.guard) > 0);
+  }
+  /** Lifts the blade to guard or lets it down; a guard raised just in time turns the blow back. */
+  raise(h: Hero, on: boolean) {
+    if (on === h.guard) return;
+    if (on && (h.dead || h.stunT > 0 || h.stamina < 12)) return;
+    if (on) h.guardAt = this.time - h.guardAt > PARRY.again ? this.time : this.time - PARRY.window;
+    h.guard = on;
   }
 
   /** The computer takes over a hero whose player has left, or gives it back. */
@@ -278,7 +359,10 @@ export class ArenaSim {
     };
     switch (m.k) {
       case "shot":
-        this.shot(h, m.arm, m.e, m.hits, m.draw);
+        this.shot(h, m.e, m.hits, m.draw);
+        return;
+      case "swing":
+        this.swing(h, m.heavy === 1, m.hits);
         return;
       case "cast":
         this.cast(h, m.a, { x: m.p[0], y: m.p[1], z: m.p[2] });
@@ -296,7 +380,16 @@ export class ArenaSim {
         no(this.useCore(h, m.core, m.id));
         return;
       case "buy":
-        no(this.buy(h, m.stat));
+        no(this.buy(h, m.item));
+        return;
+      case "sell":
+        no(this.sell(h, m.i));
+        return;
+      case "talent":
+        this.learn(h, m.side);
+        return;
+      case "use":
+        no(this.use(h));
         return;
       case "rank":
         this.rank(h, m.key);
@@ -315,23 +408,76 @@ export class ArenaSim {
 
   // --- what a hero does -----------------------------------------------------
 
-  /** Hits are found on the shooter's screen; the host checks that they were possible and counts the damage. */
-  shot(h: Hero, arm: 0 | 1, ends: [number, number, number][], claims: [number, number, 0 | 1][], draw: number) {
-    const def: ArmDef = ARMS[HEROES[h.seat.cls].arms[arm]];
-    // A slow bolt is reported twice: when it leaves and, without a trace, for each target it meets.
-    const landed = def.kind === "bolt" && !ends.length;
-    if (landed) {
+  /** Hits are found on the attacker's screen; the host checks that they were possible and counts the damage. */
+  swing(h: Hero, heavy: boolean, ids: readonly number[]) {
+    const def: ArmDef = ARMS[HEROES[h.seat.cls].arm];
+    if (h.dead || h.stunT > 0) return;
+    // A held blow needs the time to be held; quick ones come at the pace of the blade.
+    if (heavy ? (this.time - h.swungAt) * this.rate(h) < def.heavy.time * 0.75 : h.swings < 1) return;
+    h.swings = heavy ? 0 : h.swings - 1;
+    h.step = heavy || this.time - h.swungAt > COMBO_TIME + def.gap ? 0 : (h.step + 1) % 3;
+    h.swungAt = this.time;
+    h.recall = 0;
+    this.fx.push({ f: "swing", s: h.id, step: h.step, heavy: heavy ? 1 : 0 });
+    const cls = h.seat.cls;
+    const third = !heavy && h.step === 2;
+    const reach = (heavy ? def.heavy.range : def.range) * (1 + h.mods.reach) + 1.5;
+    let base = def.dmg * (heavy ? def.heavy.mul : def.combo[h.step]);
+    if (cls === "runner" && h.rushT > 0) base *= this.has(h, "runner", 0, 0) ? 3 : 2;
+    const crush = cls === "stoker" && third ? 1 : cls === "gunner" && heavy ? 0.5 : 0;
+    const hit: Ent[] = [];
+    for (const id of new Set(ids)) {
+      if (hit.length >= def.most) break;
+      const v = this.find(id);
+      if (!v || v.dead || v.side === h.side || flat(h, v) - radius(v) > reach || Math.abs(v.y - h.y) > (v.t === "hero" ? 5 : 9)) continue;
+      const off = Math.abs(wrapAngle(Math.atan2(v.x - h.x, v.z - h.z) - h.yaw));
+      if (flat(h, v) > radius(v) + 1 && off > def.arc + 0.6 + Math.atan2(radius(v), flat(h, v))) continue;
+      if (this.sees(h, v)) hit.push(v);
+    }
+    if (!hit.length) return;
+    h.rushT = 0;
+    h.landed++;
+    for (const v of hit) {
+      this.strike(h, v, base, crush);
+      if (v.t === "work" || v.dead) continue;
+      if (heavy && def.heavy.stun > 0) this.stun(v, def.heavy.stun);
+      if (cls === "stargazer" && heavy) this.drag(v, h, 3);
+    }
+    const first = hit[0];
+    if (cls === "gunner" && third) {
+      const wide = this.has(h, "gunner", 0, 0) ? 2 : 1;
+      const r = 2.4 * (wide > 1 ? 1.7 : 1);
+      this.fx.push({ f: "boom", p: round(middle(first)), r, c: 0xffa040 });
+      for (const v of this.foes(h.side, first, r)) {
+        this.spell(h, v, (18 + h.level * 5) * wide * this.siege(v));
+        if (v.t !== "work") this.burn(v, h, 8 + h.level, 2.5);
+      }
+    }
+    if (cls === "stargazer") for (const a of ABILITY_KEYS) h.cd[a] = Math.max(0, h.cd[a] - 0.18 * hit.length);
+    if (h.items.includes("storm") && h.landed % 4 === 0) {
+      const near = this.foes(h.side, first, 7).filter((o) => o.t !== "work" && !hit.includes(o)).slice(0, 3);
+      if (near.length) this.fx.push({ f: "arc", ids: [first.id, ...near.map((o) => o.id)] });
+      for (const o of near) this.hurt(o, 30 + h.level * 5, h);
+    }
+  }
+
+  /** The gun from the traders. A slow arrow is reported twice: when it leaves and, without a trace, for each target it meets. */
+  shot(h: Hero, ends: [number, number, number][], claims: [number, number, 0 | 1][], draw: number) {
+    const id = gunOf(h.items);
+    if (!id) return;
+    const def = GUNS[id];
+    if (def.kind === "bolt" && !ends.length) {
       if (h.bolts < 1 || !claims.length) return;
       h.bolts--;
       claims = claims.slice(0, 1);
     } else {
-      if (h.dead || h.stunT > 0 || h.ammo < 1) return;
+      if (h.dead || h.stunT > 0 || h.guard || h.ammo < 1) return;
       h.ammo--;
       h.recall = 0;
-      if (def.kind === "bolt") h.bolts = Math.min(h.bolts + def.pierce + 1, (def.pierce + 1) * 12);
+      if (def.kind === "bolt") h.bolts = Math.min(h.bolts + def.pierce + 1, (def.pierce + 1) * 6);
     }
-    if (ends.length) this.fx.push({ f: "shot", s: h.id, arm, e: ends.slice(0, def.pellets).map((p) => p) });
-    const drawn = def.kind === "bolt" && def.charge > 0 ? 0.3 + 0.7 * draw : 1;
+    if (ends.length) this.fx.push({ f: "shot", s: h.id, g: GUN_IDS.indexOf(id), e: ends.slice(0, def.pellets) });
+    const drawn = def.kind === "bolt" ? 0.3 + 0.7 * draw : 1;
     const seen = new Set<number>();
     let pellets = 0;
     for (const [tid, n, head] of claims) {
@@ -343,8 +489,26 @@ export class ArenaSim {
       pellets += got;
       const dist = Math.max(0, flat(h, v) - radius(v));
       if (dist > def.range + 5 || !this.sees(h, v)) continue;
-      this.strike(h, v, def.dmg * got * drawn * falloff(def, dist) * (head ? def.head : 1), head === 1);
+      const dmg = def.dmg * got * drawn * falloff(def, dist) * (head ? def.head : 1) * this.power(h) * (v.t === "work" ? GUN_SIEGE : 1);
+      this.hurt(v, dmg, h, "bolt", 0, head === 1);
     }
+  }
+
+  /** Pulls somebody toward a point as far as the ground lets it. */
+  private drag(v: Hero | Unit, to: { x: number; z: number }, by: number) {
+    if (v.t === "unit" && BIG.has(v.type)) return;
+    if (v.t === "hero" && v.seat.who === "human") {
+      this.slow(v, 0.45, 1.2);
+      return;
+    }
+    const d = flat(v, to);
+    const k = Math.min(by, d - 1.6);
+    if (k <= 0) return;
+    const x = v.x + ((to.x - v.x) / d) * k;
+    const z = v.z + ((to.z - v.z) / d) * k;
+    if (!this.map.open(v.x, v.z, x, z)) return;
+    v.x = x;
+    v.z = z;
   }
 
   private sees(h: Hero, v: Ent) {
@@ -357,25 +521,28 @@ export class ArenaSim {
     return v.t === "hero" && v.trail.some((p) => this.map.clear(eye, { x: p.x, y: p.y + 1.4, z: p.z }));
   }
 
-  /** One weapon hit with everything that rides on it. */
-  strike(h: Hero, v: Ent, base: number, head = false) {
-    const moving = Math.hypot(h.vx, h.vz) > 6;
-    let dmg = base * this.power(h) * (h.seat.cls === "runner" && moving ? 1.2 : 1);
+  /** One hit of the blade with everything that rides on it. */
+  strike(h: Hero, v: Ent, base: number, crush = 0) {
+    let dmg = base * this.power(h);
     if (h.charged > 0) {
       dmg *= 1.4;
-      h.charged -= base > 20 ? 1 : 0.25;
+      h.charged--;
     }
-    if (v.t === "work" && flat(h, v) - radius(v) > ARMOR_REACH) dmg *= ARMOR_FAR;
-    h.heat = Math.min(10, h.heat + 1);
+    if (v.t === "work") dmg *= SIEGE * (1 + h.mods.siege);
+    h.heat = Math.min(this.has(h, "gunner", 0, 1) ? 20 : 10, h.heat + 1);
     h.heatT = 2.5;
     const inf = h.infuse;
     if (v.t !== "work") {
       if (h.barrageT > 0) this.burn(v, h, 9 + h.level, 2.5);
+      if (h.items.includes("ember")) this.burn(v, h, 10 + h.level * 1.5, 3);
       if (inf?.core === "fire") this.burn(v, h, 5 + inf.n * 6 + h.level, 3);
       if (inf?.core === "frost") this.slow(v, 0.12 + inf.n * 0.08, 1.4);
+      if (h.items.includes("thorn")) this.slow(v, 0.25, 1.2);
     }
-    this.hurt(v, dmg, h, head);
-    if (inf?.core === "shock" && Math.random() < Math.min(0.6, base / 60)) {
+    const done = this.hurt(v, dmg, h, "blade", crush);
+    const leech = h.mods.leech + (h.barrageT > 0 && this.has(h, "gunner", 3, 1) ? 0.35 : 0);
+    if (leech > 0) this.mend(h, done * leech * (v.t === "hero" ? 1 : 0.5));
+    if (inf?.core === "shock" && Math.random() < Math.min(0.6, base / 90)) {
       const next = this.foes(h.side, v, 7).find((o) => o !== v && o.t !== "work");
       if (next) {
         this.fx.push({ f: "arc", ids: [v.id, next.id] });
@@ -383,18 +550,37 @@ export class ArenaSim {
       }
     }
   }
+  /** A hit of an ability. */
+  private spell(h: Hero, v: Ent, dmg: number) {
+    const done = this.hurt(v, dmg, h);
+    if (this.has(h, "stargazer", 2, 0)) this.mend(h, done * 0.2);
+  }
+  private mend(h: Hero, hp: number) {
+    if (!h.dead) h.hp = Math.min(h.max, h.hp + hp);
+  }
 
   dash(h: Hero) {
     if (h.dead || h.dashT > 0) return;
-    h.dashT = DASH_CD * 0.4;
+    h.dashT = this.dashCd(h) * 0.4;
     h.stride += 6;
+    h.rushT = 1;
     if (h.seat.cls !== "stoker") return;
     this.later.push({ t: 0.14, f: () => {
-      for (const v of this.foes(h.side, h, 3.2)) {
-        this.hurt(v, 34 + h.level * 6, h);
+      const big = this.has(h, "stoker", 0, 0) ? 2 : 1;
+      for (const v of this.foes(h.side, h, 2.8 * (big > 1 ? 1.7 : 1))) {
+        this.hurt(v, (34 + h.level * 6) * big, h);
         if (v.t !== "work") this.stun(v, 0.45);
       }
     } });
+  }
+
+  /** Share of the usual wait for abilities. */
+  wait(h: Hero) {
+    return (1 - h.mods.cdr) * (this.rune(h, "mind") ? 0.5 : 1);
+  }
+  private lava(h: Hero, p: V3, r: number, power: number) {
+    this.zones.push({ kind: "lava", by: h, p, r, t: 5, power, beat: 0 });
+    this.fx.push({ f: "pool", p: round(p), r, t: 5, c: 0xff7a30 });
   }
 
   cast(h: Hero, a: AbilityKey, aim: V3): boolean {
@@ -402,7 +588,7 @@ export class ArenaSim {
     if (h.dead || rank < 1 || h.cd[a] > 0 || h.stunT > 0) return false;
     const def = this.ability(h, a);
     const kind: SpellKind | SkillKind = a === "v" ? h.seat.cls : HEROES[h.seat.cls][a];
-    const power = def.power[rank - 1] * (1 + HANDICAP.dmg * this.weak[h.side]);
+    const power = def.power[rank - 1] * this.magic(h);
     const from = { x: h.x, y: h.y + 1.3, z: h.z };
     const d = flat(h, aim);
     const far = def.reach || 1;
@@ -417,9 +603,11 @@ export class ArenaSim {
       case "fire": {
         const fly = Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) / 42;
         show(def.radius, fly);
-        this.after(fly, () => {
+        if (this.has(h, "stoker", 1, 0)) this.after(fly, () => this.lava(h, p, def.radius * 0.8, power * 0.22));
+        if (this.has(h, "gunner", 1, 0)) this.after(0.4, () => show(def.radius, fly));
+        for (const wait of this.has(h, "gunner", 1, 0) ? [0, 0.4] : [0]) this.after(fly + wait, () => {
           for (const v of near(def.radius)) {
-            this.hurt(v, power * this.siege(v), h);
+            this.spell(h, v, power * this.siege(v));
             if (v.t !== "work") this.burn(v, h, power * 0.1, 3);
           }
         });
@@ -428,14 +616,17 @@ export class ArenaSim {
       case "frost":
         show(def.radius, 0.4);
         for (const v of near(def.radius)) {
-          this.hurt(v, power * this.siege(v), h);
-          if (v.t !== "work") this.slow(v, 0.5, 2.6);
+          this.spell(h, v, power * this.siege(v));
+          if (v.t === "work") continue;
+          this.slow(v, 0.5, 2.6);
+          if (this.has(h, "runner", 1, 0)) this.stun(v, 1);
         }
         break;
       case "chain": {
         const ids: Ent[] = [];
+        const more = this.has(h, "gunner", 1, 1) || this.has(h, "runner", 1, 1) ? 4 : 0;
         let at: V3 = p;
-        for (let i = 0; i < 3 + rank; i++) {
+        for (let i = 0; i < 3 + rank + more; i++) {
           const v = near(i ? 9 : def.radius, at).find((o) => !ids.includes(o));
           if (!v) break;
           ids.push(v);
@@ -443,25 +634,29 @@ export class ArenaSim {
         }
         if (!ids.length) return false;
         show(def.radius, 0, ids.map((v) => v.id));
-        ids.forEach((v, i) => this.hurt(v, power * 0.88 ** i * this.siege(v), h));
+        ids.forEach((v, i) => this.spell(h, v, power * 0.88 ** i * this.siege(v)));
         break;
       }
       case "swarm": {
         const v = near(def.radius);
         if (!v.length) return false;
-        const to = Array.from({ length: 6 }, (_, i) => v[i % v.length]);
+        const to = Array.from({ length: this.has(h, "stargazer", 1, 1) ? 12 : 6 }, (_, i) => v[i % v.length]);
         show(def.radius, 0.55, to.map((o) => o.id));
-        this.after(0.55, () => to.forEach((o) => this.hurt(o, power * this.siege(o), h)));
+        this.after(0.55, () => to.forEach((o) => this.spell(h, o, power * this.siege(o))));
         break;
       }
       case "well":
-      case "dome":
-        show(def.radius, kind === "well" ? 3 : 6);
-        this.zones.push({ kind, by: h, p, r: def.radius, t: kind === "well" ? 3 : 6, power, beat: 0 });
+      case "dome": {
+        const big = this.has(h, "stargazer", 1, 0) || this.has(h, "stoker", 1, 1);
+        const r = def.radius * (big ? 1.45 : 1);
+        const t = kind === "well" ? (big ? 5 : 3) : big ? 9 : 6;
+        show(r, t);
+        this.zones.push({ kind, by: h, p, r, t, power, beat: 0 });
         break;
+      }
       case "gunner":
-        show(0, 6);
-        h.barrageT = 6;
+        h.barrageT = this.has(h, "gunner", 3, 0) ? 10 : 6;
+        show(0, h.barrageT);
         break;
       case "runner": {
         const dx = Math.sin(h.yaw);
@@ -472,40 +667,57 @@ export class ArenaSim {
         this.after(0.12, () => {
           const list = this.foes(h.side, { x: o.x + dx * def.reach * 0.5, z: o.z + dz * def.reach * 0.5 }, def.reach * 0.6 + 2)
             .filter((v) => Math.abs((v.x - o.x) * dz - (v.z - o.z) * dx) < def.radius + radius(v));
-          for (const v of list) this.hurt(v, power * this.siege(v), h);
+          for (const v of list) {
+            this.spell(h, v, power * this.siege(v));
+            if (v.t !== "work" && this.has(h, "runner", 3, 1)) this.stun(v, 1.2);
+          }
+          h.rushT = 1;
           if (h.seat.who === "bot") this.shove(h, dx * def.reach, dz * def.reach);
         });
         break;
       }
-      case "stoker":
+      case "stoker": {
         h.stride += 12;
-        show(def.radius, 0.9);
+        const wide = def.radius * (this.has(h, "stoker", 3, 0) ? 1.5 : 1);
+        show(wide, 0.9);
         if (h.seat.who === "bot") {
           const l = Math.max(1, d);
           this.shove(h, ((aim.x - h.x) / l) * Math.min(d, 9), ((aim.z - h.z) / l) * Math.min(d, 9));
         }
         this.after(0.9, () => {
           if (h.dead) return;
-          const list = near(def.radius, h);
-          this.fx.push({ f: "boom", p: round(h), r: def.radius, c: 0xffc860 });
+          const list = near(wide, h);
+          this.fx.push({ f: "boom", p: round(h), r: wide, c: 0xffc860 });
           for (const v of list) {
-            this.hurt(v, power * this.siege(v), h);
-            if (v.t !== "work") this.stun(v, 0.9);
+            this.spell(h, v, power * this.siege(v));
+            if (v.t !== "work") this.stun(v, this.has(h, "stoker", 3, 0) ? 1.8 : 0.9);
           }
-          h.shield = Math.min(h.max * 0.6, h.shield + 60 + list.length * (30 + 10 * rank));
+          const k = this.has(h, "stoker", 3, 1) ? 3 : 1;
+          h.shield = Math.min(h.max * 0.6 * Math.sqrt(k), h.shield + (60 + list.length * (35 + 15 * rank)) * k);
         });
         break;
+      }
       case "stargazer": {
         const v = near(def.radius).slice(0, 5);
         if (!v.length) return false;
+        const fall = (list: Ent[]) => list.forEach((o) => {
+          this.spell(h, o, power * this.siege(o));
+          if (o.t !== "work" && this.has(h, "stargazer", 3, 1)) this.stun(o, 1.2);
+        });
         show(def.radius, 0.8, v.map((o) => o.id));
-        this.after(0.8, () => v.forEach((o) => this.hurt(o, power * this.siege(o), h)));
+        if (this.has(h, "stargazer", 3, 0)) this.after(1, () => {
+          const again = near(def.radius).slice(0, 5);
+          if (!again.length) return;
+          show(def.radius, 0.8, again.map((o) => o.id));
+          this.after(0.8, () => fall(again));
+        });
+        this.after(0.8, () => fall(v));
         break;
       }
     }
-    h.cd[a] = def.cd[rank - 1] * (1 - STATS.haste.step * h.stats.haste);
+    h.cd[a] = def.cd[rank - 1] * this.wait(h) * (a === "v" && this.has(h, "runner", 3, 0) ? 0.5 : 1);
     h.recall = 0;
-    if (h.seat.cls === "stargazer") h.charged = 3;
+    if (h.seat.cls === "stargazer") h.charged = this.has(h, "stargazer", 0, 1) ? 6 : 3;
     return true;
   }
   private siege(v: Ent) {
@@ -515,7 +727,7 @@ export class ArenaSim {
     this.later.push({ t, f });
   }
   /** Moves a hero of the computer through open ground. */
-  private shove(h: Hero, dx: number, dz: number) {
+  shove(h: Hero, dx: number, dz: number) {
     for (let i = 0; i < 6; i++) {
       const x = h.x + dx / 6;
       const z = h.z + dz / 6;
@@ -574,14 +786,47 @@ export class ArenaSim {
     return null;
   }
 
-  buy(h: Hero, s: StatKey): string | null {
-    const n = h.stats[s];
-    if (!this.inShop(h)) return "Лавка у маяка и у горна";
-    if (n >= STAT_COST.length) return "Уже на пределе";
-    if (h.sparks < STAT_COST[n]) return "Не хватает искр";
-    h.sparks -= STAT_COST[n];
-    h.stats[s]++;
-    this.grow(h);
+  buy(h: Hero, id: ItemId): string | null {
+    const why = buyProblem(id, h.items, h.sparks, this.shopAt(h), this.time);
+    if (why) return why;
+    const o = deal(id, h.items);
+    h.sparks -= o.cost;
+    h.items = o.bag;
+    this.refresh(h);
+    return null;
+  }
+  sell(h: Hero, i: number): string | null {
+    const id = h.items[i];
+    if (!id) return null;
+    if (!this.shopAt(h)) return "Продать можно у любого торговца";
+    h.items = h.items.filter((_, k) => k !== i);
+    h.sparks += Math.round(worth(id) * RESALE);
+    this.refresh(h);
+    return null;
+  }
+  /** One of two talents at levels 5, 10, 15 and 20. */
+  learn(h: Hero, side: 0 | 1): boolean {
+    const need = TALENT_LEVELS[h.talents.length];
+    if (need === undefined || h.level < need) return false;
+    h.talents = [...h.talents, side];
+    this.refresh(h);
+    return true;
+  }
+  /** The first carried thing that works by a key and is ready. */
+  private ready(h: Hero): { id: ItemId; cd: number } | null {
+    const own = ACTIVE.filter((id) => h.items.includes(id)).map((id) => ({ id, cd: h.itemCd[id] ?? 0 }));
+    return own.length ? own.reduce((a, b) => (b.cd < a.cd ? b : a)) : null;
+  }
+  use(h: Hero): string | null {
+    const o = this.ready(h);
+    if (!o) return "Такие вещи продают торговцы в лесу и ночной трамвай";
+    if (h.dead || h.stunT > 0) return null;
+    if (o.cd > 0) return `${ITEMS[o.id].name}: ещё ${Math.ceil(o.cd)} с`;
+    h.itemCd[o.id] = ITEMS[o.id].cd ?? 60;
+    if (o.id === "flask") h.flaskT = 4;
+    if (o.id === "chrono") for (const a of ABILITY_KEYS) h.cd[a] = 0;
+    if (o.id === "horn") for (const m of this.heroes) if (m.side === h.side && !m.dead && flat(m, h) < 16) m.hornT = 7;
+    this.fx.push({ f: "pool", p: round(h), r: o.id === "horn" ? 16 : 3, t: o.id === "flask" ? 4 : 1.2, c: o.id === "flask" ? 0x8dffc4 : o.id === "horn" ? 0xffd27a : 0xd49bff });
     return null;
   }
   rank(h: Hero, key: RankKey): boolean {
@@ -591,9 +836,13 @@ export class ArenaSim {
     h.ranks[key]++;
     return true;
   }
+  private refresh(h: Hero) {
+    h.mods = sumMods(h.seat.cls, h.items, h.talents);
+    this.grow(h);
+  }
   private grow(h: Hero) {
     const max = this.maxHp(h);
-    h.hp += max - h.max;
+    h.hp = Math.max(1, h.hp + max - h.max);
     h.max = max;
   }
 
@@ -630,6 +879,7 @@ export class ArenaSim {
   }
 
   private burn(v: Hero | Unit, by: Hero | Work, dps: number, t: number) {
+    if (by.t === "hero" && this.has(by, "gunner", 2, 0)) dps *= 2;
     if (v.burnT > 0 && v.burn > dps) return;
     v.burn = dps;
     v.burnT = t;
@@ -640,7 +890,12 @@ export class ArenaSim {
     v.slowT = Math.max(v.slowT, t);
   }
   private stun(v: Hero | Unit, t: number) {
-    if (v.t === "unit" && v.type === "ringer") return;
+    if (v.dead || (v.t === "unit" && BIG.has(v.type))) return;
+    if (v.t === "hero") {
+      if (v.steadyT > 0) return;
+      v.steadyT = t + STEADY;
+      v.guard = false;
+    }
     v.stunT = Math.max(v.stunT, t);
   }
 
@@ -648,20 +903,27 @@ export class ArenaSim {
     return this.zones.some((o) => o.kind === "dome" && o.by.side === v.side && flat(o.p, v) < o.r && !(by && flat(o.p, by) < o.r));
   }
 
-  hurt(v: Ent, amount: number, by: Ent | null, head = false) {
-    if (v.dead || this.winner !== null) return;
+  hurt(v: Ent, amount: number, by: Ent | null, how: How = "magic", crush = 0, head = false): number {
+    if (v.dead || this.winner !== null) return 0;
     const slot = by?.t === "hero" ? by.id : -1;
     let dmg = amount;
     if (v.t === "work") {
       if (v.kind === "beacon" && !besieged(this.map, this.lamps.map((l) => l.owner), v.side)) {
         if (slot >= 0) this.tell(slot, v.id, 0, 0);
-        return;
+        return 0;
       }
       v.calm = 0;
       if (by?.t === "hero") by.score.siege += Math.round(Math.min(dmg, v.hp));
     } else if (this.inDome(v, by)) dmg *= 0.5;
-    if (slot >= 0) this.tell(slot, v.id, dmg, head ? 1 : 0);
     if (v.t === "hero") {
+      if (v.guard && by && how !== "magic") dmg = this.parried(v, by, dmg, how, crush);
+      dmg *= 1 - v.mods.armor;
+    }
+    if (v.t === "unit" && v.type === "crab" && by?.t === "hero" && Math.cos(wrapAngle(Math.atan2(by.x - v.x, by.z - v.z) - v.yaw)) > 0.4) dmg *= 0.7;
+    if (slot >= 0) this.tell(slot, v.id, dmg, head || crush > 0 || (v.t !== "work" && how === "blade" && by?.t === "hero" && by.step === 2) ? 1 : 0);
+    const dealt = Math.min(dmg, v.hp);
+    if (v.t === "hero") {
+      if (dmg <= 0) return 0;
       v.calm = 0;
       v.recall = 0;
       if (slot >= 0) v.hurtBy.set(slot, this.time);
@@ -673,10 +935,35 @@ export class ArenaSim {
     if (v.t === "unit") {
       if (slot >= 0) v.hurtBy.set(slot, this.time);
       if (v.camp && by && by.t !== "work") for (const u of v.camp.units) if (!u.target && !u.dead) u.target = by;
-      if (v.type === "crab" && by?.t === "hero" && Math.cos(wrapAngle(Math.atan2(by.x - v.x, by.z - v.z) - v.yaw)) > 0.4) dmg *= 0.7;
     }
     v.hp -= dmg;
     if (v.hp <= 0) this.die(v, by);
+    return dealt;
+  }
+  /** What is left of a blow that meets a raised blade. */
+  private parried(v: Hero, by: Ent, dmg: number, how: How, crush: number): number {
+    if (Math.abs(wrapAngle(Math.atan2(by.x - v.x, by.z - v.z) - v.yaw)) > GUARD.arc) return dmg;
+    if (this.time - v.guardAt < PARRY.window) {
+      this.fx.push({ f: "block", id: v.id, c: 1 });
+      if (how === "blade" && by.t !== "work") this.stun(by, by.t === "hero" ? PARRY.stun : PARRY.unit);
+      if (this.has(v, "stoker", 0, 1)) this.mend(v, v.max * 0.12);
+      // The answer to a parried blow comes faster and harder.
+      v.swings = 2;
+      v.rushT = Math.max(v.rushT, 1);
+      return 0;
+    }
+    v.stamina -= dmg * (GUARD.tire / (1 + v.mods.guard));
+    if (crush >= 1 || v.stamina <= 0) {
+      v.stamina = 0;
+      v.guard = false;
+      this.fx.push({ f: "block", id: v.id, c: 2 });
+      this.stun(v, GUARD.broken);
+      return dmg;
+    }
+    this.fx.push({ f: "block", id: v.id, c: 0 });
+    const held = dmg * GUARD.cut * (1 - crush);
+    if (v.items.includes("mirror") && by.t !== "work") this.hurt(by, held * 0.33, v);
+    return dmg - held;
   }
   /** Collects the numbers a shooter sees; they leave once per snapshot. */
   private tell(slot: number, id: number, dmg: number, head: number) {
@@ -687,20 +974,37 @@ export class ArenaSim {
   }
 
   private die(v: Ent, by: Ent | null) {
+    if (v.t === "hero" && v.items.includes("candle") && !((v.itemCd.candle ?? 0) > 0)) {
+      v.itemCd.candle = ITEMS.candle.cd;
+      v.hp = v.max / 2;
+      v.burnT = v.stunT = 0;
+      v.steadyT = 2;
+      this.note({ n: "candle", slot: v.id });
+      this.fx.push({ f: "pool", p: round(v), r: 4, t: 1.5, c: 0xffd98a });
+      return;
+    }
     v.dead = true;
     v.hp = 0;
     const slot = by?.t === "hero" ? by.id : -1;
     if (v.t === "hero") {
       v.score.deaths++;
       v.respawn = respawnTime(v.level, this.time) * (1 - HANDICAP.respawn * this.weak[v.side]);
-      v.shield = v.recall = v.burnT = v.stunT = v.slowT = v.barrageT = 0;
+      v.shield = v.recall = v.burnT = v.stunT = v.slowT = v.barrageT = v.hornT = v.flaskT = 0;
+      v.rune = null;
+      v.guard = false;
       // A burn or a soldier may finish it, but the kill belongs to whoever fought last.
       const last = [...v.hurtBy].filter(([, t]) => this.time - t < 9).sort((a, b) => b[1] - a[1]);
       const killer = slot >= 0 ? slot : (last[0]?.[0] ?? -1);
       for (const [s] of last) {
         const o = this.hero(s);
         if (!o) continue;
-        if (s === killer) o.score.kills++;
+        if (s === killer) {
+          o.score.kills++;
+          if (this.has(o, "runner", 2, 0)) {
+            o.dashT = 0;
+            for (const a of ABILITY_KEYS) o.cd[a] = 0;
+          }
+        }
         else o.score.assists++;
         this.gain(o, s === killer ? 70 + v.level * 16 : 40 + v.level * 8, s === killer ? SPARKS.hero + v.level * SPARKS.heroLevel : SPARKS.assist);
       }
@@ -730,19 +1034,23 @@ export class ArenaSim {
     for (const h of near) this.gain(h, v.def.xp / Math.sqrt(near.length), v.def.sparks * (h.id === slot ? 1 : SPARKS.near));
     const c = v.camp;
     if (!c || c.units.some((u) => !u.dead)) return;
-    const info = CAMPS[c.camp.kind];
+    const info = CAMPS[c.kind];
     c.units = [];
     c.wait = info.again;
+    if (isBoss(c.kind)) this.units.forEach((u) => { if (u.side === 2 && !u.camp && flat(u, c.camp) < 40) u.dead = true; });
     if (side === null) return;
     this.brass[side] += info.brass;
     if (info.core) this.drop(info.core, c.camp.x, c.camp.z);
-    this.note({ n: "camp", team: side, kind: c.camp.kind, brass: info.brass });
-    if (c.camp.kind === "bell") {
-      this.bellNext = 1 - this.bellNext;
+    this.note({ n: "camp", team: side, kind: c.kind, brass: info.brass });
+    if (!isBoss(c.kind)) return;
+    for (const h of this.heroes) if (h.side === side && !near.includes(h)) this.gain(h, 120, 120);
+    if (c.kind === "bell") {
       const u = this.spawn("ringer", side, c.camp.x, c.camp.z, 1);
       u.hp = u.max *= 0.75;
-      this.note({ n: "bell", team: side });
-    }
+    } else if (c.kind === "queen") this.wings[side] = WINGS.time;
+    else this.dark[enemyOf(side)] = DARK_TIME;
+    this.note({ n: "boss", kind: c.kind, team: side });
+    if (c.kind !== "eclipse") c.kind = c.kind === "bell" ? "queen" : "bell";
   }
 
   private drop(core: Core, x: number, z: number) {
@@ -782,7 +1090,7 @@ export class ArenaSim {
     const k = 1 + GROWTH * (this.time / 60);
     const u: Unit = {
       t: "unit", id: this.id(), type, side, elite: false, x, y: 0, z, yaw: side === 1 ? -Math.PI / 2 : Math.PI / 2, hp: def.hp * k, max: def.hp * k, dmg: def.dmg * k, dead: false, def,
-      state: ES.spawn, stateT: 0, hitT: 0.4, thinkT: Math.random() * 0.3, target: null, lane, camp, home: { x, z }, hurtBy: new Map(), ...painless(),
+      state: ES.spawn, stateT: 0, hitT: 0.4, thinkT: Math.random() * 0.3, target: null, lane, camp, home: { x, z }, hurtBy: new Map(), beat: 0, ...painless(),
     };
     u.y = this.map.height(x, z) + lift(type);
     this.units.push(u);
@@ -840,6 +1148,7 @@ export class ArenaSim {
 
   private tick(dt: number) {
     this.time += dt;
+    this.map.budget = 2;
     const due = this.later.filter((o) => (o.t -= dt) <= 0);
     this.later = this.later.filter((o) => o.t > 0);
     for (const o of due) o.f();
@@ -854,6 +1163,7 @@ export class ArenaSim {
     this.tickLamps(dt);
     this.tickLairs(dt);
     this.tickDrops(dt);
+    this.tickGifts(dt);
     if ((this.waveT -= dt) <= 0) {
       this.waveT = WAVE_EVERY;
       this.wave();
@@ -909,12 +1219,23 @@ export class ArenaSim {
       return;
     }
     h.dashT -= dt;
+    h.rushT -= dt;
+    h.steadyT -= dt;
+    h.hornT -= dt;
+    for (const k in h.itemCd) h.itemCd[k as ItemId] = Math.max(0, (h.itemCd[k as ItemId] ?? 0) - dt);
+    if (h.rune && (h.rune.t -= dt) <= 0) h.rune = null;
+    if (h.flaskT > 0) {
+      h.flaskT -= dt;
+      this.mend(h, h.max * 0.1 * dt);
+    }
+    if (!h.guard && this.time - h.guardAt > GUARD.wait) h.stamina = Math.min(GUARD.full, h.stamina + GUARD.back * dt);
     h.barrageT -= dt;
     h.calm += dt;
     if ((h.heatT -= dt) <= 0) h.heat = Math.max(0, h.heat - dt * 5);
-    const arm = ARMS[HEROES[h.seat.cls].arms[h.flags & HF.arm2 ? 1 : 0]];
-    h.ammo = Math.min(3, h.ammo + (dt / arm.gap) * this.rate(h) * 1.2);
-    h.stride = Math.min(14, h.stride + 24 * dt);
+    h.swings = Math.min(1.8, h.swings + (dt / ARMS[HEROES[h.seat.cls].arm].gap) * this.rate(h) * 1.15);
+    const gun = gunOf(h.items);
+    if (gun) h.ammo = Math.min(2, h.ammo + (dt / (GUNS[gun].gap + GUNS[gun].charge)) * 1.25);
+    h.stride = Math.min(14, h.stride + 24 * Math.max(1, this.haste(h)) * dt);
     this.pain(h, dt);
     if (h.dead) return;
     const home = this.works.find((w) => w.kind === "beacon" && w.side === h.side);
@@ -945,7 +1266,7 @@ export class ArenaSim {
       o.t -= dt;
       if ((o.beat -= dt) <= 0) {
         o.beat = 0.25;
-        if (o.kind === "well") for (const v of this.foes(o.by.side, o.p, o.r)) this.hurt(v, (o.power / 4) * this.siege(v), o.by);
+        if (o.kind !== "dome") for (const v of this.foes(o.by.side, o.p, o.r)) this.spell(o.by, v, (o.power / 4) * this.siege(v));
         else for (const h of this.heroes) if (h.side === o.by.side && !h.dead && flat(h, o.p) < o.r) h.hp = Math.min(h.max, h.hp + o.power / 4);
       }
       if (o.kind === "well") {
@@ -972,7 +1293,7 @@ export class ArenaSim {
     }
     w.calm += dt;
     if (w.calm > 12 && w.kind !== "beacon") w.hp = Math.min(w.max, w.hp + w.max * 0.012 * dt);
-    if (!def.rate) return;
+    if (!def.rate || (w.kind === "tower" && this.dark[w.side] > 0)) return;
     w.hitT -= dt;
     if (w.hitT > 0) return;
     const range = def.range[w.level - 1];
@@ -1004,7 +1325,7 @@ export class ArenaSim {
         if (o !== v) this.hurt(o, dmg * 0.55, w);
       }
       if (w.core === "frost" && v.t !== "work") this.slow(v, 0.4, 1.6);
-      this.hurt(v, dmg, w);
+      this.hurt(v, dmg, w, "bolt");
     });
   }
 
@@ -1013,7 +1334,7 @@ export class ArenaSim {
   private index() {
     this.grid.clear();
     for (const u of this.units) {
-      const key = Math.floor((u.x + 120) / 4) * 100 + Math.floor((u.z + 80) / 4);
+      const key = Math.floor((u.x + HALF_X) / 4) * 200 + Math.floor((u.z + HALF_Z) / 4);
       const b = this.grid.get(key);
       if (b) b.push(u);
       else this.grid.set(key, [u]);
@@ -1050,7 +1371,7 @@ export class ArenaSim {
       } else goal = v;
     } else goal = this.march(u);
     if (goal && u.state !== ES.attack && u.state !== ES.slam) this.walk(u, goal, dt);
-    else if (u.stateT > (u.type === "ringer" ? 1.7 : 0.45)) this.pose(u, ES.idle);
+    else if (u.stateT > (BIG.has(u.type) ? 1.5 : 0.45)) this.pose(u, ES.idle);
   }
   private pose(u: Unit, s: EnemyState) {
     if (u.state === s) return;
@@ -1065,7 +1386,7 @@ export class ArenaSim {
         u.target = null;
         u.hp = Math.min(u.max, u.hp + u.max * 0.35);
       }
-      if (!u.target && far < 5) u.target = this.heroes.find((h) => !h.dead && flat(h, u) < 6) ?? null;
+      if (!u.target && far < 5) u.target = this.heroes.find((h) => !h.dead && flat(h, u) < (BIG.has(u.type) ? 8 : 6)) ?? null;
       return;
     }
     const big = u.type === "crab" || u.type === "wick" || u.type === "ringer";
@@ -1101,11 +1422,11 @@ export class ArenaSim {
     let dx = (next.x - u.x) / d;
     let dz = (next.z - u.z) / d;
     // Neighbours keep a little room between them.
-    const cx = Math.floor((u.x + 120) / 4);
-    const cz = Math.floor((u.z + 80) / 4);
+    const cx = Math.floor((u.x + HALF_X) / 4);
+    const cz = Math.floor((u.z + HALF_Z) / 4);
     for (let i = cx - 1; i <= cx + 1; i++) {
       for (let j = cz - 1; j <= cz + 1; j++) {
-        for (const o of this.grid.get(i * 100 + j) ?? []) {
+        for (const o of this.grid.get(i * 200 + j) ?? []) {
           if (o === u) continue;
           const ox = u.x - o.x;
           const oz = u.z - o.z;
@@ -1136,20 +1457,14 @@ export class ArenaSim {
       if (!u.dead) this.die(u, null);
       return;
     }
-    if (u.type === "ringer") {
-      this.pose(u, ES.slam);
-      const p = { x: u.x + Math.sin(u.yaw) * 4, y: u.y, z: u.z + Math.cos(u.yaw) * 4 };
-      this.after(0.9, () => {
-        if (u.dead) return;
-        this.fx.push({ f: "boom", p: round(p), r: 5, c: 0xff7ad0 });
-        for (const o of this.foes(u.side, p, 5)) this.hurt(o, u.dmg * (o.t === "work" ? u.def.siege : 1), u);
-      });
+    if (BIG.has(u.type)) {
+      this.rage(u, v);
       return;
     }
     this.pose(u, u.def.shot ? ES.cast : ES.attack);
     if (!u.def.shot) {
       this.after(0.25, () => {
-        if (!u.dead && !v.dead && flat(u, v) - radius(v) < u.def.range + 1.6) this.hurt(v, dmg, u);
+        if (!u.dead && !v.dead && flat(u, v) - radius(v) < u.def.range + 1.6) this.hurt(v, dmg, u, "blade");
       });
       return;
     }
@@ -1160,8 +1475,61 @@ export class ArenaSim {
     this.after(fly, () => {
       if (v.t === "hero" && Math.hypot(v.x - at.x, v.z - at.z) > 1.5) return;
       if (u.type === "mourner" && v.t !== "work") this.slow(v, 0.25, 1.2);
-      this.hurt(v, dmg, u);
+      this.hurt(v, dmg, u, "bolt");
     });
+  }
+
+  /** Blows of the bosses. Each is drawn on the ground first, so that it can be left in time. */
+  private rage(u: Unit, v: Ent) {
+    const angry = u.hp < u.max / 2;
+    if (angry) u.hitT *= 1 - BOSS_ACT.rage * 0.6;
+    const n = u.beat++;
+    const color = ENEMIES[u.type].color;
+    const blow = (p: { x: number; z: number }, r: number, wait: number, k = 1, slow = 0) => {
+      const at = { x: p.x, y: this.map.height(p.x, p.z), z: p.z };
+      this.fx.push({ f: "warn", p: round(at), r, t: wait, c: color });
+      this.dangers = [...this.dangers.filter((o) => o.until > this.time), { x: p.x, z: p.z, r, until: this.time + wait, side: u.side, id: Math.floor(Math.random() * 1000) }];
+      this.after(wait, () => {
+        if (u.dead) return;
+        this.fx.push({ f: "boom", p: round(at), r, c: color });
+        for (const o of this.foes(u.side, at, r)) {
+          this.hurt(o, u.dmg * k * (o.t === "work" ? u.def.siege : 1), u);
+          if (slow && o.t !== "work") this.slow(o, slow, 2);
+        }
+      });
+    };
+    const ahead = (d: number) => ({ x: u.x + Math.sin(u.yaw) * d, z: u.z + Math.cos(u.yaw) * d });
+    const prey = () => this.foes(u.side, u, 20).filter((o) => o.t === "hero").slice(0, angry ? 5 : 3);
+    if (u.type === "ringer") {
+      this.pose(u, ES.slam);
+      blow(ahead(4), 5, BOSS_ACT.slam);
+      // The third toll of the bell runs out in rings.
+      if (n % 3 === 2 && u.side === 2) prey().forEach((o) => blow(o, 3.4, BOSS_ACT.slam + 0.5, 0.7));
+      return;
+    }
+    if (u.type === "mothqueen") {
+      if (n % 4 === 3) {
+        this.pose(u, ES.roar);
+        for (let i = 0; i < BOSS_ACT.brood + (angry ? 2 : 0); i++) {
+          const m = this.spawn("moth", 2, u.x + Math.cos(i * 2.1) * 3, u.z + Math.sin(i * 2.1) * 3, 0);
+          m.home = u.home;
+          m.target = v;
+        }
+        return;
+      }
+      this.pose(u, ES.cast);
+      const list = prey();
+      if (!list.length) blow(v, 3.4, BOSS_ACT.rain, 1, 0.35);
+      for (const o of list) blow(o, 3.4, BOSS_ACT.rain, 1, 0.35);
+      return;
+    }
+    this.pose(u, ES.slam);
+    if (n % 3 === 0) blow(u, 8.5, 1.3, 1.1);
+    else if (n % 3 === 1) for (const o of prey()) for (let i = 0; i < 2; i++) this.after(i * 0.55, () => blow(o, 3.6, BOSS_ACT.rain, 0.7));
+    else for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + u.yaw;
+      blow({ x: u.x + Math.sin(a) * 11, z: u.z + Math.cos(a) * 11 }, 4.2, 1.2, 0.9);
+    }
   }
 
   private tickLamps(dt: number) {
@@ -1196,16 +1564,47 @@ export class ArenaSim {
     for (const c of this.lairs) {
       if (c.units.length) continue;
       if ((c.wait -= dt) > 0) continue;
-      const bell = c.camp.kind === "bell";
-      // Only one bell-ringer walks the island at a time, now in one hollow, now in the other.
-      if (bell && ((c.camp.z < 0 ? 0 : 1) !== this.bellNext || this.units.some((u) => u.type === "ringer"))) continue;
-      const list = CAMPS[c.camp.kind].list;
+      const other = this.lairs.find((o) => o !== c && o.camp.kind !== "eclipse" && isBoss(o.camp.kind) && o.units.length);
+      // Two pits never hold the same master at once.
+      if (isBoss(c.kind) && c.kind !== "eclipse" && other?.kind === c.kind) c.kind = c.kind === "bell" ? "queen" : "bell";
+      const list = CAMPS[c.kind].list;
       c.units = list.map((type, i) => {
         const a = (i / list.length) * Math.PI * 2;
         const r = list.length > 1 ? 2.2 : 0;
         return this.spawn(type, 2, c.camp.x + Math.cos(a) * r, c.camp.z + Math.sin(a) * r, 0, c);
       });
-      if (bell) this.note({ n: "bell", team: null });
+      if (isBoss(c.kind)) this.note({ n: "boss", kind: c.kind, team: null });
+    }
+  }
+
+  /** Gifts of the river, the night tram and what the bosses have left to the teams. */
+  private tickGifts(dt: number) {
+    for (const t of [0, 1] as const) {
+      this.wings[t] = Math.max(0, this.wings[t] - dt);
+      this.dark[t] = Math.max(0, this.dark[t] - dt);
+    }
+    if ((this.runeT -= dt) <= 0) {
+      this.runeT = RUNE_EVERY;
+      this.runes.forEach((_, i) => { this.runes[i] = RUNE_IDS[Math.floor(Math.random() * RUNE_IDS.length)]; });
+    }
+    this.runes.forEach((id, i) => {
+      if (!id) return;
+      const h = this.heroes.find((o) => !o.dead && Math.hypot(o.x - RUNES[i][0], o.z - RUNES[i][1]) < 2.6);
+      if (!h) return;
+      this.runes[i] = null;
+      if (id === "ward") h.shield = Math.max(h.shield, h.max * 0.5);
+      if (id === "mind") for (const a of ABILITY_KEYS) h.cd[a] = 0;
+      h.rune = RUNE_INFO[id].time ? { id, t: RUNE_INFO[id].time } : null;
+      this.note({ n: "rune", slot: h.id, kind: id });
+    });
+    if ((this.tram.t -= dt) > 0) return;
+    if (this.tram.at < 0) {
+      this.lastStop = 1 - this.lastStop;
+      this.tram = { at: this.lastStop, t: TRAM.stay };
+      this.note({ n: "tram", id: this.lastStop, here: 1 });
+    } else {
+      this.note({ n: "tram", id: this.tram.at, here: 0 });
+      this.tram = { at: -1, t: TRAM.every - TRAM.stay };
     }
   }
 
@@ -1234,9 +1633,11 @@ export class ArenaSim {
     const r = (v: number) => Math.round(v * 10) / 10;
     return {
       k: "hud", brass: Math.floor(this.brass[h.side]), income: r(this.income(h.side) * 60), sparks: Math.floor(h.sparks), level: h.level, xp: Math.floor(h.xp), next: h.level >= MAX_LEVEL ? 0 : xpFor(h.level),
-      points: h.points, ranks: h.ranks, stats: h.stats, cores: h.cores, infuse: h.infuse, cd: { q: r(h.cd.q), e: r(h.cd.e), v: r(h.cd.v) }, respawn: h.dead ? Math.max(0.1, r(h.respawn)) : 0,
-      recall: r(Math.max(0, h.recall)), rate: this.rate(h), haste: this.haste(h), shop: this.inShop(h),
-      drops: this.drops.map((d) => [d.id, CORES.indexOf(d.core), r(d.x), r(d.z)]), camps: this.lairs.map((c) => [c.camp.id, c.units.length ? 1 : 0]), scores: this.heroes.map((o) => o.score),
+      points: h.points, ranks: h.ranks, items: h.items, talents: h.talents, cores: h.cores, infuse: h.infuse, cd: { q: r(h.cd.q), e: r(h.cd.e), v: r(h.cd.v) }, respawn: h.dead ? Math.max(0.1, r(h.respawn)) : 0,
+      recall: r(Math.max(0, h.recall)), rate: this.rate(h), haste: this.haste(h), cdr: this.wait(h), reach: 1 + h.mods.reach, jumps: this.jumps(h), dash: this.dashCd(h),
+      guard: h.stamina / GUARD.full, shop: this.shopAt(h), active: this.ready(h), rune: h.rune && { id: h.rune.id, t: r(Math.max(0, h.rune.t)) }, wings: r(this.wings[h.side]), dark: [r(this.dark[0]), r(this.dark[1])],
+      tram: [this.tram.at, r(Math.max(0, this.tram.t))], runes: this.runes.flatMap((id, i): [number, number][] => (id ? [[i, RUNE_IDS.indexOf(id)]] : [])),
+      drops: this.drops.map((d) => [d.id, CORES.indexOf(d.core), r(d.x), r(d.z)]), camps: this.lairs.map((c) => [c.camp.id, CAMP_IDS.indexOf(c.kind), c.units.length ? 0 : Math.max(1, Math.ceil(c.wait))]), scores: this.heroes.map((o) => o.score),
     };
   }
 
@@ -1245,7 +1646,7 @@ export class ArenaSim {
       time: this.time,
       heroes: this.heroes.map((h) => ({
         slot: h.id, x: h.x, y: h.y, z: h.z, vx: h.vx, vz: h.vz, yaw: h.yaw, pitch: h.pitch, hp: h.hp, max: h.max, shield: h.shield, level: h.level, core: h.infuse?.core ?? null,
-        flags: (h.flags & (HF.ground | HF.slide | HF.arm2)) | (h.dead ? HF.dead : 0) | (h.stunT > 0 ? HF.stun : 0) | (h.slowT > 0 ? HF.slow : 0) | (h.burnT > 0 ? HF.burn : 0) | (h.recall > 0 ? HF.recall : 0),
+        flags: (h.flags & (HF.ground | HF.slide | HF.wind | HF.gun)) | (h.guard ? HF.guard : 0) | (h.rune || h.hornT > 0 ? HF.buff : 0) | (this.wings[h.side] > 0 ? HF.wings : 0) | (h.dead ? HF.dead : 0) | (h.stunT > 0 ? HF.stun : 0) | (h.slowT > 0 ? HF.slow : 0) | (h.burnT > 0 ? HF.burn : 0) | (h.recall > 0 ? HF.recall : 0),
       })),
       units: this.units.slice(0, 250).map((u) => ({
         id: u.id, type: u.type, side: u.side, elite: u.elite, x: u.x, y: u.y, z: u.z, yaw: u.yaw, hp: u.hp / u.max, state: u.state,

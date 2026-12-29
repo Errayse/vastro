@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { clamp01, type V3 } from "../../game/core/util";
-import { BUILDINGS, CAMPS, CORE_INFO, CORES, TEAMS, type Side, type Team } from "../data";
+import { formatTime } from "../../game/core/util";
+import { BUILDINGS, CAMPS, CORE_INFO, CORES, isBoss, TEAMS, type CampId, type Side, type Team } from "../data";
+import { RUNE_INFO, type RuneId } from "../gear";
 import { CELL, cellOf, COLS, HALF_X, HALF_Z, ROWS, type ArenaMap } from "../map";
-import { WATER_Y, wayAt } from "../terrain";
+import { PLACES, TRAM_STOPS, WATER_Y, wayAt } from "../terrain";
 import type { LampSnap, WorkSnap } from "../protocol";
 
 const FONT = "'Golos Text', system-ui, sans-serif";
@@ -30,13 +32,18 @@ export interface MapView {
   team: Team;
   lamps: readonly LampSnap[];
   works: readonly WorkSnap[];
-  camps: readonly (readonly [number, number])[];
+  camps: readonly { id: number; kind: CampId; wait: number }[];
+  runes: readonly { x: number; z: number; id: RuneId }[];
+  tram: readonly [stop: number, t: number];
   drops: readonly { core: (typeof CORES)[number]; x: number; z: number }[];
   heroes: readonly Blip[];
   units: readonly { x: number; z: number; side: Side }[];
   pings: readonly { x: number; z: number; t: number }[];
   open: boolean;
 }
+
+/** Width of the column beside the open map, in rem; the interface draws it. */
+const SIDE = 25;
 
 /** What is drawn flat over the battle: health above heads and the map of territories. */
 export class Sheet {
@@ -155,10 +162,9 @@ export class Sheet {
     c.globalAlpha = this.openK;
     c.fillStyle = "rgba(8,12,26,.78)";
     c.fillRect(0, 0, window.innerWidth, window.innerHeight);
-    // The table of scores takes the lower part of the screen.
-    const room = window.innerHeight - 16.5 * rem;
-    const big = Math.min(window.innerWidth * 0.8, (room * COLS) / ROWS);
-    this.sheet(m, (window.innerWidth - big) / 2, 1.6 * rem, big, this.openK, true, rem);
+    // Scores, timers and signs stand to the right of the map.
+    const big = Math.min(window.innerWidth - SIDE * rem, ((window.innerHeight - 3 * rem) * COLS) / ROWS);
+    this.sheet(m, (window.innerWidth - (SIDE - 2) * rem - big) / 2, (window.innerHeight - (big * ROWS) / COLS) / 2, big, this.openK, true, rem);
     c.globalAlpha = 1;
   }
 
@@ -196,24 +202,85 @@ export class Sheet {
       c.fillText(text, x, y);
     };
 
-    for (const [id, alive] of m.camps) {
-      const camp = this.map.camps[id];
-      if (!camp || !alive) continue;
+    if (big) {
+      for (const q of PLACES) {
+        for (const turn of [1, -1]) {
+          const [x, y] = at(q.x * turn, q.z * turn);
+          c.save();
+          c.globalAlpha *= 0.85;
+          c.font = `${q.big ? 700 : 500} ${(q.big ? 0.95 : 0.8) * rem}px ${FONT}`;
+          c.lineWidth = 3;
+          c.strokeStyle = "rgba(8,12,28,.6)";
+          c.strokeText(q.name, x, y);
+          c.fillStyle = "#cfe0dc";
+          c.fillText(q.name, x, y);
+          c.restore();
+        }
+      }
+    }
+    for (const t of this.map.traders) {
+      const [x, y] = at(t.x, t.z);
+      if (!big && t.team !== null) continue;
+      const r = big ? 8 : 4;
+      c.beginPath();
+      c.arc(x, y, r, 0, 7);
+      c.fillStyle = "#ffd98a";
+      c.strokeStyle = INK;
+      c.lineWidth = 2;
+      c.fill();
+      c.stroke();
+      if (!big) continue;
+      c.fillStyle = "#3a2508";
+      c.font = `700 ${r * 1.35}px ${FONT}`;
+      c.fillText("Л", x, y + 1);
+      label(t.team === null ? "Лесной торговец" : "Лавка", x, y + r + 0.7 * rem, 0.8 * rem, "#ffe0a0");
+    }
+    const [stop, left] = m.tram;
+    TRAM_STOPS.forEach((q, i) => {
+      if (!big && stop !== i) return;
+      const [x, y] = at(q[0], q[1]);
+      const r = big ? 7 : 4;
+      c.fillStyle = stop === i ? "#ffd98a" : "#5c6b80";
+      c.strokeStyle = INK;
+      c.lineWidth = 2;
+      c.fillRect(x - r * 0.7, y - r, r * 1.4, r * 2);
+      c.strokeRect(x - r * 0.7, y - r, r * 1.4, r * 2);
+      if (big) label(stop === i ? `Трамвай, ещё ${formatTime(left)}` : "Остановка", x, y + r + 0.7 * rem, 0.78 * rem, stop === i ? "#ffe0a0" : "#aab4c6");
+    });
+    for (const q of m.camps) {
+      const camp = this.map.camps[q.id];
+      if (!camp || (q.wait > 0 && !big)) continue;
       const [x, y] = at(camp.x, camp.z);
-      const core = CAMPS[camp.kind].core;
-      const r = (big ? 6 : 3) * (camp.kind === "bell" ? 1.7 : 1);
-      c.fillStyle = core ? css(CORE_INFO[core].color) : camp.kind === "bell" ? "#ff7ad0" : "#9fe0c8";
+      const core = CAMPS[q.kind].core;
+      const boss = isBoss(q.kind);
+      const r = (big ? 6 : 3) * (boss ? 1.8 : 1);
+      // The boss of the centre shares its place with a lamp: the sign stands beside it.
+      const cy = y - (q.kind === "eclipse" ? (big ? 30 : 11) : 0);
+      c.globalAlpha = alpha * (q.wait > 0 ? 0.55 : 1);
+      c.fillStyle = core ? css(CORE_INFO[core].color) : boss ? "#ff7ad0" : "#9fe0c8";
       c.strokeStyle = INK;
       c.lineWidth = 2;
       c.beginPath();
-      c.moveTo(x, y - r);
-      c.lineTo(x + r, y);
-      c.lineTo(x, y + r);
-      c.lineTo(x - r, y);
+      c.moveTo(x, cy - r);
+      c.lineTo(x + r, cy);
+      c.lineTo(x, cy + r);
+      c.lineTo(x - r, cy);
       c.closePath();
       c.stroke();
       c.fill();
-      if (big) label(CAMPS[camp.kind].name, x, y + r + 0.75 * rem, 0.8 * rem, "#d5dae6");
+      if (big && (boss || (q.wait <= 0 && core))) label(q.wait > 0 ? `${CAMPS[q.kind].name} ${formatTime(q.wait)}` : CAMPS[q.kind].name, x, q.kind === "eclipse" ? cy - r - 0.6 * rem : cy + r + 0.7 * rem, (boss ? 0.95 : 0.75) * rem, boss ? "#ffc4ea" : "#d5dae6");
+      c.globalAlpha = alpha;
+    }
+    for (const q of m.runes) {
+      const [x, y] = at(q.x, q.z);
+      c.beginPath();
+      c.arc(x, y, big ? 7 : 4, 0, 7);
+      c.fillStyle = css(RUNE_INFO[q.id].color);
+      c.strokeStyle = "#fff";
+      c.lineWidth = 1.6;
+      c.fill();
+      c.stroke();
+      if (big) label(RUNE_INFO[q.id].name, x, y + 1.2 * rem, 0.85 * rem);
     }
     for (const q of m.works) {
       const p = this.map.middle(q.kind, q.at);

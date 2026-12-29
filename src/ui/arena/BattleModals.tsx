@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { CORE_INFO, STAT_COST, STAT_KEYS, STATS, TEAMS } from "@/arena/data";
+import { CORE_INFO, GUN_TIME, TEAMS } from "@/arena/data";
+import { buyProblem, deal, ITEM_IDS, ITEMS, RESALE, SELLERS, SLOTS, worth, type ItemId, type Seller } from "@/arena/gear";
 import type { ArenaUi } from "@/arena/store";
 import { formatTime } from "@/game/core/util";
 import type { Game } from "@/game/game";
-import { Lamps, tone } from "../art";
-import { Icon, Spark } from "../icons";
+import { Art, Gun, tone } from "../art";
+import { Spark } from "../icons";
 import { SettingsPanel } from "../Settings";
 import { Rules } from "./Battle";
 import { Table } from "./BattleHud";
@@ -22,25 +23,54 @@ export function BattleModals({ game, a }: { game: Game; a: ArenaUi }) {
   }
 }
 
+const GROUPS: Record<Seller, readonly [string, (id: ItemId) => boolean][]> = {
+  1: [["Простые вещи", (id) => !ITEMS[id].from], ["Сильные: собираются из двух простых", (id) => !!ITEMS[id].from]],
+  2: [["Редкости", (id) => !ITEMS[id].gun], [`Стволы: с ${GUN_TIME / 60}-й минуты, один на руки`, (id) => !!ITEMS[id].gun]],
+  3: [["Реликвии", () => true]],
+};
+
 function Shop({ game, a }: { game: Game; a: ArenaUi }) {
   const m = a.match;
+  const [tab, setTab] = useState<Seller>(m?.shop || 1);
   if (!m) return null;
   const close = () => game.arena.match?.closeModal();
   return (
-    <div className="modal modal-shop" role="dialog" aria-label="Лавка">
-      <header><h2>Лавка</h2><p>{m.shop ? "Улучшения остаются с тобой до конца матча" : "Покупать можно у главного маяка и у горна"}</p><span className="purse"><Spark />{m.sparks}</span></header>
-      <div className="wares">
-        {STAT_KEYS.map((k) => {
-          const n = m.stats[k];
-          const cost = STAT_COST[n];
-          return (
-            <button key={k} className="ware battle-ware" style={tone("#ffd28a")} disabled={!m.shop || cost === undefined || m.sparks < cost} onClick={() => game.arena.match?.buy(k)}>
-              <Icon name={STATS[k].icon} /><b>{STATS[k].name}</b><span>{STATS[k].desc}</span><Lamps n={n} max={STAT_COST.length} label={STATS[k].name} />
-              <em>{cost === undefined ? "Предел" : <><Spark />{cost}</>}</em>
-            </button>
-          );
-        })}
-      </div>
+    <div className="modal modal-shop battle-shop" role="dialog" aria-label="Торговцы">
+      <header>
+        <h2>{SELLERS[tab].name}</h2>
+        <div className="seg" role="tablist" aria-label="Торговцы">{([1, 2, 3] as const).map((n) => <button key={n} role="tab" aria-selected={tab === n} onClick={() => setTab(n)}>{SELLERS[n].name}{m.shop === n && " (рядом)"}</button>)}</div>
+        <span className="purse"><Spark />{m.sparks}</span>
+      </header>
+      <p className={m.shop === tab ? "muted" : "battle-far"}>{m.shop === tab ? "Вещи остаются с тобой до конца матча, их шесть" : `Здесь можно только посмотреть. ${SELLERS[tab].where}`}</p>
+      {GROUPS[tab].map(([title, fits]) => (
+        <section key={title}>
+          <h3>{title}</h3>
+          <div className="battle-goods">
+            {ITEM_IDS.filter((id) => ITEMS[id].seller === tab && fits(id)).map((id) => {
+              const d = ITEMS[id];
+              const why = buyProblem(id, m.items, m.sparks, m.shop, m.time);
+              return (
+                <button key={id} disabled={why !== null} title={why ?? ""} onClick={() => game.arena.match?.buy(id)}>
+                  {d.gun ? <Gun id={d.gun} /> : <Art id={d.art} />}
+                  <b>{d.name}</b><em><Spark />{deal(id, m.items).cost}</em>
+                  <span>{d.desc}</span>
+                  {d.from && <small>{d.from.map((q) => <i key={q} className={m.items.includes(q) ? "own" : ""}>{ITEMS[q].name}</i>)}</small>}
+                  {why && m.shop === tab && <u>{why}</u>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+      <section className="battle-own">
+        <h3>Твоя сумка</h3>
+        <ul>
+          {Array.from({ length: SLOTS }, (_, i) => {
+            const id = m.items[i];
+            return <li key={i}>{id ? <><Art id={ITEMS[id].art} /><b>{ITEMS[id].name}</b><button className="secondary" disabled={!m.shop} onClick={() => game.arena.match?.sell(i)}>Продать за {Math.round(worth(id) * RESALE)}</button></> : <span className="muted">Пусто</span>}</li>;
+          })}
+        </ul>
+      </section>
       {m.cores.length > 0 && (
         <section className="battle-infuse">
           <h3>Сердечники в оружие</h3>

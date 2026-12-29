@@ -1,6 +1,6 @@
 import { clamp, makeNoise, makeRng, type Rng, type V3 } from "../game/core/util";
-import { BASE_R, HOME, landHeight, LANE_LAMPS, PEAK_LAMPS, PITS, riverAt, SPOTS, TRADERS, wayAt } from "./terrain";
-import { BUILDINGS, type BuildingId, type CampId, type Side, type Team } from "./data";
+import { BASE_R, HOME, landHeight, LANE_LAMPS, PEAK_LAMPS, PITS, riverAt, SPOTS, TRADERS, TRAM_STOPS, wayAt } from "./terrain";
+import { BUILDINGS, isBoss, type BuildingId, type CampId, type Side, type Team } from "./data";
 
 /** The island is a grid of square cells; soldiers walk on it, and buildings stand on it. */
 export const CELL = 2;
@@ -50,7 +50,7 @@ export interface Rock {
   r: number;
   h: number;
 }
-interface Solid {
+export interface Solid {
   x: number;
   z: number;
   r: number;
@@ -118,7 +118,8 @@ export class ArenaMap {
     for (const [kind, x, z] of SPOTS) {
       this.camps.push({ id: this.camps.length, kind, x, z }, { id: this.camps.length + 1, kind, x: -x, z: -z });
     }
-    for (const p of PITS) this.camps.push({ id: this.camps.length, kind: "bell", x: p.x, z: p.z });
+    PITS.forEach((p, i) => this.camps.push({ id: this.camps.length, kind: i ? "queen" : "bell", x: p.x, z: p.z }));
+    this.camps.push({ id: this.camps.length, kind: "eclipse", x: 0, z: 0 });
     for (let c = 0; c < N; c++) {
       let best = Infinity;
       for (const l of this.lamps) {
@@ -133,6 +134,12 @@ export class ArenaMap {
     for (const r of this.rocks) {
       const y = this.height(r.x, r.z);
       this.stones.push({ x: r.x, z: r.z, r: r.r, y0: y - 3, y1: y + r.h });
+    }
+    for (const t of this.traders) {
+      const stall = { model: "", x: t.x - Math.sin(t.yaw) * STALL, z: t.z - Math.cos(t.yaw) * STALL, yaw: 0, s: 1, r: t.team === null ? 1.9 : 1.1, h: 2.2 };
+      const y = this.height(stall.x, stall.z);
+      this.stamp(stall);
+      this.stones.push({ x: stall.x, z: stall.z, r: stall.r, y0: y - 3, y1: y + stall.h });
     }
     for (const s of this.stones) this.index(s);
   }
@@ -166,7 +173,8 @@ export class ArenaMap {
       wayAt(x, z) > r + 0.6
       && riverAt(x, z) > 7 + r
       && this.lamps.every((l) => (l.x - x) ** 2 + (l.z - z) ** 2 > ((l.home === null ? 9 : BASE_R + 2) + r) ** 2)
-      && this.camps.every((c) => (c.x - x) ** 2 + (c.z - z) ** 2 > ((c.kind === "bell" ? 13 : 8) + r) ** 2)
+      && this.camps.every((c) => (c.x - x) ** 2 + (c.z - z) ** 2 > ((isBoss(c.kind) ? 13 : 8) + r) ** 2)
+      && TRAM_STOPS.every(([tx, tz]) => Math.hypot(tx - x, tz - z) > 9 + r)
       && [1, -1].every((k) => TRADERS.every(([tx, tz]) => Math.hypot(tx * k - x, tz * k - z) > 5 + r));
     const place = (model: string, x: number, z: number, s: number, yaw: number) => {
       const b = BULK[model];
@@ -275,11 +283,16 @@ export class ArenaMap {
 
   // --- walking of soldiers --------------------------------------------------
 
+  /** How many fields may still be laid anew this tick. */
+  budget = 99;
+
   /** Walking distance to a point from every cell, ten for a cell's width; -1 where there is no way. */
   field(x: number, z: number): Int32Array {
     const goal = cellOf(x, z);
     const old = this.fields.get(goal);
-    if (old?.v === this.version) return old.d;
+    // A few fields at a time: after a building goes up the rest are walked by the old ones for a moment.
+    if (old && (old.v === this.version || this.budget <= 0)) return old.d;
+    this.budget--;
     const d = old?.d ?? new Int32Array(N);
     d.fill(-1);
     // Dial's algorithm: steps cost at most 20, so a short ring of buckets is enough.
@@ -436,6 +449,7 @@ export class ArenaMap {
   private *around(x: number, z: number): Generator<Solid> {
     yield* this.buckets.get((Math.floor(x / 8) + 64) * 256 + Math.floor(z / 8) + 64) ?? [];
     yield* this.works.values();
+    yield* this.guests;
   }
 
   ground(x: number, z: number, y: number, step: number) {
@@ -533,6 +547,15 @@ export class ArenaMap {
     return h >>> 0;
   }
 
+  /** Traders who never move: the team that owns a home shop, or null for those in the woods. */
+  readonly traders: readonly { x: number; z: number; yaw: number; team: Team | null }[] = ([1, -1] as const).flatMap((k) => TRADERS.map(([x, z], i) => {
+    // Each looks where people come from: the home one at the lighthouse, the others at the nearest height.
+    const [tx, tz] = i ? PEAK_LAMPS[i - 1] : HOME;
+    return { x: x * k, z: z * k, yaw: Math.atan2((tx - x) * k, (tz - z) * k), team: i ? null : k > 0 ? (0 as const) : (1 as const) };
+  }));
+  /** Bodies that come and go without touching the grid, such as the tram. */
+  guests: Solid[] = [];
+
   /** The order of lamps on a road as a team meets them. */
   road(team: Team, lane: number) {
     const ids = [lampId(lane, 0), lampId(lane, 1), lampId(lane, 2)];
@@ -547,6 +570,8 @@ export const SHAPE: Record<BuildingId, { r: number; h: number }> = {
 const DI = [1, -1, 0, 0, 1, 1, -1, -1];
 const DJ = [0, 0, 1, -1, 1, -1, 1, -1];
 
+/** How far behind a trader his tent or table stands. */
+export const STALL = 2.6;
 
 export const enemyOf = (t: Team): Team => (t === 0 ? 1 : 0);
 export const isTeam = (s: Side): s is Team => s !== 2;

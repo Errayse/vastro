@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { ARMS, BUILDINGS, CORES, HEROES, isFormat, seatsOf, sizes, STAT_COST, xpFor, type Format } from "../src/arena/data";
-import { ArenaMap, enemyOf } from "../src/arena/map";
+import { ARMS, BUILDINGS, CORES, DARK_TIME, GUARD, GUN_TIME, GUNS, HEROES, isFormat, MAX_LEVEL, PARRY, seatsOf, sizes, xpFor, type Format } from "../src/arena/data";
+import { buyProblem, deal, ITEM_IDS, ITEMS, sumMods, TALENTS, TRAM, worth } from "../src/arena/gear";
+import { ArenaMap, cellOf, enemyOf } from "../src/arena/map";
 import {
   ARENA_VERSION, cleanName, decodeSnap, decodeState, encodeSnap, encodeState, HF, parseClient, parseHost, type ArenaSnap, type HostMsg, type Seat,
 } from "../src/arena/protocol";
 import { besieged, placeProblem } from "../src/arena/rules";
 import { ArenaHost, sameLand, shouldMove } from "../src/arena/session";
 import { ArenaSim, type Hero } from "../src/arena/sim";
+import { PITS, RUNES, TRADERS, TRAM_STOPS } from "../src/arena/terrain";
 import { CLASS_IDS } from "../src/game/data/classes";
 import { baseStats } from "../src/game/data/perks";
 import { Body } from "../src/game/player/body";
@@ -29,15 +31,25 @@ const run = (sim: ArenaSim, t: number) => {
 
 describe("the battlefield", () => {
   it("is the same for one seed and fair to both teams", () => {
-    for (const seed of [1, 99, 4242]) {
-      const map = new ArenaMap(seed);
-      expect(new ArenaMap(seed).sum()).toBe(map.sum());
-      expect(map.connected()).toBe(true);
-      for (const [x, z] of [[-40, 12], [-20, -33], [-61, 22], [-8, 5]]) expect(map.height(x, z)).toBeCloseTo(map.height(-x, -z), 4);
-      expect(map.rocks.every((r) => map.rocks.some((o) => Math.hypot(o.x + r.x, o.z + r.z) < 1e-6))).toBe(true);
-    }
+    const map = new ArenaMap(1);
+    expect(new ArenaMap(99).sum()).toBe(map.sum());
+    expect(map.connected()).toBe(true);
+    for (const [x, z] of [[-40, 12], [-84, -89], [-61, 22], [-8, 5]]) expect(map.height(x, z)).toBeCloseTo(map.height(-x, -z), 4);
+    expect(map.rocks.every((r) => map.rocks.some((o) => Math.hypot(o.x + r.x, o.z + r.z) < 1e-6))).toBe(true);
     expect(sameLand(5, new ArenaMap(5).sum())).not.toBeNull();
     expect(sameLand(5, 1)).toBeNull();
+  });
+
+  it("has real heights, and every trader, gift, stop and pit can be walked to", () => {
+    const map = new ArenaMap(1);
+    expect(map.height(-60, -91) - map.height(-60, 88)).toBeGreaterThan(15);
+    const from = map.field(-128, 0);
+    const spots = [...TRADERS, ...RUNES, ...TRAM_STOPS, ...PITS.map((p) => [p.x, p.z])];
+    for (const [x, z] of spots) for (const k of [1, -1]) {
+      // A trader's own tent is solid, so what counts is the ground right by the spot.
+      const near = [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]].map(([dx, dz]) => from[cellOf(x * k + dx, z * k + dz)]);
+      expect(Math.max(...near)).toBeGreaterThan(0);
+    }
   });
 
   it("lets nobody stand on the cliff around the island", () => {
@@ -60,7 +72,7 @@ describe("the battlefield", () => {
 
   it("stops rays at buildings and lets them pass when the building is the target", () => {
     const map = new ArenaMap(3);
-    const at = map.corner("tower", -60, 0);
+    const at = map.corner("tower", -120, 0);
     map.put(500, "tower", at);
     const m = map.middle("tower", at);
     const o = { x: m.x - 8, y: map.height(m.x - 8, m.z) + 1.6, z: m.z };
@@ -78,13 +90,13 @@ describe("rules of building", () => {
   const why = (x: number, z: number, works: Parameters<typeof placeProblem>[2] = [], team: 0 | 1 = 0) => placeProblem(map, owners, works, team, "tower", map.corner("tower", x, z), near(x, z));
 
   it("allows only the team's own land within reach", () => {
-    expect(why(-62, 0)).toBeNull();
-    expect(why(-40, 6)).toMatch(/своей земле/);
-    expect(why(-62, 0, [], 1)).toMatch(/своей земле/);
-    expect(placeProblem(map, owners, [], 0, "tower", map.corner("tower", -62, 0), { x: 0, z: 0 })).toMatch(/далеко/);
+    expect(why(-124, 8)).toBeNull();
+    expect(why(-72, 12)).toMatch(/своей земле/);
+    expect(why(-124, 8, [], 1)).toMatch(/своей земле/);
+    expect(placeProblem(map, owners, [], 0, "tower", map.corner("tower", -124, 8), { x: 0, z: 0 })).toMatch(/далеко/);
   });
   it("limits buildings at one lamp", () => {
-    expect(why(-62, 0, Array.from({ length: 5 }, () => ({ kind: "tower" as const, team: 0 as const, sector: 0 })))).toMatch(/Не больше/);
+    expect(why(-124, 8, Array.from({ length: 5 }, () => ({ kind: "tower" as const, team: 0 as const, sector: 0 })))).toMatch(/Не больше/);
   });
   it("opens a main lighthouse only through a neighbouring lamp", () => {
     expect(besieged(map, owners, 1)).toBe(false);
@@ -96,7 +108,7 @@ describe("rules of building", () => {
 
 describe("messages of the battle", () => {
   it("carries positions and the snapshot in binary", () => {
-    const s = { x: 12.34, y: -1.5, z: -80.01, vx: 6, vz: -3.5, yaw: 3.1, pitch: -0.4, flags: HF.ground | HF.arm2, epoch: 7 };
+    const s = { x: 12.34, y: -1.5, z: -80.01, vx: 6, vz: -3.5, yaw: 3.1, pitch: -0.4, flags: HF.ground | HF.guard | HF.gun, epoch: 7 };
     const back = decodeState(encodeState(s));
     for (const k of ["x", "y", "z", "vx", "vz", "yaw", "pitch"] as const) expect(back?.[k]).toBeCloseTo(s[k], 2);
     expect([back?.flags, back?.epoch]).toEqual([s.flags, 7]);
@@ -112,9 +124,9 @@ describe("messages of the battle", () => {
   });
 
   it("refuses broken and hostile messages", () => {
-    const ok = { k: "shot", arm: 0, e: [[1, 2, 3]], hits: [[5, 1, 0]], draw: 1 };
+    const ok = { k: "shot", e: [[1, 2, 3]], hits: [[5, 1, 0]], draw: 1 };
     expect(parseClient(JSON.stringify(ok))).toEqual(ok);
-    for (const bad of [{ ...ok, arm: 2 }, { ...ok, e: [[1, 2]] }, { ...ok, e: [[1, 2, 1e9]] }, { ...ok, hits: Array(40).fill([1, 1, 0]) }, { k: "build", kind: "beacon", at: 4 }, { k: "buy", stat: "gold" }, { k: "constructor" }, { k: "end" }, [], null]) {
+    for (const bad of [{ k: "swing", heavy: 2, hits: [] }, { k: "swing", heavy: 0, hits: Array(20).fill(1) }, { k: "sell", i: 9 }, { k: "talent", side: 2 }, { ...ok, e: [[1, 2]] }, { ...ok, e: [[1, 2, 1e9]] }, { ...ok, hits: Array(40).fill([1, 1, 0]) }, { k: "build", kind: "beacon", at: 4 }, { k: "buy", item: "gold" }, { k: "constructor" }, { k: "end" }, [], null]) {
       expect(parseClient(JSON.stringify(bad))).toBeNull();
     }
     expect(parseClient("{")).toBeNull();
@@ -127,7 +139,7 @@ describe("messages of the battle", () => {
   it("everything the host sends passes the guest's check", () => {
     const said: HostMsg[] = [];
     const sim = new ArenaSim(11, seats("2x2").map((s, i) => (i ? s : { ...s, who: "human" as const })), true, (m) => said.push(m));
-    run(sim, 200);
+    run(sim, 330);
     const kinds = new Set(said.map((m) => m.k));
     for (const k of ["place", "hud", "fx", "note"]) expect(kinds).toContain(k);
     const bad = said.find((m) => !parseHost(JSON.stringify(m)));
@@ -138,43 +150,92 @@ describe("messages of the battle", () => {
 describe("the match", () => {
   it("starts everybody from zero", () => {
     const { sim } = stage("5x5");
-    for (const h of sim.heroes) expect([h.level, h.sparks, h.stats.power, h.ranks.q, h.max]).toEqual([1, 100, 0, 0, HEROES[h.seat.cls].hp]);
+    for (const h of sim.heroes) expect([h.level, h.sparks, h.items.length, h.ranks.q, h.max]).toEqual([1, 120, 0, 0, HEROES[h.seat.cls].hp]);
   });
 
-  it("counts a shot only within range, sight and fire rate", () => {
-    const { sim, a, b } = stage();
-    const shoot = () => sim.shot(a, 0, [[0, 0, 0]], [[b.id, 1, 0]], 1);
-    stand(sim, a, -62, 0);
-    stand(sim, b, -54, 0);
-    const full = b.hp;
-    shoot();
-    expect(full - b.hp).toBeCloseTo(ARMS.revolver.dmg, 0);
-    for (let i = 0; i < 20; i++) shoot();
-    expect(full - b.hp).toBeLessThan(ARMS.revolver.dmg * 4);
-    run(sim, 2);
-    const left = b.hp;
-    stand(sim, b, 40, 0);
-    shoot();
-    expect(b.hp).toBe(left);
-    stand(sim, b, -54, 0);
-    sim.map.put(700, "barracks", sim.map.corner("barracks", -58, 0));
-    shoot();
-    expect(b.hp).toBe(left);
+  /** Two enemies face to face on the terrace before the first home. */
+  const duel = () => {
+    const o = stage();
+    stand(o.sim, o.a, -122, 0);
+    stand(o.sim, o.b, -119.5, 0);
+    o.a.yaw = Math.PI / 2;
+    o.b.yaw = -Math.PI / 2;
+    return { ...o, full: o.b.hp };
+  };
+
+  it("counts a swing only within reach, in front and at the pace of the blade", () => {
+    const { sim, a, b, full } = duel();
+    const hit = () => sim.swing(a, false, [b.id]);
+    hit();
+    expect(full - b.hp).toBeCloseTo(ARMS.match.dmg, 0);
+    for (let i = 0; i < 20; i++) hit();
+    expect(full - b.hp).toBeLessThan(ARMS.match.dmg * 2.2);
+    const miss = (f: () => void) => {
+      f();
+      a.swings = 1;
+      const was = b.hp;
+      hit();
+      expect(b.hp).toBe(was);
+    };
+    miss(() => stand(sim, b, -110, 0));
+    miss(() => {
+      stand(sim, b, -119.5, 0);
+      a.yaw = -Math.PI / 2;
+    });
+    // A strong blow cannot follow a quick one at once.
+    a.yaw = Math.PI / 2;
+    const was = b.hp;
+    sim.swing(a, true, [b.id]);
+    expect(b.hp).toBe(was);
+    a.swungAt = sim.time - 2;
+    sim.swing(a, true, [b.id]);
+    expect(was - b.hp).toBeCloseTo(ARMS.match.dmg * ARMS.match.heavy.mul, 0);
   });
 
-  it("lets a bolt land only once it has been fired", () => {
-    const { sim, a, b } = stage();
-    a.seat = { ...a.seat, cls: "stargazer" };
-    stand(sim, a, -62, 0);
-    stand(sim, b, -54, 0);
-    const full = b.hp;
-    sim.shot(a, 0, [], [[b.id, 1, 0]], 1);
+  it("holds blows on a raised blade, turns back the timely one and breaks when tired", () => {
+    const { sim, a, b, full } = duel();
+    sim.raise(b, true);
+    expect(b.guard).toBe(true);
+    sim.swing(a, false, [b.id]);
     expect(b.hp).toBe(full);
-    sim.shot(a, 0, [[0, 0, 0]], [], 1);
+    expect(a.stunT).toBeCloseTo(PARRY.stun, 5);
+    a.stunT = 0;
+    b.guardAt = sim.time - 1;
+    a.swings = 1;
+    sim.swing(a, false, [b.id]);
+    expect(full - b.hp).toBeCloseTo(ARMS.match.dmg * 1.05 * (1 - GUARD.cut), 0);
+    // From behind and against magic it does not help.
+    const was = b.hp;
+    b.yaw = Math.PI / 2;
+    sim.hurt(b, 50, a, "blade");
+    b.yaw = -Math.PI / 2;
+    sim.hurt(b, 50, a);
+    expect(was - b.hp).toBeCloseTo(100, 5);
+    b.stamina = 1;
+    sim.hurt(b, 50, a, "blade");
+    expect([b.guard, b.stunT > 0]).toEqual([false, true]);
+  });
+
+  it("sells guns late, one to a hero, and an arrow lands only once it has been fired", () => {
+    const { sim, a, b, full } = duel();
+    const [x, z] = TRADERS[1];
+    a.sparks = 5000;
+    expect(sim.shopAt(a)).toBe(0);
+    sim.shot(a, [[0, 0, 0]], [[b.id, 1, 0]], 1);
     expect(b.hp).toBe(full);
-    for (let i = 0; i < 6; i++) sim.shot(a, 0, [], [[b.id, 1, 0]], 1);
-    // One arrow goes through one target and hits the next.
-    expect(full - b.hp).toBeCloseTo(ARMS.bow.dmg * (ARMS.bow.pierce + 1), 0);
+    stand(sim, a, x, z);
+    expect(sim.shopAt(a)).toBe(2);
+    expect(sim.buy(a, "bow")).toMatch(/8-й минуте/);
+    sim.time = GUN_TIME;
+    expect(sim.buy(a, "bow")).toBeNull();
+    expect(sim.buy(a, "rail")).toMatch(/Второй ствол/);
+    stand(sim, a, -122, 0);
+    stand(sim, b, -112, 0);
+    sim.shot(a, [], [[b.id, 1, 0]], 1);
+    expect(b.hp).toBe(full);
+    sim.shot(a, [[0, 0, 0]], [], 1);
+    for (let i = 0; i < 6; i++) sim.shot(a, [], [[b.id, 1, 0]], 1);
+    expect(full - b.hp).toBeCloseTo(GUNS.bow.dmg * (GUNS.bow.pierce + 1), 0);
   });
 
   it("returns a hero who jumped too far, and lets a fallen one back", () => {
@@ -189,21 +250,21 @@ describe("the match", () => {
     // The old epoch no longer counts.
     sim.setState(0, { ...s, x: a.x + 0.5 });
     expect(a.x).toBe(s.x);
-    a.x = -91.5;
+    a.x = -178;
     a.stride = 0;
     sim.setState(0, { ...s, epoch: a.epoch, x: a.firm.x, z: a.firm.z });
     expect(a.x).toBe(a.firm.x);
-    a.x = -91.5;
+    a.x = -178;
     a.stride = 0;
-    sim.setState(0, { ...s, epoch: a.epoch, x: -60 });
+    sim.setState(0, { ...s, epoch: a.epoch, x: -90 });
     expect(sim.map.height(a.x, a.z)).toBeGreaterThan(-2);
   });
 
   it("builds, upgrades and takes cores for the price", () => {
     const { sim, a } = stage();
-    stand(sim, a, -62, 4);
+    stand(sim, a, -124, 6);
     sim.brass[0] = 200;
-    const at = sim.map.corner("tower", -60, 8);
+    const at = sim.map.corner("tower", -124, 12);
     expect(sim.build(a, "tower", at)).toBeNull();
     expect(sim.brass[0]).toBe(200 - BUILDINGS.tower.cost[0]);
     expect(sim.build(a, "tower", at)).not.toBeNull();
@@ -222,9 +283,11 @@ describe("the match", () => {
 
   it("sells upgrades for sparks and ranks for levels", () => {
     const { sim, a } = stage();
-    a.sparks = STAT_COST[0];
-    expect(sim.buy(a, "power")).toBeNull();
-    expect(sim.buy(a, "power")).toMatch(/искр/);
+    a.sparks = 270;
+    expect(sim.buy(a, "whet")).toBeNull();
+    expect(sim.buy(a, "wick")).toBeNull();
+    expect(sim.buy(a, "plate")).toMatch(/искр/);
+    expect(a.items).toEqual(["whet", "wick"]);
     expect(sim.rank(a, "v")).toBe(false);
     expect(sim.rank(a, "q")).toBe(true);
     expect(sim.rank(a, "q")).toBe(false);
@@ -232,7 +295,77 @@ describe("the match", () => {
     expect([a.level, a.points]).toEqual([2, 1]);
     stand(sim, a, 0, 0);
     a.sparks = 999;
-    expect(sim.buy(a, "power")).toMatch(/Лавка/);
+    expect(sim.buy(a, "oil")).toMatch(/Лавка/);
+  });
+
+  it("folds two simple things into a strong one and pays back a share", () => {
+    const { sim, a } = stage();
+    a.items = ["plate", "whet", "wick"];
+    expect(deal("ember", a.items)).toEqual({ cost: ITEMS.ember.cost, bag: ["plate", "ember"] });
+    expect(deal("ember", []).cost).toBe(worth("ember"));
+    a.sparks = ITEMS.ember.cost;
+    expect(sim.buy(a, "ember")).toBeNull();
+    expect([a.items, a.sparks]).toEqual([["plate", "ember"], 0]);
+    expect(a.mods.dmg).toBeCloseTo(ITEMS.ember.mods.dmg ?? 0);
+    a.items = ["plate", "plate", "plate", "plate", "plate", "plate"];
+    expect(buyProblem("oil", a.items, 999, 1, 0)).toMatch(/нет места/);
+    expect(sim.sell(a, 0)).toBeNull();
+    expect(a.sparks).toBeGreaterThan(0);
+    for (const id of ITEM_IDS) expect(ITEMS[id].from?.every((q) => ITEMS[q].seller === 1) ?? true).toBe(true);
+  });
+
+  it("opens a choice of two talents at four levels", () => {
+    const { sim, a } = stage();
+    expect(sim.learn(a, 0)).toBe(false);
+    sim.gain(a, 1e6, 0);
+    expect(a.level).toBe(MAX_LEVEL);
+    for (let i = 0; i < 4; i++) expect(sim.learn(a, 1)).toBe(true);
+    expect(sim.learn(a, 1)).toBe(false);
+    for (const c of CLASS_IDS) expect(TALENTS[c].flat()).toHaveLength(8);
+    expect(sumMods("gunner", [], [0, 0, 1, 0]).hp).toBe(400);
+  });
+
+  it("gives the team what its boss guarded", () => {
+    const { sim, a } = stage();
+    const beat = (kind: string) => {
+      const c = sim.lairs.find((q) => q.kind === kind);
+      if (!c) throw new Error(kind);
+      c.wait = 0;
+      run(sim, 0.1);
+      a.hp = a.max;
+      a.dead = false;
+      sim.hurt(c.units[0], 1e9, a);
+    };
+    beat("eclipse");
+    expect(sim.dark[1]).toBeCloseTo(DARK_TIME, 0);
+    beat("queen");
+    expect(sim.wings[0]).toBeGreaterThan(100);
+    expect(sim.jumps(a)).toBe(HEROES.gunner.jumps + 1);
+    beat("bell");
+    expect(sim.units.some((u) => u.type === "ringer" && u.side === 0)).toBe(true);
+  });
+
+  it("brings the tram and the gifts of the river in time", () => {
+    const { sim, a } = stage();
+    run(sim, TRAM.first + 1);
+    expect(sim.tram.at).toBe(0);
+    const [x, z] = TRAM_STOPS[0];
+    stand(sim, a, x, z);
+    expect(sim.shopAt(a)).toBe(3);
+    expect(sim.runes.every((q) => q !== null)).toBe(true);
+    stand(sim, a, RUNES[0][0], RUNES[0][1]);
+    a.dead = false;
+    run(sim, 0.1);
+    expect(sim.runes[0]).toBeNull();
+  });
+
+  it("lets the second candle burn once", () => {
+    const { sim, a, b } = stage();
+    a.items = ["candle"];
+    sim.hurt(a, 1e6, b);
+    expect([a.dead, a.hp]).toEqual([false, a.max / 2]);
+    sim.hurt(a, 1e6, b);
+    expect(a.dead).toBe(true);
   });
 
   it("captures only land next to its own", () => {
@@ -264,7 +397,7 @@ describe("the match", () => {
 
   it("strengthens a team that is short of players", () => {
     const { a, b } = stage("1x4");
-    expect(a.max).toBeGreaterThan(HEROES[a.seat.cls].hp * 1.8);
+    expect(a.max).toBeGreaterThan(HEROES[a.seat.cls].hp * 1.3);
     expect(b.max).toBe(HEROES[b.seat.cls].hp);
     expect(enemyOf(0)).toBe(1);
   });
@@ -354,6 +487,6 @@ describe("the room", () => {
     expect(shouldMove("AAAAA", room("BBBBB", 3))).toBe(true);
     expect(shouldMove("BBBBB", room("AAAAA", 1, true))).toBe(false);
     expect(isFormat("6x5")).toBe(false);
-    expect(ARENA_VERSION).toBe(1);
+    expect(ARENA_VERSION).toBe(2);
   });
 });

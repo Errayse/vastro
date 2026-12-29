@@ -1,5 +1,6 @@
 import type { LinkState } from "../net/types";
-import type { AbilityKey, ArmId, BUILDABLE, Core, Format, RankKey, StatKey, Team } from "./data";
+import type { AbilityKey, ArmId, BUILDABLE, CampId, Core, Format, GunId, RankKey, Team } from "./data";
+import type { ItemId, RuneId, Seller } from "./gear";
 import type { Room, Score, Seat } from "./protocol";
 
 export type ArenaScreen = "off" | "menu" | "search" | "room" | "match";
@@ -31,22 +32,40 @@ export interface MatchUi {
   brass: number;
   income: number;
   ranks: Record<RankKey, number>;
-  stats: Record<StatKey, number>;
+  items: ItemId[];
+  talents: (0 | 1)[];
+  /** The level of talents that waits for a choice, or -1. */
+  pick: number;
+  /** Strength left in the guard, from 0 to 1. */
+  guard: number;
+  guarding: boolean;
+  active: { id: ItemId; cd: number } | null;
+  rune: { id: RuneId; t: number } | null;
+  wings: number;
+  dark: [number, number];
+  tram: [stop: number, t: number];
+  camps: { id: number; kind: CampId; wait: number }[];
+  runes: number;
   cores: Core[];
   /** Which of the carried cores G and H use. */
   coreAt: number;
   infuse: { core: Core; n: number } | null;
   cd: Record<AbilityKey, number>;
   cdMax: Record<AbilityKey, number>;
-  arm: ArmId;
-  other: ArmId;
+  blade: ArmId;
+  gun: GunId | null;
+  /** The gun is in the hands. */
+  armed: boolean;
+  /** Last swing of the series, or -1. */
+  step: number;
+  charge: number;
   ammo: number;
   mag: number;
   reloading: number;
   respawn: number;
   recall: number;
   stunned: boolean;
-  shop: boolean;
+  shop: 0 | Seller;
   /** Health of both main lighthouses. */
   homes: [number, number];
   besieged: [boolean, boolean];

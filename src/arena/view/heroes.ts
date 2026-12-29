@@ -3,15 +3,20 @@ import { wrapAngle, type V3 } from "../../game/core/util";
 import type { ClassId } from "../../game/data/classes";
 import { WEAPONS } from "../../game/data/weapons";
 import { handOf, makeRig, play, weaponMesh, type Rig } from "../../game/render/actors";
-import { HEROES, type ArmId } from "../data";
+import { HEROES, type ArmId, type GunId } from "../data";
 import { HF, type HeroSnap } from "../protocol";
 
 interface Figure {
   cls: ClassId;
   rig: Rig;
   hand: THREE.Object3D | null;
-  guns: Map<ArmId, THREE.Mesh>;
-  fireT: number;
+  blade: THREE.Mesh;
+  /** The swing under way: time since it began, how long it takes, from which side. */
+  swingT: number;
+  swingDur: number;
+  swingSide: number;
+  swingBig: number;
+  guardK: number;
   flash: number;
   fallen: boolean;
   /** Seconds since the hero fell. */
@@ -34,30 +39,35 @@ export class Heroes {
     if (old) this.remove(slot);
     const rig = makeRig(`c_${cls}`, 1.7, 1, this.shadow);
     rig.root.rotation.order = "YXZ";
-    const f: Figure = { cls, rig, hand: handOf(rig), guns: new Map(), fireT: 0, flash: 0, fallen: false, downT: 9 };
-    for (const id of HEROES[cls].arms) {
-      const m = weaponMesh(id, false);
-      m.castShadow = this.shadow;
-      m.scale.setScalar(1.25);
-      f.guns.set(id, m);
-      this.group.add(m);
-    }
+    // The hilt is in the hand, so the blade turns around its end.
+    const id = HEROES[cls].arm;
+    const blade = weaponMesh(id, false);
+    const back = WEAPONS[id].length * 0.36;
+    blade.geometry.translate(0, 0, -back);
+    for (const c of blade.children) c.position.z -= back;
+    blade.castShadow = this.shadow;
+    blade.scale.setScalar(1.35);
+    this.group.add(blade);
+    const f: Figure = { cls, rig, hand: handOf(rig), blade, swingT: 9, swingDur: 0.3, swingSide: 1, swingBig: 0, guardK: 0, flash: 0, fallen: false, downT: 9 };
     this.group.add(rig.root);
     this.list.set(slot, f);
     return f;
   }
 
-  fired(slot: number) {
+  swung(slot: number, step: number, heavy: boolean, gap: number) {
     const f = this.list.get(slot);
-    if (f) f.fireT = 0.35;
+    if (!f) return;
+    f.swingT = 0;
+    f.swingDur = Math.min(0.5, gap * 0.9);
+    f.swingSide = step % 2 ? 1 : -1;
+    f.swingBig = heavy || step === 2 ? 1 : 0;
   }
   hurt(slot: number) {
     const f = this.list.get(slot);
     if (f) f.flash = 1;
   }
-  /** Where a hero's gun ends. */
-  muzzle(h: HeroSnap, cls: ClassId): V3 {
-    const arm = HEROES[cls].arms[h.flags & HF.arm2 ? 1 : 0];
+  /** Where a weapon in a hero's hands ends. */
+  muzzle(h: HeroSnap, arm: ArmId | GunId): V3 {
     const reach = 0.5 + WEAPONS[arm].length * 0.6;
     return { x: h.x + Math.sin(h.yaw) * reach - Math.cos(h.yaw) * 0.3, y: h.y + 1.35, z: h.z + Math.cos(h.yaw) * reach + Math.sin(h.yaw) * 0.3 };
   }
@@ -67,7 +77,8 @@ export class Heroes {
       const cls = clsOf(h.slot);
       const f = this.figure(h.slot, cls);
       const dead = (h.flags & HF.dead) > 0;
-      f.fireT -= dt;
+      f.swingT += dt;
+      f.guardK += ((h.flags & HF.guard ? 1 : 0) - f.guardK) * Math.min(1, dt * 16);
       f.flash = Math.max(0, f.flash - dt * 7);
       if (dead && !f.fallen) f.downT = 0;
       f.fallen = dead;
@@ -75,7 +86,7 @@ export class Heroes {
       const shown = dead ? f.downT < 3 : h.slot !== me;
       const { root } = f.rig;
       root.visible = shown;
-      for (const g of f.guns.values()) g.visible = false;
+      f.blade.visible = false;
       if (!shown) continue;
       root.position.set(h.x, h.y - Math.max(0, f.downT - 2) * (dead ? 1.5 : 0), h.z);
       root.rotation.set(h.flags & HF.slide ? -0.55 : 0, h.yaw, 0);
@@ -85,15 +96,24 @@ export class Heroes {
       if (dead || h.flags & HF.stun) play(f.rig, "down", { once: true });
       else if (!(h.flags & HF.ground) && !(h.flags & HF.slide)) play(f.rig, "jump", { once: true });
       else if (speed > 1.2) play(f.rig, "run", { speed: (back ? -1 : 1) * Math.min(1.7, speed / 6.5) });
-      else play(f.rig, f.fireT > 0 ? "shoot" : "idle");
+      else play(f.rig, f.swingT < f.swingDur || f.guardK > 0.5 || h.flags & HF.wind ? "shoot" : "idle");
       f.rig.mixer.update(dt);
-      const gun = f.guns.get(HEROES[cls].arms[h.flags & HF.arm2 ? 1 : 0]);
-      if (!gun || dead) continue;
-      gun.visible = true;
+      if (dead) continue;
+      const { blade } = f;
+      blade.visible = true;
+      // The whole body goes into the blow: it turns with the blade and leans in.
+      const t = Math.min(1, f.swingT / f.swingDur);
+      const cut = t >= 1 ? 0 : t < 0.45 ? 1 - (1 - t / 0.45) ** 2 : 1 - ((t - 0.45) / 0.55) ** 2;
+      const turn = t >= 1 ? 0 : f.swingSide * (1 - 2 * Math.min(1, t / 0.6));
+      const wind = h.flags & HF.wind ? 1 : 0;
+      root.rotation.y = h.yaw + turn * 0.5 * cut;
+      if (cut > 0) root.rotation.x = 0.16 * cut + 0.12 * f.swingBig * cut;
       if (f.hand) f.hand.getWorldPosition(this.at);
       else this.at.set(h.x - Math.cos(h.yaw) * 0.35, h.y + 1.2, h.z + Math.sin(h.yaw) * 0.35);
-      gun.position.set(this.at.x + Math.sin(h.yaw) * 0.18, this.at.y + 0.05, this.at.z + Math.cos(h.yaw) * 0.18);
-      gun.rotation.set(h.pitch, h.yaw + Math.PI, 0, "YXZ");
+      const g = f.guardK;
+      const away = 0.12 + 0.35 * cut;
+      blade.position.set(this.at.x + Math.sin(h.yaw) * away, this.at.y + 0.05 + 0.25 * g + 0.45 * wind, this.at.z + Math.cos(h.yaw) * away);
+      blade.rotation.set(h.pitch * cut + 0.9 * (1 - cut) * (1 - g) + wind * 0.9 - 0.5 * f.swingBig * cut, h.yaw + Math.PI + turn * 1.5 + g * 1.25, g * 0.5 - turn * 0.5, "YXZ");
     }
   }
 
@@ -101,16 +121,14 @@ export class Heroes {
     const f = this.list.get(slot);
     if (!f) return;
     this.list.delete(slot);
-    this.group.remove(f.rig.root, ...f.guns.values());
+    this.group.remove(f.rig.root, f.blade);
     f.rig.mixer.stopAllAction();
     f.rig.root.traverse((o) => {
       if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
       if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
     });
-    for (const g of f.guns.values()) {
-      g.geometry.dispose();
-      (g.material as THREE.Material).dispose();
-    }
+    f.blade.geometry.dispose();
+    (f.blade.material as THREE.Material).dispose();
   }
   dispose() {
     for (const k of [...this.list.keys()]) this.remove(k);

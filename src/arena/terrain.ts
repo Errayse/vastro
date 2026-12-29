@@ -99,6 +99,9 @@ export const RUNES: readonly Point[] = [[8, -40], [-8, 40]];
 /** Hidden traders stand off the paths of the woods; the first is at home. */
 export const TRADERS: readonly Node[] = [[-150, -13, 14], [-47, -57, 9.5], [-88, 47, 8]];
 
+/** Where the night tram stops, now on one bank, now on the other. */
+export const TRAM_STOPS: readonly Node[] = [[15, 17, 1.6], [-15, -17, 1.6]];
+
 export const SPOTS: readonly (readonly [CampId, number, number, number])[] = [
   ["pack", -101, -40, 10], ["pack", -101, 40, 8], ["shell", -38, -44, 8], ["wicks", -36, 42, 7], ["cluster", -70, -66, 17], ["cogs", -62, 62, 8],
 ];
@@ -149,6 +152,7 @@ export function landHeight(x: number, z: number, n: (x: number, z: number, f: nu
   for (const [a, b] of turned) {
     for (const f of FLOORS) h += (f.h - h) * smoothstep(f.r + f.soft, f.r, Math.hypot(a - f.p[0], b - f.p[1]));
     for (const [, sx, sz, sh] of SPOTS) h += (sh - h) * smoothstep(12, 7.5, Math.hypot(a - sx, b - sz));
+    for (const [tx, tz, th] of TRAM_STOPS.slice(0, 1)) h += (th - h) * smoothstep(9, 5.5, Math.hypot(a - tx, b - tz));
     for (const [tx, tz, th] of TRADERS) h += (th - h) * smoothstep(8, 4, Math.hypot(a - tx, b - tz));
   }
   for (const p of PITS) {
@@ -171,3 +175,9 @@ export function wayAt(x: number, z: number) {
   for (const r of [...PATHS, ...LANES]) best = Math.min(best, along(x, z, r.p).d - r.w, along(-x, -z, r.p).d - r.w);
   return best;
 }
+
+/** Names of the land for the big map; the enemy half carries its own. */
+export const PLACES: readonly { name: string; x: number; z: number; big?: boolean }[] = [
+  { name: "Снежный перевал", x: -64, z: -101, big: true }, { name: "Сырое ущелье", x: -66, z: 99, big: true }, { name: "Террасы", x: -96, z: 11 },
+  { name: "Верхний лес", x: -84, z: -52 }, { name: "Нижний лес", x: -118, z: 37 }, { name: "Старая высота", x: -58, z: -33 }, { name: "Ветреная высота", x: -58, z: 31 },
+];

@@ -6,8 +6,9 @@ import type { Quality } from "../../game/render/env";
 import { shared, stylize } from "../../game/render/materials";
 import { Sky } from "../../game/render/sky";
 import { CORE_INFO, LAMP_R, TEAMS, type Core, type Team } from "../data";
-import { CELL, COLS, HALF_X, HALF_Z, ROWS, type ArenaMap } from "../map";
-import { RIVER, riverAt, WATER_Y, wayAt } from "../terrain";
+import { makeRig, play, type Rig } from "../../game/render/actors";
+import { CELL, COLS, HALF_X, HALF_Z, ROWS, STALL, type ArenaMap } from "../map";
+import { RIVER, riverAt, TRAM_STOPS, WATER_Y, wayAt } from "../terrain";
 import type { LampSnap, WorkSnap } from "../protocol";
 
 /** The mode's own weather: the gardens at deep dusk, with clearer air for long sights. */
@@ -73,6 +74,9 @@ export class ArenaLand {
   private readonly ghostMat: THREE.MeshBasicMaterial;
   private readonly tile: THREE.Mesh;
   private ghostKind = "";
+  private readonly people: Rig[] = [];
+  /** Where the tram is drawn and how far it has come. */
+  private readonly tram = { at: -1, k: 0 };
   private time = 0;
   private readonly M = new THREE.Matrix4();
   private readonly Q = new THREE.Quaternion();
@@ -394,7 +398,7 @@ export class ArenaLand {
     this.ghostMat.color.set(ok ? 0x5dffb0 : 0xff4a5e);
   }
 
-  update(cam: THREE.Vector3, feet: { x: number; y: number; z: number }, dt: number, works: readonly WorkSnap[], lamps: readonly LampSnap[], drops: readonly { core: Core; x: number; z: number }[], stands: readonly { x: number; y: number; z: number; r: number; color: number }[]) {
+  update(cam: THREE.Vector3, feet: { x: number; y: number; z: number }, dt: number, works: readonly WorkSnap[], lamps: readonly LampSnap[], drops: readonly { core: Core; x: number; z: number }[], stands: readonly { x: number; y: number; z: number; r: number; color: number }[], runes: readonly { x: number; z: number; color: number }[] = [], stop = -1, dark: readonly [number, number] = [0, 0]) {
     this.time += dt;
     const t = this.time;
     this.sky.update(cam, dt);
@@ -418,11 +422,12 @@ export class ArenaLand {
       for (const [model, dy, s, dx = 0, dz = 0] of PARTS[w.kind]) {
         this.put(this.piece(model), m.x + dx * cs + dz * sn, y + dy * up * size - 0.05, m.z - dx * sn + dz * cs, s * size, s * size * up, yaw);
       }
-      const c = this.C.set(TEAMS[w.team].color).multiplyScalar(1.35);
+      const out = w.kind === "tower" && dark[w.team] > 0;
+      const c = this.C.set(TEAMS[w.team].color).multiplyScalar(out ? 0.12 : 1.35);
       const low = w.hp < 0.35 ? 0.65 + 0.35 * Math.sin(t * 9) : 1;
       for (let i = 0; i < (w.kind === "beacon" ? 3 : w.level); i++) this.put(this.bands, m.x, y + 0.5 + i * 0.55, m.z, BAND[w.kind] * size, 1, 0, c.clone().multiplyScalar(low));
       const top = y + TALL[w.kind] * up * size;
-      if (w.kind !== "beacon") this.orb(m.x, top + 0.7 + Math.sin(t * 2 + w.id) * 0.12, m.z, 0.26, TEAMS[w.team].color);
+      if (w.kind !== "beacon" && !out) this.orb(m.x, top + 0.7 + Math.sin(t * 2 + w.id) * 0.12, m.z, 0.26, TEAMS[w.team].color);
       if (w.core) for (let i = 0; i < 3; i++) this.orb(m.x + Math.cos(t * 1.6 + i * 2.09) * 1.5, top - 0.8, m.z + Math.sin(t * 1.6 + i * 2.09) * 1.5, 0.17, CORE_INFO[w.core].color, 2);
     }
     for (const id of this.shown.keys()) if (!works.some((w) => w.id === id)) this.shown.delete(id);
@@ -449,11 +454,78 @@ export class ArenaLand {
       this.orb(d.x, y + 1.1 + Math.sin(t * 2.6 + d.x) * 0.15, d.z, 0.34, CORE_INFO[d.core].color, 2.2);
       this.put(this.rings, d.x, y + 0.12, d.z, 0.9 + 0.2 * Math.sin(t * 3), 1, 0, this.C.set(CORE_INFO[d.core].color));
     }
+    for (const q of runes) {
+      const y = this.map.height(q.x, q.z) + 1.7 + Math.sin(t * 2) * 0.2;
+      this.orb(q.x, y, q.z, 0.75, q.color, 2);
+      for (let i = 0; i < 5; i++) this.orb(q.x + Math.cos(t * 2 + i * 1.257) * 1.7, y + Math.sin(t * 3 + i) * 0.4, q.z + Math.sin(t * 2 + i * 1.257) * 1.7, 0.18, q.color, 2);
+      this.put(this.rings, q.x, y - 1.55, q.z, 2.2 + 0.2 * Math.sin(t * 3), 1, 0, this.C.set(q.color));
+    }
+    this.traders(feet, dt);
+    this.nightTram(stop, dt);
     for (const s of stands) this.put(this.rings, s.x, s.y + 0.1, s.z, s.r, 1, 0, this.C.set(s.color));
     for (const b of [...this.parts.values(), this.bands, this.orbs, this.rings]) b.end();
   }
 
+  /** Traders with their tents and tables; only those who can be seen move. */
+  private traders(feet: { x: number; z: number }, dt: number) {
+    this.map.traders.forEach((q, i) => {
+      const y = this.map.height(q.x, q.z);
+      let rig = this.people[i];
+      if (!rig) {
+        rig = makeRig(q.team === null ? "vera" : "keeper", 1.8, 1, this.q.shadow > 0);
+        rig.root.position.set(q.x, y, q.z);
+        rig.root.rotation.y = q.yaw;
+        this.people[i] = rig;
+        this.group.add(rig.root);
+        play(rig, "idle");
+      }
+      rig.root.visible = Math.hypot(q.x - feet.x, q.z - feet.z) < 90;
+      if (rig.root.visible) rig.mixer.update(dt);
+      const sn = Math.sin(q.yaw);
+      const cs = Math.cos(q.yaw);
+      const thing = (model: string, side: number, back: number, s: number, turn = 0) => {
+        const x = q.x - sn * back + cs * side;
+        const z = q.z - cs * back - sn * side;
+        this.put(this.piece(model), x, this.map.height(x, z) - 0.03, z, s, s, q.yaw + turn);
+      };
+      thing(q.team === null ? "camp_tent" : "camp_table", 0, STALL, 1);
+      thing("camp_crates", q.team === null ? 2.6 : 2, STALL - 0.6, 0.9, 0.5);
+      thing("lamp", -1.9, 0.6, 0.55);
+      const lx = q.x - sn * 0.6 - cs * 1.9;
+      const lz = q.z - cs * 0.6 + sn * 1.9;
+      this.orb(lx, this.map.height(lx, lz) + 2.5, lz, 0.2, 0xffc46a, 2);
+      this.put(this.rings, q.x, y + 0.1, q.z, 1.5, 1, 0, this.C.set(0xffc46a));
+    });
+  }
+
+  /** It slides in along the river out of the dark and leaves the same way. */
+  private nightTram(stop: number, dt: number) {
+    const m = this.tram;
+    if (stop >= 0) m.at = stop;
+    m.k = damp(m.k, stop >= 0 ? 1 : 0, stop >= 0 ? 1.5 : 1, dt);
+    if (m.at < 0 || m.k < 0.01) {
+      this.map.guests = [];
+      return;
+    }
+    const [x, z] = TRAM_STOPS[m.at];
+    const from = m.at === 0 ? 1 : -1;
+    const y = this.map.height(x, z);
+    const far = (1 - m.k) * 46;
+    this.put(this.piece("tram"), x, y + far * 0.35 + 0.1, z + from * far, 0.85, 0.85, 0);
+    for (let i = 0; i < 6; i++) this.orb(x + (i % 2 ? 2.6 : -2.6), y + 0.9 + far * 0.35, z + from * far + (Math.floor(i / 2) - 1) * 3.4, 0.16, 0xffc46a, 2.2);
+    if (stop >= 0) this.put(this.rings, x, y + 0.14, z, 8.6, 1, 0, this.C.set(0xffc46a));
+    this.map.guests = m.k > 0.9 ? [-3, 0, 3].map((d) => ({ x, z: z + d, r: 2.1, y0: y - 1, y1: y + 5.4 })) : [];
+  }
+
   dispose() {
+    this.map.guests = [];
+    for (const p of this.people) {
+      p.mixer.stopAllAction();
+      p.root.traverse((o) => {
+        if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
+        if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
+      });
+    }
     this.scene.remove(this.group);
     this.sky.dispose();
     this.sun.dispose();
