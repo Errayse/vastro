@@ -1,8 +1,12 @@
+import { soundLayout, type Layout } from "./binds";
 import { CLASS_IDS, CLASSES, isClass, type ClassId, type Kit } from "./classes";
 import type { CharmId, FitId, GunGear, SkinId } from "./gear";
 import type { SpellId } from "./spells";
 import { pointsAt, rooted, settleOld, type Upgrades } from "./tree";
 import type { WeaponId } from "./weapons";
+
+export const AIMS = { cream: "#fff6e2", mint: "#5dffb0", sky: "#5fd8ff", rose: "#ff6fb5", sun: "#ffe14a" } as const;
+export type AimColor = keyof typeof AIMS;
 
 export interface Settings {
   sensitivity: number;
@@ -17,6 +21,15 @@ export interface Settings {
   autoQuality: boolean;
   shake: number;
   invertY: boolean;
+  /** Keys that the player has moved. */
+  keys: Layout;
+  aim: AimColor;
+  /** Size of the crosshair, 1 is the standard one. */
+  aimSize: number;
+  /** Damage numbers over enemies. */
+  numbers: boolean;
+  /** Size of everything on the screen during a run. */
+  hud: number;
 }
 
 export interface Profile {
@@ -68,7 +81,7 @@ export const defaultProfile = (): Profile => ({
   v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, passives: {}, refund: 0, weapons: [], spells: ["fire", "frost"],
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
-  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
+  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false, keys: {}, aim: "cream", aimSize: 1, numbers: true, hud: 1 },
   heard: [], letters: [], talks: [], last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
 });
 
@@ -118,7 +131,7 @@ export function loadProfile(): Profile {
       upgrades: old.upgrades, embers: (Number(p.embers) || 0) + old.embers, refund: (Number(p.refund) || 0) + old.embers,
       kits: p.kits ?? inherited(cls, loadout),
       stats: { ...base.stats, ...p.stats },
-      settings: { ...base.settings, ...p.settings },
+      settings: { ...base.settings, ...p.settings, keys: soundLayout(p.settings?.keys), aim: p.settings?.aim && Object.hasOwn(AIMS, p.settings.aim) ? p.settings.aim : base.settings.aim },
     };
   } catch {
     return base;

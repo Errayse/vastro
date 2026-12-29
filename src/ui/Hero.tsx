@@ -1,3 +1,4 @@
+import { label } from "@/game/data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "@/game/data/classes";
 import { kitOf } from "@/game/data/meta";
 import { SPELLS } from "@/game/data/spells";
@@ -37,7 +38,7 @@ export function HeroPicker({ game, action }: { game: Game; action: React.ReactNo
         </dl>
         <div className="knack">
           <Art id={c.id} />
-          <div><b>{c.skill.name}<kbd>V</kbd></b><span>{c.skill.desc}. Раз в {c.skill.cd} с</span></div>
+          <div><b>{c.skill.name}<kbd>{label(game.profile.settings.keys, "skill")}</kbd></b><span>{c.skill.desc}. Раз в {c.skill.cd} с</span></div>
         </div>
         <div className="knack">
           <Art id={`pass_${c.id}`} />

@@ -63,6 +63,9 @@ export class Overlay {
   private h = 0;
   private dpr = 1;
   spread = 0;
+  /** The player's taste, from the settings. */
+  aim = { color: "#fff6e2", size: 1 };
+  showNumbers = true;
   private rem = 16;
   private openK = 0;
 
@@ -82,6 +85,7 @@ export class Overlay {
   }
 
   number(p: V3, dmg: number, crit: boolean, color: string, key: number) {
+    if (!this.showNumbers) return;
     // Rapid hits on one target merge, otherwise an SMG buries the screen in digits.
     const old = this.nums.find((n) => n.key === key && n.t < 0.22 && n.crit === crit && key >= 0);
     if (old) {
@@ -317,7 +321,9 @@ export class Overlay {
   private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean }) {
     const c = this.ctx;
     this.spread += (o.spread - this.spread) * (1 - Math.exp(-18 * dt));
-    const g = 5 + this.spread * 420;
+    const { color: ink, size } = this.aim;
+    const g = 5 * size + this.spread * 420;
+    const len = 6 * size;
     c.lineCap = "round";
     const lines = (color: string, w: number) => {
       c.strokeStyle = color;
@@ -325,15 +331,15 @@ export class Overlay {
       c.beginPath();
       for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         c.moveTo(cx + x * g, cy + y * g);
-        c.lineTo(cx + x * (g + 6), cy + y * (g + 6));
+        c.lineTo(cx + x * (g + len), cy + y * (g + len));
       }
       c.stroke();
     };
-    lines("rgba(6,18,30,.65)", 4.5);
-    lines("#fff6e2", 2);
-    c.fillStyle = "#fff6e2";
+    lines("rgba(6,18,30,.65)", 2.5 + 2 * size);
+    lines(ink, 2 * size);
+    c.fillStyle = ink;
     c.beginPath();
-    c.arc(cx, cy, 1.5, 0, 7);
+    c.arc(cx, cy, 1.5 * size, 0, 7);
     c.fill();
     if (o.hookReady && o.hookAim) {
       c.strokeStyle = "rgba(120,240,220,.85)";

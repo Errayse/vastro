@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
 import { isNative, ownsWeapon, type Profile } from "@/game/data/meta";
@@ -42,7 +43,7 @@ function Side({ game, title, lead, wide, purses, children }: { game: Game; title
     <div className={`modal modal-side ${wide ? "modal-wide" : ""}`}>
       <header><div><h2>{title}</h2><p>{lead}</p></div><div className="purses">{purses}</div></header>
       {children}
-      <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>F</kbd> Готово</button></div>
+      <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "use")}</kbd> Готово</button></div>
     </div>
   );
 }

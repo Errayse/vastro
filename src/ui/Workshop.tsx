@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { isNative, kitOf, masteryLevel, ownsSpell, ownsWeapon, PLAYER_COLORS } from "@/game/data/meta";
 import { SPELL_IDS, SPELLS, type SpellId } from "@/game/data/spells";
@@ -100,7 +101,7 @@ function Gear({ game }: { game: Game }) {
         ))}
         {([0, 1] as const).map((i) => (
           <button key={`s${i}`} className="slot slot-spell" aria-pressed={!guns && slot.i === i} style={tone(ELEMENT_COLOR[SPELLS[kit.s[i]].element])} onClick={() => { setSlot({ kind: "s", i }); setSeen(null); }}>
-            <Art id={kit.s[i]} /><span><small>Заклинание <kbd>{i ? "E" : "Q"}</kbd></small><b>{SPELLS[kit.s[i]].name}</b></span>
+            <Art id={kit.s[i]} /><span><small>Заклинание <kbd>{label(game.profile.settings.keys, i ? "spell2" : "spell1")}</kbd></small><b>{SPELLS[kit.s[i]].name}</b></span>
           </button>
         ))}
       </div>

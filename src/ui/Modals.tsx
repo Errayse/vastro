@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BINDS, label, standsFor, walkKeys } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { RARITIES, RARITY } from "@/game/data/perks";
 import { LETTERS } from "@/game/data/story";
@@ -57,8 +58,8 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
         })}
       </div>
       <div className="actions">
-        <button className="secondary" disabled={c.rerolls <= 0} onClick={() => game.reroll()}><kbd>R</kbd> Перебросить, осталось {c.rerolls}</button>
-        <button className="secondary" onClick={() => game.resume()}><kbd>Tab</kbd> Позже{c.left > 1 ? `, в очереди ${c.left}` : ""}</button>
+        <button className="secondary" disabled={c.rerolls <= 0} onClick={() => game.reroll()}><kbd>{label(game.profile.settings.keys, "reload")}</kbd> Перебросить, осталось {c.rerolls}</button>
+        <button className="secondary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "perks")}</kbd> Позже{c.left > 1 ? `, в очереди ${c.left}` : ""}</button>
       </div>
       <BuildRow s={s} />
     </div>
@@ -91,7 +92,7 @@ function Trophies({ game, s }: { game: Game; s: UiState }) {
       </div>
       <div className="actions">
         <button className="secondary" onClick={() => game.skipArms()}>Оставить своё, взять 60 искр</button>
-        <button className="secondary" onClick={() => game.resume()}><kbd>Tab</kbd> Позже</button>
+        <button className="secondary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "perks")}</kbd> Позже</button>
       </div>
     </div>
   );
@@ -103,7 +104,7 @@ function LetterSheet({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className="modal modal-letter">
       <article className="letter"><h2>{l.title}</h2><p>{l.text}</p></article>
-      <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>F</kbd> Убрать в карман</button></div>
+      <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "use")}</kbd> Убрать в карман</button></div>
       <p className="muted">Найдено писем: {game.profile.letters.length} из {LETTERS.length}. Перечитать можно в меню, раздел «История».</p>
     </div>
   );
@@ -147,10 +148,12 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
   );
 }
 
-const KEYS: [string, string][] = [
-  ["WASD", "Бег"], ["Пробел", "Прыжок, дважды в воздухе"], ["Shift", "Рывок"], ["C", "Подкат"], ["ЛКМ", "Огонь"], ["ПКМ", "Гарпун"],
-  ["Q, E", "Заклинания"], ["V", "Способность класса, ещё нажатие колеса мыши"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"], ["M", "Карта острова"],
-];
+/** The usual keys in the order a new player needs them; changing them is one tab away. */
+function Keys({ game }: { game: Game }) {
+  const l = game.profile.settings.keys;
+  const rows: [string, string][] = [[walkKeys(l), "Бег"], ...BINDS.slice(4).map((b): [string, string] => [label(l, b.id), b.name]), ...(standsFor(l, "Mouse1") === "Mouse1" ? [["СКМ", "Тоже способность героя"] as [string, string]] : []), ["Колесо", "Сменить оружие"]];
+  return <dl className="plate keys">{rows.map(([k, v]) => <div key={v + k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>;
+}
 
 function Pause({ game, s }: { game: Game; s: UiState }) {
   const [tab, setTab] = useState<"keys" | "settings">("keys");
@@ -163,12 +166,12 @@ function Pause({ game, s }: { game: Game; s: UiState }) {
         <h2>{co ? "Меню" : "Пауза"}</h2>
         {co && <p className="muted">Отряд продолжает бой. Код: {s.lobby?.code}</p>}
         <button className="primary" onClick={() => game.resume()}>Продолжить</button>
-        <button className="secondary" onClick={() => setTab(tab === "keys" ? "settings" : "keys")}>{tab === "keys" ? "Настройки" : "Управление"}</button>
+        <button className="secondary" onClick={() => setTab(tab === "keys" ? "settings" : "keys")}>{tab === "keys" ? "Настройки" : "Список клавиш"}</button>
         <button className="secondary" onClick={() => (sure ? game.toMenu() : setSure(true))}>{sure ? "Точно сойти? Угли останутся" : "Сойти с рейса"}</button>
         {mates.length > 0 && <ul className="mates" aria-label="Отряд">{mates.map((p) => <li key={p.slot}><b>{p.name}</b><Kick game={game} slot={p.slot} name={p.name} /></li>)}</ul>}
         <BuildRow s={s} />
       </div>
-      {tab === "keys" ? <dl className="plate keys">{KEYS.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl> : <div className="plate"><SettingsPanel game={game} /></div>}
+      {tab === "keys" ? <Keys game={game} /> : <div className="plate"><SettingsPanel game={game} /></div>}
     </div>
   );
 }

@@ -1,41 +1,137 @@
-import type { Settings } from "@/game/data/meta";
-import { useEffect, useState } from "react";
+import { BINDS, canBind, keyOf, label, rebind, type Bind } from "@/game/data/binds";
+import { AIMS, type AimColor, type Settings } from "@/game/data/meta";
+import { useEffect, useRef, useState } from "react";
 import type { Game } from "@/game/game";
 import { pc } from "@/lib/platform";
+import { tone } from "./art";
 
-type NumKey = "sensitivity" | "fov" | "master" | "music" | "sfx" | "voice" | "shake";
+type NumKey = "sensitivity" | "fov" | "master" | "music" | "sfx" | "voice" | "shake" | "aimSize" | "hud";
+interface Slider { k: NumKey; name: string; min: number; max: number; step: number; show: (v: number) => string }
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-const SLIDERS: { k: NumKey; name: string; min: number; max: number; step: number; show: (v: number) => string }[] = [
-  { k: "sensitivity", name: "Чувствительность мыши", min: 0.2, max: 3, step: 0.05, show: (v) => v.toFixed(2).replace(".", ",") },
+const loud = (k: NumKey, name: string): Slider => ({ k, name, min: 0, max: 1, step: 0.05, show: pct });
+const MOUSE: Slider = { k: "sensitivity", name: "Чувствительность мыши", min: 0.2, max: 3, step: 0.05, show: (v) => v.toFixed(2).replace(".", ",") };
+const LOOK: Slider[] = [
   { k: "fov", name: "Угол обзора", min: 75, max: 115, step: 1, show: (v) => `${v}°` },
-  { k: "master", name: "Общая громкость", min: 0, max: 1, step: 0.05, show: pct },
-  { k: "music", name: "Музыка", min: 0, max: 1, step: 0.05, show: pct },
-  { k: "sfx", name: "Звуки", min: 0, max: 1, step: 0.05, show: pct },
-  { k: "voice", name: "Голоса", min: 0, max: 1, step: 0.05, show: pct },
   { k: "shake", name: "Тряска камеры", min: 0, max: 1.5, step: 0.1, show: pct },
+  { k: "hud", name: "Интерфейс в рейсе", min: 0.8, max: 1.2, step: 0.05, show: pct },
+  { k: "aimSize", name: "Размер прицела", min: 0.6, max: 2, step: 0.1, show: pct },
 ];
+const SOUND: Slider[] = [loud("master", "Общая громкость"), loud("music", "Музыка"), loud("sfx", "Звуки"), loud("voice", "Голоса")];
+const INKS: Record<AimColor, string> = { cream: "Кремовый", mint: "Мятный", sky: "Голубой", rose: "Розовый", sun: "Жёлтый" };
 const QUALITY: { id: Settings["quality"]; name: string }[] = [{ id: "low", name: "Низкая" }, { id: "medium", name: "Средняя" }, { id: "high", name: "Высокая" }];
 
+type Part = "keys" | "look" | "sound";
+const PARTS: { id: Part; name: string }[] = [{ id: "keys", name: "Управление" }, { id: "look", name: "Экран" }, { id: "sound", name: "Звук" }];
+
 export function SettingsPanel({ game }: { game: Game }) {
+  const [part, setPart] = useState<Part>("keys");
   const v = game.profile.settings;
+  const slider = (s: Slider) => (
+    <label key={s.k}>
+      <span>{s.name}</span>
+      <input type="range" min={s.min} max={s.max} step={s.step} value={v[s.k]} onChange={(e) => game.setSettings({ [s.k]: Number(e.target.value) })} />
+      <output>{s.show(v[s.k])}</output>
+    </label>
+  );
   return (
-    <div className="settings">
-      {SLIDERS.map((s) => (
-        <label key={s.k}>
-          <span>{s.name}</span>
-          <input type="range" min={s.min} max={s.max} step={s.step} value={v[s.k]} onChange={(e) => game.setSettings({ [s.k]: Number(e.target.value) })} />
-          <output>{s.show(v[s.k])}</output>
-        </label>
-      ))}
-      <div className="row">
-        <span>Графика</span>
-        <div className="seg" role="radiogroup" aria-label="Графика">
-          {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={v.quality === q.id} onClick={() => game.setSettings({ quality: q.id, autoQuality: false })}>{q.name}</button>)}
-        </div>
+    <div className="settings-box">
+      <div className="seg" role="tablist" aria-label="Раздел настроек">
+        {PARTS.map((p) => <button key={p.id} role="tab" aria-selected={part === p.id} onClick={() => setPart(p.id)}>{p.name}</button>)}
       </div>
-      <label className="check"><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /> Перевернуть ось Y</label>
-      {pc && <Fullscreen />}
+      <div className="settings scroll" key={part}>
+        {part === "keys" && (
+          <>
+            {slider(MOUSE)}
+            <label className="check"><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /> Перевернуть ось Y</label>
+            <Binds game={game} />
+          </>
+        )}
+        {part === "look" && (
+          <>
+            <div className="row">
+              <span>Графика</span>
+              <div className="seg" role="radiogroup" aria-label="Графика">
+                {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={v.quality === q.id} onClick={() => game.setSettings({ quality: q.id, autoQuality: false })}>{q.name}</button>)}
+              </div>
+            </div>
+            {LOOK.map(slider)}
+            <div className="row">
+              <span>Цвет прицела</span>
+              <div className="inks" role="radiogroup" aria-label="Цвет прицела">
+                {(Object.keys(AIMS) as AimColor[]).map((c) => (
+                  <button key={c} role="radio" aria-checked={v.aim === c} aria-label={INKS[c]} title={INKS[c]} style={tone(AIMS[c])} onClick={() => game.setSettings({ aim: c })}>
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v5M10 13v5M2 10h5M13 10h5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="check"><input type="checkbox" checked={v.numbers} onChange={(e) => game.setSettings({ numbers: e.target.checked })} /> Показывать числа урона</label>
+            {pc && <Fullscreen />}
+          </>
+        )}
+        {part === "sound" && SOUND.map(slider)}
+      </div>
     </div>
+  );
+}
+
+/** Every action with its key. A click waits for the next key or mouse button; a taken key trades places. */
+function Binds({ game }: { game: Game }) {
+  const [wait, setWait] = useState<Bind | null>(null);
+  const [note, setNote] = useState("");
+  const { keys } = game.profile.settings;
+  const now = useRef(keys);
+  now.current = keys;
+  useEffect(() => {
+    if (!wait) return;
+    const take = (code: string) => {
+      setWait(null);
+      if (code === "Escape") return setNote("");
+      if (!canBind(code, !!pc)) {
+        return setNote(code.startsWith("Control") ? "Ctrl вместе с W закрывает вкладку браузера. Выбери другую клавишу." : "Эта клавиша занята игрой или системой. Выбери другую.");
+      }
+      const old = now.current;
+      const next = rebind(old, wait, code);
+      const moved = BINDS.find((b) => b.id !== wait && keyOf(old, b.id) !== keyOf(next, b.id));
+      game.setSettings({ keys: next });
+      setNote(moved ? `Клавиша была занята, поэтому «${moved.name}» теперь на ${label(next, moved.id)}.` : "");
+    };
+    const stop = (e: Event) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const key = (e: KeyboardEvent) => {
+      stop(e);
+      if (!e.repeat) take(e.code);
+    };
+    const mouse = (e: MouseEvent) => {
+      stop(e);
+      // The rest of this click must not press the button under the cursor or lead the page back.
+      const types = ["mouseup", "click", "auxclick", "contextmenu"];
+      window.addEventListener("mouseup", () => setTimeout(() => types.forEach((t) => window.removeEventListener(t, stop, true)), 50), { capture: true, once: true });
+      for (const t of types) window.addEventListener(t, stop, true);
+      take(`Mouse${e.button}`);
+    };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("mousedown", mouse, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("mousedown", mouse, true);
+    };
+  }, [wait, game]);
+  return (
+    <>
+      <p className="binds-note" role="status">{wait ? "Нажми клавишу или кнопку мыши. Esc отменит." : note || "Нажми на клавишу справа, чтобы сменить её."}</p>
+      <ul className="binds">
+        {BINDS.map((b) => (
+          <li key={b.id}>
+            <span>{b.name}</span>
+            <button className={keyOf(keys, b.id) === b.key ? "bind" : "bind bind-moved"} aria-pressed={wait === b.id} aria-label={`${b.name}: ${label(keys, b.id)}`} onClick={() => { setNote(""); setWait(b.id); }}>{wait === b.id ? "Жду" : label(keys, b.id)}</button>
+          </li>
+        ))}
+      </ul>
+      <div className="actions"><button className="secondary" disabled={!Object.keys(keys).length} onClick={() => { setNote(""); game.setSettings({ keys: {} }); }}>Вернуть обычные клавиши</button></div>
+    </>
   );
 }
 

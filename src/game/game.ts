@@ -10,9 +10,10 @@ import { BIOMES } from "./data/biomes";
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
+import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { keyOf, label, walkKeys, type Bind } from "./data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
@@ -219,6 +220,7 @@ export class Game {
     this.hazards = new Hazards(this);
     this.avatars = new Avatars(this.view.scene, this.profile.settings.quality !== "low");
     this.audio.setVolumes(this.profile.settings);
+    this.applyTaste();
     this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, () => this.crewClasses(), (line) => this.store.set({ line }));
     this.island = new IslandView(this);
     this.camp = new CampView(this);
@@ -613,11 +615,18 @@ export class Game {
       else this.picks.push({ floor: "rare", title: "Дорожный сундучок", list: null });
     }
   }
+  private applyTaste() {
+    const { keys, aim, aimSize, numbers } = this.profile.settings;
+    this.input.setLayout(keys);
+    this.overlay.aim = { color: AIMS[aim], size: aimSize };
+    this.overlay.showNumbers = numbers;
+  }
   setSettings(p: Partial<Settings>) {
     const q = this.profile.settings.quality;
     this.profile.settings = { ...this.profile.settings, ...p };
     saveProfile(this.profile);
     this.audio.setVolumes(this.profile.settings);
+    this.applyTaste();
     if (p.quality && p.quality !== q) {
       this.view.setQuality(QUALITY[p.quality]);
       this.fx.density = DENSITY[p.quality];
@@ -2420,15 +2429,17 @@ export class Game {
     // The beacons are explained where they stand.
     if (this.world.camp && this.hint > 6) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
     this.hintT += 0.07;
+    const { keys } = this.profile.settings;
+    const k = (id: Bind) => label(keys, id);
     const steps: [string, () => boolean][] = [
-      ["WASD: бег. Мышь: обзор. Пробел: прыжок, ещё раз в воздухе", () => this.hintT > 5],
-      ["Shift: рывок. Во время рывка ты неуязвим", () => this.hintT > 5],
-      ["Правая кнопка мыши: гарпун. Цепляется за всё, даже за врагов", () => this.hintT > 6],
-      ["C: подкат. Со склона он разгоняет, прыжок сохранит скорость", () => this.hintT > 5],
-      ["V или колесо мыши: способность класса", () => this.hintT > 6],
-      ["Q и E: заклинания. Огонь по льду даёт паровой взрыв", () => this.hintT > 6],
-      ["Найди маяк по оранжевой метке и удерживай F", () => this.hintT > 7],
-      ["M: карта острова. Восклицательный знак отмечает поручения с хорошей наградой", () => this.hintT > 7],
+      [`${walkKeys(keys)}: бег. Мышь: обзор. ${k("jump")}: прыжок, ещё раз в воздухе`, () => this.hintT > 5],
+      [`${k("dash")}: рывок. Во время рывка ты неуязвим`, () => this.hintT > 5],
+      [`${keyOf(keys, "hook") === "Mouse2" ? "Правая кнопка мыши" : k("hook")}: гарпун. Цепляется за всё, даже за врагов`, () => this.hintT > 6],
+      [`${k("slide")}: подкат. Со склона он разгоняет, прыжок сохранит скорость`, () => this.hintT > 5],
+      [`${k("skill")}: способность героя`, () => this.hintT > 6],
+      [`${k("spell1")} и ${k("spell2")}: заклинания. Огонь по льду даёт паровой взрыв`, () => this.hintT > 6],
+      [`Найди маяк по оранжевой метке и удерживай ${k("use")}`, () => this.hintT > 7],
+      [`${k("map")}: карта острова. Восклицательный знак отмечает поручения с хорошей наградой`, () => this.hintT > 7],
     ];
     const s = steps[this.hint - 1];
     if (!s) {
@@ -2447,7 +2458,7 @@ export class Game {
     if (!combat) return;
     if (this.picks.length && !this.warnedPicks) {
       this.warnedPicks = true;
-      if (this.profile.stats.runs < 2) this.toast("Осколок ждёт", "gold", "Tab: выбрать усиление");
+      if (this.profile.stats.runs < 2) this.toast("Осколок ждёт", "gold", `${label(this.profile.settings.keys, "perks")}: выбрать усиление`);
     }
     const slot = combat.slots[combat.cur];
     this.store.set({

@@ -15,7 +15,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; margin: 0; }
-html { font-size: clamp(13px, 0.42vw + 0.85vh, 22px); }
+html { font-size: calc(clamp(13px, 0.42vw + 0.85vh, 22px) * var(--ui, 1)); }
 body { background: var(--night); color: var(--paper); font: 400 1rem/1.45 var(--text); overflow: hidden; -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
@@ -205,6 +205,11 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .settings { display: grid; gap: 0.9rem; width: 100%; }
 .settings label:not(.check), .settings .row { display: grid; grid-template-columns: 13rem 1fr 3.6rem; align-items: center; gap: 1rem; }
 .settings .seg { grid-column: 2 / -1; justify-self: start; }
+.settings-box { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 1.1rem; width: 100%; height: min(31rem, 66vh); } .settings-box > .seg { justify-self: start; } .settings-box > .scroll { align-content: start; padding: 0.2rem 0.6rem 0.2rem 0.2rem; }
+.inks { grid-column: 2 / -1; display: flex; gap: 0.9rem; } .inks button { width: 2.1rem; height: 2.1rem; border-radius: 50%; display: grid; place-items: center; background: var(--night); box-shadow: 0 0 0 1.5px var(--brass-dark); color: var(--c); } .inks [aria-checked="true"] { box-shadow: 0 0 0 2.5px var(--brass-lit); } .inks svg { width: 1.3rem; height: 1.3rem; }
+.binds-note { position: sticky; top: -0.2rem; z-index: 1; padding: 0.5rem 0.8rem; background: var(--enamel-2); border-left: 3px solid var(--amber); }
+.binds { display: grid; gap: 0.15rem; } .binds li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; border-bottom: 1px solid var(--line); }
+.bind { min-width: 6.4rem; padding: 0.42rem 0.8rem; text-align: center; font-weight: 600; background: var(--night); color: var(--brass-lit); border-radius: 0.3rem; box-shadow: 0 0 0 1px var(--brass-dark); } .bind:hover { background: var(--enamel-3); } .bind[aria-pressed="true"] { background: var(--amber); color: #2a1606; } .bind-moved { box-shadow: 0 0 0 1.5px var(--brass-lit); }
 
 /* HUD */
 .hud { position: absolute; inset: 0; pointer-events: none; text-shadow: 0 1px 3px rgb(5 8 18 / 0.9); transition: opacity 0.15s; font-variant-numeric: tabular-nums; }
