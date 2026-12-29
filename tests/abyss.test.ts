@@ -118,6 +118,22 @@ describe("the way down", () => {
     expect(sim.hud().abyss?.depth).toBe(7);
   });
 
+  it("keeps telling guests the truth after an ambush that ran out of time", () => {
+    const { sim, heard, abyss, run } = crew(2);
+    sim.dive("calm");
+    const a = abyss();
+    a.s = a.length * 0.35;
+    run(1, false, () => a.st === "trap");
+    expect(a.st).toBe("trap");
+    a.t = 0.01;
+    heard.length = 0;
+    run(3, false);
+    expect(a.st).toBe("walk");
+    const huds = heard.filter((m) => m.k === "hud");
+    expect(huds.length).toBeGreaterThan(4);
+    for (const m of huds) expect(parseHostMsg(JSON.stringify(m))).not.toBeNull();
+  });
+
   it("never leaves the crew without foes while the robot walks", () => {
     const { sim, run } = crew();
     sim.dive();

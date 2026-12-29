@@ -107,10 +107,11 @@ export class Abyss {
         break;
       }
       case "trap":
-        this.t -= dt;
+        this.t = Math.max(0, this.t - dt);
         for (const id of this.pack) if (!sim.enemies.has(id)) this.pack.delete(id);
         if (!this.pack.size || this.t <= 0) {
           this.pack.clear();
+          this.t = 0;
           this.st = "walk";
           sim.emit({ k: "cue", c: "clear", p });
         }
