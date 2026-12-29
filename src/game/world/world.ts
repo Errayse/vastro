@@ -4,9 +4,10 @@ import { levelLook } from "../data/looks";
 import { planRun, type Level } from "../data/levels";
 import { PLACED, type Quest } from "../data/story";
 import type { Camp } from "./camp";
+import { restAt, restSolids } from "./haven";
 import type { Dump } from "./dump";
 import { Flow } from "./flow";
-import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, type Place } from "./lands";
+import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, VOID, type Place } from "./lands";
 
 export { ARENA_R, CELL };
 export const ABYSS_Y = -26;
@@ -54,7 +55,7 @@ export interface Pad extends V3 {
   vy: number;
   vz: number;
 }
-export type PoiKind = "beacon" | "chest" | "altar" | "well" | "gate" | "tram" | "nest" | "quest" | "mailbox";
+export type PoiKind = "beacon" | "chest" | "altar" | "well" | "gate" | "tram" | "nest" | "quest" | "mailbox" | "stash" | "cave" | "haven";
 export interface Poi extends V3 {
   id: number;
   kind: PoiKind;
@@ -85,7 +86,7 @@ export const SOLID: Record<string, { r: number; h: number } | undefined> = {
   lamp: { r: 0.2, h: 4 }, gear: { r: 1.8, h: 4 }, statue: { r: 1.25, h: 4 }, beacon: { r: 1.45, h: 9 },
   boat: { r: 1.7, h: 2.4 }, shellbig: { r: 0.95, h: 3 }, boiler: { r: 1.5, h: 4.4 }, clock: { r: 1, h: 6.2 }, face: { r: 2.1, h: 3.4 }, hand: { r: 1.1, h: 4 },
   valve: { r: 0.45, h: 1.4 }, forge: { r: 0.8, h: 1.4 }, mailbox: { r: 0.3, h: 1.4 },
-  chest: { r: 0.7, h: 0.9 }, altar: { r: 0.9, h: 1.1 }, well: { r: 0.95, h: 0.7 },
+  stash: { r: 0.5, h: 0.8 }, chest: { r: 0.7, h: 0.9 }, altar: { r: 0.9, h: 1.1 }, well: { r: 0.95, h: 0.7 },
 };
 
 /** Flat room an errand needs around its place. */
@@ -119,6 +120,10 @@ export class World {
   readonly half: number;
   readonly scale: number;
   heights!: Float32Array;
+  /** The vault over an underground level, on the same grid. Null under the open sky. */
+  roof: Float32Array | null = null;
+  /** The same heights without the rock, for whoever looks for a way on foot. */
+  footing!: Float32Array;
   /** Trodden roads on the same grid, 0 to 1. */
   trail!: Float32Array;
   colliders: Collider[] = [];
@@ -136,6 +141,8 @@ export class World {
   clearings: { x: number; z: number; r: number }[] = [];
   /** Set only in a camp. */
   camp: Camp | null = null;
+  /** The camp under the ground, on levels that have one. */
+  haven: Camp | null = null;
   /** Walking distances from the tram. */
   walk!: Flow;
   /** Layouts thrown away before this one, and what is still wrong with it. */
@@ -159,7 +166,8 @@ export class World {
       this.grid = Math.round(Math.sqrt(this.heights.length));
       this.half = halfOf(this.grid);
       for (const c of colliders) this.addCollider(c);
-      this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
+      this.footing = this.walkable();
+      this.walk = new Flow(this.footing, this.spawn.x, this.spawn.z);
     } else {
       for (; ; this.attempt++) {
         this.build(makeRng(seed ^ (stage * 7919 + 13) ^ Math.imul(this.attempt, 0x9e3779b1)));
@@ -167,6 +175,7 @@ export class World {
         if (!this.faults.length || this.attempt >= ATTEMPTS - 1) break;
       }
     }
+    this.haven = restAt(this);
     this.sum = this.checksum();
   }
 
@@ -187,6 +196,8 @@ export class World {
     this.noise = makeNoise(Math.floor(rng() * 2 ** 31));
     const ground = layGround(this.level, this.biome, rng, this.noise);
     this.heights = ground.heights;
+    this.roof = ground.roof;
+    this.footing = this.walkable();
     this.trail = ground.trail;
     this.places = ground.places;
     this.links = ground.links;
@@ -195,29 +206,57 @@ export class World {
     const beacons = rest.filter((p) => p.k === "beacon");
     for (const p of [gate, tram, ...beacons]) this.clearings.push({ x: p.x, z: p.z, r: p.r * 0.9 });
 
+    const rest0 = rest.find((p) => p.k === "haven");
+    if (rest0) {
+      this.clearings.push({ x: rest0.x, z: rest0.z, r: 13 });
+      this.addPoi("haven", rest0.x, rest0.z, Math.atan2(gate.x - rest0.x, gate.z - rest0.z));
+      const camp = restAt(this);
+      if (camp) for (const c of restSolids(camp)) this.addCollider(c);
+    }
+
     this.arena = { x: gate.x, y: this.height(gate.x, gate.z), z: gate.z };
     const tramA = Math.atan2(tram.z, tram.x);
     this.tramYaw = tramA;
-    this.addPoi("gate", gate.x, gate.z, 0);
+    // At the bottom of a dungeon the middle of the hall stays free; its treasure stands aside.
+    if (this.level.delve) this.addPoi("nest", gate.x + 13, gate.z, 0);
+    else this.addPoi("gate", gate.x, gate.z, 0);
     for (const b of beacons) {
       this.addPoi("beacon", b.x, b.z, Math.atan2(gate.x - b.x, gate.z - b.z));
       this.solid("beacon", b.x, b.z, 1);
     }
-    this.addPoi("tram", tram.x, tram.z, tramA);
+    if (!this.level.delve) this.addPoi("tram", tram.x, tram.z, tramA);
     const ty = this.height(tram.x, tram.z);
     // The tram lies tangent to the island edge.
     const tx = tram.x + Math.cos(tramA) * 6;
     const tz = tram.z + Math.sin(tramA) * 6;
-    this.addCollider({ t: "b", x: tx, z: tz, hx: 1.8, hz: 5.8, c: Math.cos(-tramA), s: Math.sin(-tramA), y0: ty - 1, y1: ty + 4 });
-    this.props.push({ model: "tram", x: tx, y: ty + 0.3, z: tz, yaw: -tramA, s: 1 });
+    if (this.level.delve) {
+      // Lamps show the size of the hall at the bottom.
+      for (let i = 0; i < 6; i++) {
+        const x = gate.x + Math.cos((i / 6) * TAU + 0.5) * 15;
+        const z = gate.z + Math.sin((i / 6) * TAU + 0.5) * 15;
+        this.props.push({ model: "lamp", x, y: this.height(x, z) - 0.1, z, yaw: i, s: 1.15 });
+        this.solid("lamp", x, z, 1.15);
+      }
+    }
+    if (this.level.delve) this.mouth(tx, tz, Math.atan2(-Math.cos(tramA), -Math.sin(tramA)));
+    else {
+      this.addCollider({ t: "b", x: tx, z: tz, hx: 1.8, hz: 5.8, c: Math.cos(-tramA), s: Math.sin(-tramA), y0: ty - 1, y1: ty + 4 });
+      this.props.push({ model: "tram", x: tx, y: ty + 0.3, z: tz, yaw: -tramA, s: 1 });
+    }
     this.spawn = { x: tram.x - Math.cos(tramA) * 3, y: ty, z: tram.z - Math.sin(tramA) * 3 };
-    this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
+    this.walk = new Flow(this.footing, this.spawn.x, this.spawn.z);
 
     this.scatterIslets(rng);
     this.scatterPois(rng);
+    if (!this.level.delve) this.fillGaps(rng);
     if (this.level.rule === "geysers") this.scatterVents(rng);
     this.scatterProps(rng);
     this.scatterPads(rng);
+  }
+
+  /** The halls where the dark can shut people in, the last one at the bottom. */
+  get halls(): readonly { x: number; z: number; r: number }[] {
+    return [...this.places.filter((p) => p.k === "spot"), ...this.places.slice(0, 1)];
   }
 
   /** What would spoil a run on this layout. */
@@ -225,13 +264,14 @@ export class World {
     const out: string[] = [];
     const count = (k: PoiKind) => this.pois.filter((p) => p.kind === k).length;
     for (const p of this.pois) if (!p.high && this.walk.far(p.x, p.z) === Infinity) out.push(`не дойти: ${p.kind}`);
-    if (count("beacon") !== 3) out.push("маяков не три");
+    if (this.level.haven && !count("haven")) out.push("нет места для лагеря");
+    if (count("beacon") !== 3 && !this.level.delve) out.push("маяков не три");
     for (const [k, n] of this.wanted()) if (count(k) < n) out.push(`не хватило места: ${k}`);
     if (this.level.rule === "geysers" && this.vents.length < this.many(6)) out.push("мало гейзеров");
-    if (this.pads.length < this.many(3)) out.push("мало батутов");
+    if (!this.roof && this.pads.length < this.many(3)) out.push("мало батутов");
     if (this.level.rule === "gaze" && this.shelter() < 0.6) out.push("негде прятаться от взгляда");
     if (this.level.rule === "tide") {
-      const land = this.heights.filter((h) => h > -4);
+      const land = this.heights.filter((h, k) => h > -4 && !this.rock(k));
       const wet = land.filter((h) => h < this.tideY).length / land.length;
       if (wet > 0.55) out.push("прилив топит больше половины");
     }
@@ -259,6 +299,7 @@ export class World {
     let h = 0x811c9dc5;
     const add = (v: number) => { h = Math.imul(h ^ Math.round(v * 32), 0x01000193); };
     for (const v of this.heights) add(v);
+    for (const v of this.roof ?? []) add(v);
     for (const c of this.colliders) { add(c.x); add(c.z); add(c.y1); }
     for (const p of [...this.pois, ...this.pads, ...this.vents]) { add(p.x); add(p.z); add(p.y); }
     return h >>> 0;
@@ -266,8 +307,12 @@ export class World {
 
   /** Solid ground all around a point. */
   firm(x: number, z: number, r: number) {
-    if (this.height(x, z) < -1) return false;
-    for (let i = 0; i < 8; i++) if (this.height(x + Math.cos((i / 8) * TAU) * r, z + Math.sin((i / 8) * TAU) * r) < -3) return false;
+    if (this.height(x, z) < -1 || this.room(x, z) < 3) return false;
+    for (let i = 0; i < 8; i++) {
+      const px = x + Math.cos((i / 8) * TAU) * r;
+      const pz = z + Math.sin((i / 8) * TAU) * r;
+      if (this.height(px, pz) < -3 || this.room(px, pz) < 3) return false;
+    }
     return true;
   }
 
@@ -278,7 +323,7 @@ export class World {
     let was = this.height(ax, az);
     for (let i = 1; i <= n; i++) {
       const h = this.height(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n);
-      if (h < -3 || Math.abs(h - was) > (d / n) * CLIMB * 1.15) return false;
+      if (h < -3 || (this.roof && this.room(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n) < 2.4) || Math.abs(h - was) > (d / n) * CLIMB * 1.15) return false;
       was = h;
     }
     return true;
@@ -286,7 +331,7 @@ export class World {
 
   /** Height that the given share of the land lies below. */
   private shareBelow(share: number) {
-    const land = this.heights.filter((h) => h > -3).sort();
+    const land = this.heights.filter((h, k) => h > -3 && !this.rock(k)).sort();
     return land[Math.floor(land.length * share)] ?? 0;
   }
 
@@ -302,6 +347,27 @@ export class World {
   }
 
   height(x: number, z: number) {
+    return this.sample(this.heights, x, z);
+  }
+  /** Height of the vault, endless under the open sky. */
+  vault(x: number, z: number) {
+    return this.roof ? this.sample(this.roof, x, z) : Infinity;
+  }
+  /** Metres between the floor and the vault, below zero inside the rock. */
+  room(x: number, z: number) {
+    return this.roof ? this.sample(this.roof, x, z) - this.sample(this.heights, x, z) : Infinity;
+  }
+  /** Is this grid point inside the rock? */
+  rock(k: number) {
+    return this.roof !== null && this.roof[k] - this.heights[k] < 1;
+  }
+
+  private walkable() {
+    const { heights, roof } = this;
+    return roof ? heights.map((h, k) => (roof[k] - h < 3 ? VOID : h)) : heights;
+  }
+
+  private sample(H: Float32Array, x: number, z: number) {
     const { grid, half } = this;
     const fx = clamp((x + half) / CELL, 0, grid - 1.001);
     const fz = clamp((z + half) / CELL, 0, grid - 1.001);
@@ -310,7 +376,6 @@ export class World {
     const u = fx - i;
     const v = fz - j;
     const k = j * grid + i;
-    const H = this.heights;
     // Same diagonal as the render mesh, so feet never sink into a triangle.
     return u + v < 1
       ? H[k] + (H[k + 1] - H[k]) * u + (H[k + grid] - H[k]) * v
@@ -372,7 +437,8 @@ export class World {
 
   /** What a level of this width must offer besides the beacons. */
   private wanted(): [PoiKind, number][] {
-    return [["quest", Math.min(PLACED.length, this.many(2, 1.2))], ["nest", this.many(1, 1.25)], ["altar", this.many(1, 0.8)], ["mailbox", 1], ["chest", this.many(4, 0.8)], ["well", this.many(2)]];
+    if (this.level.delve) return [["nest", 1], ["chest", 3], ["altar", 1], ["well", 1]];
+    return [["cave", 1], ["quest", Math.min(PLACED.length, this.many(2, 1.2))], ["nest", this.many(1, 1.25)], ["altar", this.many(1, 0.8)], ["mailbox", 1], ["chest", this.many(4, 0.8)], ["well", this.many(2)]];
   }
 
   private scatterPois(rng: Rng) {
@@ -395,8 +461,13 @@ export class World {
         this.addCollider({ t: "c", x: o.x, z: o.z, r: 0.7, y0: o.y - 0.5, y1: o.y + 0.9 });
         continue;
       }
-      const r = kind === "nest" ? 9 : quest ? QUEST_ROOM[quest] : 4;
+      const r = kind === "nest" || kind === "cave" ? 9 : quest ? QUEST_ROOM[quest] : 4;
       const put = (x: number, z: number) => {
+        if (kind === "cave") {
+          this.clearings.push({ x, z, r });
+          this.mouth(x, z, Math.atan2(this.spawn.x - x, this.spawn.z - z));
+          return;
+        }
         this.addPoi(kind, x, z, Math.atan2(this.arena.x - x, this.arena.z - z), quest);
         this.clearings.push({ x, z, r });
         this.solid(kind === "nest" ? "chest" : quest === "forge" ? "forge" : kind, x, z, 1);
@@ -421,6 +492,84 @@ export class World {
     }
   }
 
+  /** The way into the ground and out of it: an arch between rocks, open toward `yaw`. */
+  private mouth(x: number, z: number, yaw: number) {
+    this.addPoi("cave", x, z, yaw);
+    const s = 0.85;
+    const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+    this.props.push({ model: "arch", x, y: this.height(x, z) - 0.1, z, yaw, s });
+    for (const side of [-1, 1]) {
+      const px = x + right.x * 2.57 * s * side;
+      const pz = z + right.z * 2.57 * s * side;
+      const y = this.height(px, pz);
+      this.addCollider({ t: "c", x: px, z: pz, r: 1.05 * s, y0: y - 3, y1: y + 6.4 * s });
+      const rx = x + right.x * 4.6 * side - Math.sin(yaw) * 1.2;
+      const rz = z + right.z * 4.6 * side - Math.cos(yaw) * 1.2;
+      this.props.push({ model: "rock_b", x: rx, y: this.height(rx, rz) - 0.3, z: rz, yaw: yaw + side, s: 1.1 });
+      this.solid("rock_b", rx, rz, 1.1);
+    }
+  }
+
+  /** Where people would walk for long and meet nothing, something stands: a ruin with a stash, a chest, a spring, a nest. */
+  private fillGaps(rng: Rng) {
+    const step = 8;
+    const spots: { x: number; z: number; d: number }[] = [];
+    for (let x = -this.half + 4; x < this.half; x += step) {
+      for (let z = -this.half + 4; z < this.half; z += step) {
+        if (this.walk.far(x, z) === Infinity) continue;
+        const d = this.pois.reduce((a, p) => Math.min(a, Math.hypot(p.x - x, p.z - z)), Infinity);
+        spots.push({ x, z, d });
+      }
+    }
+    const good = spots.filter((s) => this.normal(s.x, s.z).y > 0.9 && !this.onTrail(s.x, s.z) && this.free(s.x, s.z, 7, 5));
+    const bag: PoiKind[] = [];
+    // Gifts stay as rare as they were: the rest are stashes with a handful of sparks.
+    const left: Partial<Record<PoiKind, number>> = { nest: this.many(1), altar: 1, chest: this.many(3, 0.8), well: this.many(2) };
+    for (let n = 0; n < 80; n++) {
+      // The loneliest place that can hold something.
+      let best: (typeof good)[number] | null = null;
+      for (const s of good) if (s.d > (best?.d ?? 36)) best = s;
+      if (!best) break;
+      const at = best;
+      if (!bag.length) bag.push("stash", "chest", "stash", "well", "stash", "nest", "stash", "chest", "altar", "stash");
+      let kind = bag.splice(Math.floor(rng() * bag.length), 1)[0];
+      const more = left[kind];
+      if (more === 0) kind = "stash";
+      else if (more) left[kind] = more - 1;
+      this.site(rng, kind, at.x, at.z);
+      for (const s of good) s.d = Math.min(s.d, Math.hypot(s.x - at.x, s.z - at.z));
+    }
+  }
+
+  private site(rng: Rng, kind: PoiKind, x: number, z: number) {
+    this.addPoi(kind, x, z, rng() * TAU);
+    this.clearings.push({ x, z, r: kind === "nest" ? 9 : 5.5 });
+    this.solid(kind === "nest" ? "chest" : kind, x, z, 1);
+    // What is left of a house, a ring of stones, or a pair of big things with rubble around.
+    const { props, landmarks } = this.biome;
+    const pick = (list: readonly string[]) => list[Math.floor(rng() * list.length)];
+    const turn = rng() * TAU;
+    const ring = kind === "nest" ? 11 : range(rng, 6.5, 8.5);
+    const plan = Math.floor(rng() * 3);
+    const put = (model: string, a: number, r: number, s: number) => {
+      const px = x + Math.cos(a) * r;
+      const pz = z + Math.sin(a) * r;
+      const top = (SOLID[model]?.h ?? 7) * s;
+      if (model === "arch" || this.onTrail(px, pz) || !this.firm(px, pz, 2) || Math.abs(this.height(px, pz) - this.height(x, z)) > 3 || this.room(px, pz) < top + 1) return;
+      this.props.push({ model, x: px, y: this.height(px, pz) - 0.12 * s, z: pz, yaw: Math.PI / 2 - a, s });
+      this.solid(model, px, pz, s);
+    };
+    const n = plan === 1 ? 7 : 5;
+    const stone = pick(["pillar", "rock_b", "statue", pick(props)]);
+    for (let i = 0; i < n; i++) {
+      const a = turn + (i / n) * TAU;
+      if (plan === 0) put(i ? pick(["pillar", "pillar", "rock_a"]) : "statue", a, ring, range(rng, 0.8, 1.25));
+      else if (plan === 1) put(stone, a, ring, range(rng, 0.65, 0.95));
+      else put(i ? pick(props) : pick(landmarks), a, ring + (i ? 0 : 1.5), i ? range(rng, 0.6, 1.1) : range(rng, 1, 1.4));
+    }
+    put("lamp", turn + 0.35, ring - 2, 0.9);
+  }
+
   private scatterVents(rng: Rng) {
     for (let n = 0, tries = 0; n < this.many(16, 1.5) && tries < 4000; tries++) {
       const x = range(rng, -this.half, this.half);
@@ -437,7 +586,8 @@ export class World {
 
   private scatterIslets(rng: Rng) {
     const keep = this.places.filter((p) => p.k !== "spot");
-    for (let n = 0, tries = 0; n < this.many(15, 1.5) && tries < 2000; tries++) {
+    const most = this.roof ? 12000 : 2000;
+    for (let n = 0, tries = 0; n < this.many(15, 1.5) && tries < most; tries++) {
       const a = rng() * TAU;
       const d = Math.sqrt(rng()) * 112 * this.scale;
       const x = Math.cos(a) * d;
@@ -446,6 +596,7 @@ export class World {
       // Between the pieces of a broken island the rocks hang level with its ground.
       const ground = this.height(x, z) < -4 ? this.arena.y - 9 : this.height(x, z);
       const y = ground + range(rng, 9, 19);
+      if (this.vault(x, z) < y + 4.5 || this.room(x, z) < 9) continue;
       if (this.islets.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 7)) continue;
       if (keep.some((p) => Math.hypot(p.x - x, p.z - z) < r + (p.k === "gate" ? 20 : 8))) continue;
       // No cliff may grow through a rock.
@@ -471,6 +622,7 @@ export class World {
         if (!own.add(x, z)) continue;
         const model = list[Math.floor(rng() * list.length)];
         const s = range(rng, s0, s1);
+        if (this.roof && this.room(x, z) < (SOLID[model]?.h ?? 8) * s + 1) continue;
         this.props.push({ model, x, y: this.height(x, z) - 0.15 * s, z, yaw: rng() * TAU, s });
         if (model === "arch") {
           const p = this.props[this.props.length - 1];
@@ -513,7 +665,7 @@ export class World {
     for (const [i, j] of this.links) {
       const a = this.places[i];
       const b = this.places[j];
-      const flow = new Flow(this.heights, b.x, b.z, Math.hypot(a.x - b.x, a.z - b.z) * 1.7 + 30);
+      const flow = new Flow(this.footing, b.x, b.z, Math.hypot(a.x - b.x, a.z - b.z) * 1.7 + 30);
       let p: { x: number; z: number } | null = { x: a.x, z: a.z };
       for (let k = 0; k < 60 && p && lamps.length < this.many(44, 1.2); k++) {
         const q: { x: number; z: number } | null = flow.next(this, p.x, p.z);
@@ -569,7 +721,7 @@ export class World {
         const h = y + (t < rise ? vy * t - (RISE * t * t) / 2 : top - (FALL * (t - rise) ** 2) / 2);
         const px = x + Math.cos(a) * v * t;
         const pz = z + Math.sin(a) * v * t;
-        clear = this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
+        clear = this.vault(px, pz) > h + 2.2 && this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
       }
       if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
     }
@@ -625,9 +777,14 @@ export class World {
 
   /** Lowest collider underside above the feet, for ceilings. */
   ceiling(x: number, z: number, y: number) {
-    let top = Infinity;
+    let top = this.vault(x, z);
     for (const c of this.near(x, z)) if (c.y0 > y + 0.5 && c.y0 < top && inside(c, x, z, 0)) top = c.y0;
     return top;
+  }
+
+  /** Inside the ground or above the vault. */
+  private buried(x: number, y: number, z: number) {
+    return y < this.height(x, z) || (this.roof !== null && y > this.vault(x, z));
   }
 
   raycast(o: V3, d: V3, max: number): RayHit | null {
@@ -646,16 +803,17 @@ export class World {
         prev = t;
         continue;
       }
-      if (o.y + d.y * t < this.height(x, z)) {
+      if (this.buried(x, o.y + d.y * t, z)) {
         let a = prev;
         let b = t;
         for (let i = 0; i < 7; i++) {
           const m = (a + b) / 2;
-          if (o.y + d.y * m < this.height(o.x + d.x * m, o.z + d.z * m)) b = m;
+          if (this.buried(o.x + d.x * m, o.y + d.y * m, o.z + d.z * m)) b = m;
           else a = m;
         }
         const n = this.normal(o.x + d.x * b, o.z + d.z * b);
-        best = { t: b, nx: n.x, ny: n.y, nz: n.z };
+        const under = o.y + d.y * b > this.vault(o.x + d.x * b, o.z + d.z * b) - 0.1;
+        best = under ? { t: b, nx: 0, ny: -1, nz: 0 } : { t: b, nx: n.x, ny: n.y, nz: n.z };
         max = b;
         break;
       }

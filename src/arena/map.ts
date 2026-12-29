@@ -109,6 +109,10 @@ export class ArenaMap {
   /** Grows with every change of buildings. */
   version = 0;
   readonly pads: never[] = [];
+  /** The field lies under the open sky. */
+  readonly roof = null;
+  vault = () => Infinity;
+  room = () => Infinity;
   private stones: Solid[] = [];
   private readonly works = new Map<number, Solid>();
   private readonly buckets = new Map<number, Solid[]>();
