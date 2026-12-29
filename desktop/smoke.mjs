@@ -6,6 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
+import { timeLaunch } from "./launch.mjs";
 
 const LOAD_TIMEOUT = 240_000;
 const STEP_TIMEOUT = 120_000;
@@ -139,6 +140,9 @@ async function closeDuringRun(app, pid) {
 }
 
 await mkdir(out, { recursive: true });
+if (executable && process.platform === "win32") {
+  await timeLaunch(executable).then((t) => console.log(`launch ${JSON.stringify(t)}`), (error) => console.warn(`warn  the launch was not timed: ${error}`));
+}
 const software = process.env.SMOKE_GPU ? [] : SOFTWARE_RENDERING;
 const app = await _electron.launch({
   executablePath: executable,
