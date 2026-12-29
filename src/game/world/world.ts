@@ -1,12 +1,16 @@
-import { clamp, clamp01, lerp, makeNoise, makeRng, range, smoothstep, TAU, type Rng, type V3 } from "../core/util";
-import { BIOMES, type Biome } from "../data/biomes";
-import { ISLAND_QUESTS, type Quest } from "../data/story";
+import { clamp, makeNoise, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
+import type { Biome } from "../data/biomes";
+import { levelLook } from "../data/looks";
+import { planRun, type Level } from "../data/levels";
+import type { Quest } from "../data/story";
+import type { Dump } from "./dump";
+import { Flow } from "./flow";
+import { ARENA_R, CELL, CLIMB, GRID, HALF, LAND, layGround, type Place } from "./lands";
 
-export const GRID = 161;
-export const CELL = 1.75;
-export const HALF = ((GRID - 1) * CELL) / 2;
+export { ARENA_R, CELL, GRID, HALF };
 export const ABYSS_Y = -26;
-export const ARENA_R = 28;
+/** Layouts tried before the level is taken as it is. */
+const ATTEMPTS = 12;
 
 export interface Cylinder {
   t: "c";
@@ -55,6 +59,8 @@ export interface Poi extends V3 {
   kind: PoiKind;
   yaw: number;
   quest?: Quest;
+  /** It stands on a floating rock: only a jump or the hook gets there. */
+  high?: boolean;
 }
 /** A steam grate: it erupts on the run's clock, so every screen sees the same eruption without a message. */
 export interface Vent extends V3 {
@@ -85,59 +91,83 @@ const SOLID: Record<string, { r: number; h: number } | undefined> = {
 const QUEST_ROOM: Record<Quest, number> = { fireflies: 5, pearls: 5, valves: 5, forge: 8, anchors: 5, duel: 12 };
 
 const BUCKET = 10;
+/** Pull on a body going up and coming down, as in `Body`. */
+const RISE = 24;
+const FALL = RISE * 1.18;
 
 export class World {
   readonly biome: Biome;
-  readonly heights = new Float32Array(GRID * GRID);
-  readonly colliders: Collider[] = [];
-  readonly props: Prop[] = [];
-  readonly islets: Islet[] = [];
-  readonly pads: Pad[] = [];
-  readonly pois: Poi[] = [];
-  readonly vents: Vent[] = [];
+  heights: Float32Array = new Float32Array(GRID * GRID);
+  /** Trodden roads on the same grid, 0 to 1. */
+  trail: Float32Array = new Float32Array(GRID * GRID);
+  colliders: Collider[] = [];
+  props: Prop[] = [];
+  islets: Islet[] = [];
+  pads: Pad[] = [];
+  pois: Poi[] = [];
+  vents: Vent[] = [];
   /** Water surface at high tide; about a third of the island goes under. */
-  readonly tideY: number;
-  readonly spawn: V3;
-  readonly arena: V3;
-  readonly tramYaw: number;
-  /** Zones kept free of grass and trees. */
-  readonly clearings: { x: number; z: number; r: number }[] = [];
+  tideY = 0;
+  spawn: V3 = { x: 0, y: 0, z: 0 };
+  arena: V3 = { x: 0, y: 0, z: 0 };
+  tramYaw = 0;
+  /** Zones kept free of grass and trees: the arena, the tram and the beacons first. */
+  clearings: { x: number; z: number; r: number }[] = [];
+  /** Walking distances from the tram. */
+  walk!: Flow;
+  /** Layouts thrown away before this one, and what is still wrong with it. */
+  attempt = 0;
+  faults: string[] = [];
+  /** The same number on every screen that built the same island. */
+  readonly sum: number;
   private readonly buckets = new Map<number, Collider[]>();
-  private readonly noise: ReturnType<typeof makeNoise>;
-  private readonly craters: { x: number; z: number; r: number }[] = [];
+  private noise!: ReturnType<typeof makeNoise>;
+  private places: Place[] = [];
+  private links: [number, number][] = [];
 
-  constructor(readonly seed: number, readonly stage: number) {
-    this.biome = BIOMES[stage % BIOMES.length];
-    const rng = makeRng(seed ^ (stage * 7919 + 13));
+  constructor(readonly seed: number, readonly stage: number, readonly level: Level = planRun(seed)[stage], dump?: Dump) {
+    this.biome = levelLook(level);
+    if (dump) {
+      const { colliders, ...rest } = dump;
+      Object.assign(this, rest);
+      for (const c of colliders) this.addCollider(c);
+      this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
+    } else {
+      for (; ; this.attempt++) {
+        this.build(makeRng(seed ^ (stage * 7919 + 13) ^ Math.imul(this.attempt, 0x9e3779b1)));
+        this.faults = this.inspect();
+        if (!this.faults.length || this.attempt >= ATTEMPTS - 1) break;
+      }
+    }
+    this.sum = this.checksum();
+  }
+
+  private build(rng: Rng) {
+    this.colliders = [];
+    this.props = [];
+    this.islets = [];
+    this.pads = [];
+    this.pois = [];
+    this.vents = [];
+    this.clearings = [];
+    this.buckets.clear();
     this.noise = makeNoise(Math.floor(rng() * 2 ** 31));
+    const ground = layGround(this.level, this.biome, rng, this.noise);
+    this.heights = ground.heights;
+    this.trail = ground.trail;
+    this.places = ground.places;
+    this.links = ground.links;
+    this.tideY = this.shareBelow(0.34) + 0.5;
+    const [gate, tram, ...rest] = this.places;
+    const beacons = rest.filter((p) => p.k === "beacon");
+    for (const p of [gate, tram, ...beacons]) this.clearings.push({ x: p.x, z: p.z, r: p.r * 0.9 });
 
-    const tramA = rng() * TAU;
-    // Where the shore cuts in, the tram stops closer to the middle: its platform must not hang over the edge.
-    const tramD = Math.min(94, this.shore(Math.cos(tramA), Math.sin(tramA)) * 0.95 - 10);
-    const tram = { x: Math.cos(tramA) * tramD, z: Math.sin(tramA) * tramD, r: 14, h: 0 };
-    const flats = [{ x: 0, z: 0, r: ARENA_R, h: 0 }, tram];
-    const beacons: { x: number; z: number; r: number; h: number }[] = [];
-    for (let i = 0; i < 3; i++) {
-      const a = tramA + TAU * ((i + 1) / 4) + range(rng, -0.22, 0.22);
-      const d = range(rng, 66, 82);
-      beacons.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, r: 14, h: 0 });
-    }
-    flats.push(...beacons);
-    for (const f of flats) f.h = Math.max(1.5, this.rawHeight(f.x, f.z));
-    for (let i = 0; i < this.biome.land.craters; i++) {
-      const a = rng() * TAU;
-      const d = range(rng, 30, 100);
-      this.craters.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, r: range(rng, 8, 17) });
-    }
-    this.fillHeights(flats);
-    this.tideY = this.level(0.34) + 0.5;
-    for (const f of flats) this.clearings.push({ x: f.x, z: f.z, r: f.r * 0.9 });
-
-    this.arena = { x: 0, y: this.height(0, 0), z: 0 };
+    this.arena = { x: gate.x, y: this.height(gate.x, gate.z), z: gate.z };
+    const tramA = Math.atan2(tram.z, tram.x);
     this.tramYaw = tramA;
-    this.addPoi("gate", 0, 0, 0);
+    this.addPoi("gate", gate.x, gate.z, 0);
     for (const b of beacons) {
-      this.addPoi("beacon", b.x, b.z, Math.atan2(-b.x, -b.z));
+      this.addPoi("beacon", b.x, b.z, Math.atan2(gate.x - b.x, gate.z - b.z));
       this.solid("beacon", b.x, b.z, 1);
     }
     this.addPoi("tram", tram.x, tram.z, tramA);
@@ -148,41 +178,80 @@ export class World {
     this.addCollider({ t: "b", x: tx, z: tz, hx: 1.8, hz: 5.8, c: Math.cos(-tramA), s: Math.sin(-tramA), y0: ty - 1, y1: ty + 4 });
     this.props.push({ model: "tram", x: tx, y: ty + 0.3, z: tz, yaw: -tramA, s: 1 });
     this.spawn = { x: tram.x - Math.cos(tramA) * 3, y: ty, z: tram.z - Math.sin(tramA) * 3 };
+    this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
 
-    this.scatterPois(rng);
-    if (this.stage === 1) this.scatterVents(rng);
     this.scatterIslets(rng);
+    this.scatterPois(rng);
+    if (this.level.rule === "geysers") this.scatterVents(rng);
     this.scatterProps(rng);
     this.scatterPads(rng);
   }
 
-  edge(x: number, z: number) {
-    const d = Math.hypot(x, z) || 1;
-    return d / this.shore(x / d, z / d);
-  }
-  /** Distance from the middle to the shore in the direction of a unit vector. */
-  private shore(dx: number, dz: number) {
-    return 114 + this.noise.fbm(dx * 1.4 + 5, dz * 1.4 - 3, 3) * 26;
+  /** What would spoil a run on this layout. */
+  private inspect(): string[] {
+    const out: string[] = [];
+    const count = (k: PoiKind) => this.pois.filter((p) => p.kind === k).length;
+    for (const p of this.pois) if (!p.high && this.walk.far(p.x, p.z) === Infinity) out.push(`не дойти: ${p.kind}`);
+    if (count("beacon") !== 3) out.push("маяков не три");
+    for (const [k, n] of [["quest", 2], ["nest", 1], ["mailbox", 1], ["altar", 1], ["chest", 4], ["well", 2]] as const) if (count(k) < n) out.push(`не хватило места: ${k}`);
+    if (this.level.rule === "geysers" && this.vents.length < 6) out.push("мало гейзеров");
+    if (this.pads.length < 3) out.push("мало батутов");
+    if (this.level.rule === "gaze" && this.shelter() < 0.6) out.push("негде прятаться от взгляда");
+    if (this.level.rule === "tide") {
+      const land = this.heights.filter((h) => h > -4);
+      const wet = land.filter((h) => h < this.tideY).length / land.length;
+      if (wet > 0.55) out.push("прилив топит больше половины");
+    }
+    return out;
   }
 
-  private rawHeight(x: number, z: number) {
-    const { amp, step, freq, bump } = this.biome.land;
-    const v = clamp01(this.noise.fbm(x * freq + 3, z * freq - 7, 4) * 0.95 + 0.42) * amp;
-    let h = v;
-    if (step > 0) {
-      const q = Math.floor(v / step);
-      h = (q + smoothstep(0.62, 0.98, v / step - q)) * step;
+  /** Share of the ground on foot that has something to hide behind within a short run. */
+  private shelter() {
+    let all = 0;
+    let safe = 0;
+    for (let x = -HALF; x < HALF; x += 9) {
+      for (let z = -HALF; z < HALF; z += 9) {
+        if (this.walk.far(x, z) === Infinity) continue;
+        all++;
+        const y = this.height(x, z);
+        if (this.colliders.some((c) => c.y1 > y + 2.6 && Math.hypot(c.x - x, c.z - z) < 18)) safe++;
+      }
     }
-    for (const c of this.craters) {
-      const d = Math.hypot(x - c.x, z - c.z) / c.r;
-      if (d < 1.5) h += (d < 1 ? (d * d - 0.62) * 0.36 : 0.137 * (1 - smoothstep(1, 1.5, d))) * c.r;
+    return safe / Math.max(1, all);
+  }
+
+  private checksum() {
+    let h = 0x811c9dc5;
+    const add = (v: number) => { h = Math.imul(h ^ Math.round(v * 32), 0x01000193); };
+    for (const v of this.heights) add(v);
+    for (const c of this.colliders) { add(c.x); add(c.z); add(c.y1); }
+    for (const p of [...this.pois, ...this.pads, ...this.vents]) { add(p.x); add(p.z); add(p.y); }
+    return h >>> 0;
+  }
+
+  /** Solid ground all around a point. */
+  firm(x: number, z: number, r: number) {
+    if (this.height(x, z) < -1) return false;
+    for (let i = 0; i < 8; i++) if (this.height(x + Math.cos((i / 8) * TAU) * r, z + Math.sin((i / 8) * TAU) * r) < -3) return false;
+    return true;
+  }
+
+  /** Can one walk straight from one point to the other? */
+  open(ax: number, az: number, bx: number, bz: number) {
+    const d = Math.hypot(bx - ax, bz - az);
+    const n = Math.ceil(d / CELL);
+    let was = this.height(ax, az);
+    for (let i = 1; i <= n; i++) {
+      const h = this.height(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n);
+      if (h < -3 || Math.abs(h - was) > (d / n) * CLIMB * 1.15) return false;
+      was = h;
     }
-    return h + this.noise.fbm(x * 0.05, z * 0.05, 3) * bump;
+    return true;
   }
 
   /** Height that the given share of the land lies below. */
-  private level(share: number) {
-    const land = Array.from(this.heights).filter((h) => h > -3).sort((a, b) => a - b);
+  private shareBelow(share: number) {
+    const land = this.heights.filter((h) => h > -3).sort();
     return land[Math.floor(land.length * share)] ?? 0;
   }
 
@@ -195,23 +264,6 @@ export class World {
     if (at < rest) return { on: 0, k: at / rest, n };
     if (at < rest + VENT_WARN) return { on: 1, k: (at - rest) / VENT_WARN, n };
     return { on: 2, k: (at - rest - VENT_WARN) / VENT_BLOW, n };
-  }
-
-  private fillHeights(flats: { x: number; z: number; r: number; h: number }[]) {
-    for (let j = 0; j < GRID; j++) {
-      for (let i = 0; i < GRID; i++) {
-        const x = i * CELL - HALF;
-        const z = j * CELL - HALF;
-        let h = this.rawHeight(x, z);
-        for (const f of flats) {
-          const w = 1 - smoothstep(f.r, f.r + 15, Math.hypot(x - f.x, z - f.z));
-          if (w > 0) h = lerp(h, f.h + this.noise.noise(x * 0.12, z * 0.12) * 0.18, w);
-        }
-        const e = this.edge(x, z);
-        h = lerp(h, -75, smoothstep(0.95, 1.14, e) ** 0.8);
-        this.heights[j * GRID + i] = h;
-      }
-    }
   }
 
   height(x: number, z: number) {
@@ -237,8 +289,8 @@ export class World {
     return { x: nx / l, y: (2 * e) / l, z: nz / l };
   }
 
-  private addPoi(kind: PoiKind, x: number, z: number, yaw: number, quest?: Quest) {
-    this.pois.push({ id: this.pois.length, kind, x, y: this.height(x, z), z, yaw, ...(quest && { quest }) });
+  private addPoi(kind: PoiKind, x: number, z: number, yaw: number, quest?: Quest, high?: number) {
+    this.pois.push({ id: this.pois.length, kind, x, y: high ?? this.height(x, z), z, yaw, ...(quest && { quest }), ...(high !== undefined && { high: true }) });
   }
 
   addCollider(c: Collider) {
@@ -269,42 +321,64 @@ export class World {
     this.addCollider({ t: "c", x, z, r: d.r * s, y0: y - 3, y1: y + d.h * s });
   }
 
-  private free(x: number, z: number, r: number) {
-    if (this.edge(x, z) > 0.88) return false;
-    return !this.clearings.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + r);
+  private free(x: number, z: number, r: number, shore = 8) {
+    return this.firm(x, z, shore) && !this.clearings.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + r);
+  }
+  private onTrail(x: number, z: number) {
+    const i = Math.round((x + HALF) / CELL);
+    const j = Math.round((z + HALF) / CELL);
+    return (this.trail[j * GRID + i] ?? 0) > 0.25;
   }
 
   private scatterPois(rng: Rng) {
-    const kinds: PoiKind[] = ["quest", "quest", "nest", "mailbox", "chest", "chest", "chest", "chest", "altar", "well", "well"];
-    const errands = [...ISLAND_QUESTS[this.stage % ISLAND_QUESTS.length]];
+    const kinds: PoiKind[] = ["quest", "quest", "nest", "altar", "mailbox", "chest", "chest", "chest", "chest", "well", "well"];
+    const errands = [...this.level.events];
+    const rest = this.places.filter((p) => p.k === "spot");
+    // The best of the floating rocks carry a chest each.
+    const rocks = this.islets.filter((o) => o.r > 4.2 && this.walk.far(o.x, o.z) < Infinity && o.y - this.height(o.x, o.z) < 14);
+    let high = this.level.secrets ?? 1;
     for (const kind of kinds) {
       const quest = kind === "quest" ? errands.shift() : undefined;
-      for (let tries = 0; tries < 260; tries++) {
-        const a = rng() * TAU;
-        const d = range(rng, 36, 100);
-        const x = Math.cos(a) * d;
-        const z = Math.sin(a) * d;
-        const r = kind === "nest" ? 9 : quest ? QUEST_ROOM[quest] : 4;
-        if (!this.free(x, z, r + 5) || this.normal(x, z).y < 0.93) continue;
-        // Errands lie apart from each other.
-        if (quest && tries < 200 && this.pois.some((p) => p.quest && Math.hypot(p.x - x, p.z - z) < 70)) continue;
-        this.addPoi(kind, x, z, Math.atan2(-x, -z), quest);
+      if (kind === "chest" && high > 0 && rocks.length) {
+        high--;
+        const [o] = rocks.splice(Math.floor(rng() * rocks.length), 1);
+        this.addPoi(kind, o.x, o.z, rng() * TAU, undefined, o.y);
+        this.addCollider({ t: "c", x: o.x, z: o.z, r: 0.7, y0: o.y - 0.5, y1: o.y + 0.9 });
+        continue;
+      }
+      const r = kind === "nest" ? 9 : quest ? QUEST_ROOM[quest] : 4;
+      const put = (x: number, z: number) => {
+        this.addPoi(kind, x, z, Math.atan2(this.arena.x - x, this.arena.z - z), quest);
         this.clearings.push({ x, z, r });
         this.solid(kind === "nest" ? "chest" : quest === "forge" ? "forge" : kind, x, z, 1);
+      };
+      // Places of the route come first, then any free ground. Errands lie apart from each other.
+      const apart = (x: number, z: number, d: number) => !quest || !this.pois.some((p) => p.quest && Math.hypot(p.x - x, p.z - z) < d);
+      const at = rest.findIndex((p) => apart(p.x, p.z, 60));
+      if (at >= 0) {
+        const [p] = rest.splice(at, 1);
+        put(p.x, p.z);
+        continue;
+      }
+      for (let tries = 0; tries < 900; tries++) {
+        const x = range(rng, -HALF, HALF);
+        const z = range(rng, -HALF, HALF);
+        if (this.walk.far(x, z) === Infinity || this.normal(x, z).y < 0.93 || !this.free(x, z, tries < 500 ? r + 5 : r + 1, 5)) continue;
+        if (kind !== "nest" && !quest && this.onTrail(x, z)) continue;
+        if (tries < 600 && !apart(x, z, 60)) continue;
+        put(x, z);
         break;
       }
     }
   }
 
   private scatterVents(rng: Rng) {
-    for (let n = 0, tries = 0; n < 16 && tries < 500; tries++) {
-      const a = rng() * TAU;
-      const d = range(rng, 20, 100);
-      const x = Math.cos(a) * d;
-      const z = Math.sin(a) * d;
+    for (let n = 0, tries = 0; n < 16 && tries < 1500; tries++) {
+      const x = range(rng, -HALF, HALF);
+      const z = range(rng, -HALF, HALF);
       const near = this.pois.some((p) => p.kind === "beacon" && Math.hypot(p.x - x, p.z - z) < 13);
-      if (this.edge(x, z) > 0.86 || this.normal(x, z).y < 0.96) continue;
-      if (!near && !this.free(x, z, 2.5)) continue;
+      if (this.walk.far(x, z) === Infinity || !this.firm(x, z, 5) || this.normal(x, z).y < 0.96) continue;
+      if (!near && !this.free(x, z, 2.5, 5)) continue;
       if (this.pois.some((p) => Math.hypot(p.x - x, p.z - z) < 5) || this.vents.some((v) => Math.hypot(v.x - x, v.z - z) < 16)) continue;
       this.vents.push({ x, y: this.height(x, z), z, shift: rng() * VENT_PERIOD });
       this.clearings.push({ x, z, r: 2 });
@@ -313,16 +387,22 @@ export class World {
   }
 
   private scatterIslets(rng: Rng) {
-    for (let n = 0, tries = 0; n < 15 && tries < 400; tries++) {
+    const keep = this.places.filter((p) => p.k !== "spot");
+    for (let n = 0, tries = 0; n < 15 && tries < 500; tries++) {
       const a = rng() * TAU;
-      const d = range(rng, 24, 112);
+      const d = range(rng, 0, 112);
       const x = Math.cos(a) * d;
       const z = Math.sin(a) * d;
       const r = range(rng, 3.2, 6.4);
-      const ground = Math.max(this.height(x, z), -4);
+      // Between the pieces of a broken island the rocks hang level with its ground.
+      const ground = this.height(x, z) < -4 ? this.arena.y - 9 : this.height(x, z);
       const y = ground + range(rng, 9, 19);
       if (this.islets.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 7)) continue;
-      if (this.pois.some((p) => p.kind === "beacon" && Math.hypot(p.x - x, p.z - z) < r + 8)) continue;
+      if (keep.some((p) => Math.hypot(p.x - x, p.z - z) < r + (p.k === "gate" ? 20 : 8))) continue;
+      // No cliff may grow through a rock.
+      let clear = true;
+      for (let i = 0; i < 8 && clear; i++) clear = this.height(x + Math.cos((i / 8) * TAU) * r, z + Math.sin((i / 8) * TAU) * r) < y - r * 0.6 - 3;
+      if (!clear) continue;
       this.islets.push({ x, y, z, r, seed: Math.floor(rng() * 1e6) });
       this.addCollider({ t: "c", x, z, r: r * 0.97, y0: y - r * 0.55, y1: y });
       n++;
@@ -330,14 +410,15 @@ export class World {
   }
 
   private scatterProps(rng: Rng) {
-    const place = (list: readonly string[], count: number, minGap: number, s0: number, s1: number) => {
+    const wood = this.level.land === "forest";
+    const place = (list: readonly string[], count: number, minGap: number, s0: number, s1: number, tree = false) => {
       const own: { x: number; z: number }[] = [];
       for (let n = 0, tries = 0; n < count && tries < count * 30; tries++) {
         const x = range(rng, -HALF, HALF);
         const z = range(rng, -HALF, HALF);
-        if (!this.free(x, z, 2.5) || this.normal(x, z).y < 0.8) continue;
+        if (this.onTrail(x, z) || !this.free(x, z, tree ? 1.5 : 2.5, tree ? 3 : 6) || this.normal(x, z).y < 0.8) continue;
         // Trees gather in groves instead of an even sprinkle.
-        if (minGap < 7 && this.noise.fbm(x * 0.03 + 50, z * 0.03, 2) < -0.06) continue;
+        if (tree && !wood && this.noise.fbm(x * 0.03 + 50, z * 0.03, 2) < -0.06) continue;
         if (own.some((o) => Math.hypot(o.x - x, o.z - z) < minGap)) continue;
         own.push({ x, z });
         const model = list[Math.floor(rng() * list.length)];
@@ -358,12 +439,14 @@ export class World {
       }
     };
     place(this.biome.landmarks, 11, 26, 0.95, 1.6);
-    place(this.biome.trees, 120, 5, 0.75, 1.45);
+    const many = { few: 0.55, normal: 1, many: 1.25 }[this.level.trees ?? "normal"];
+    place(this.biome.trees, Math.round(LAND[this.level.land].trees * many), wood ? 4.6 : 5, wood ? 0.95 : 0.75, wood ? 1.7 : 1.45, true);
     place(this.biome.props, 62, 11, 0.8, 1.7);
+    this.lightRoads();
     for (const p of this.pois) {
       if (p.kind !== "beacon" && p.kind !== "gate") continue;
       const n = p.kind === "gate" ? 8 : 4;
-      const r = p.kind === "gate" ? ARENA_R + 1 : 12.5;
+      const r = p.kind === "gate" ? ARENA_R - 1 : 12.5;
       for (let i = 0; i < n; i++) {
         const a = (i / n) * TAU + 0.3;
         const x = p.x + Math.cos(a) * r;
@@ -376,19 +459,73 @@ export class World {
     }
   }
 
+  /** Lamps lead from place to place along the roads. */
+  private lightRoads() {
+    const lamps: { x: number; z: number }[] = [];
+    for (const [i, j] of this.links) {
+      const a = this.places[i];
+      const b = this.places[j];
+      const flow = new Flow(this.heights, b.x, b.z);
+      let p: { x: number; z: number } | null = { x: a.x, z: a.z };
+      for (let k = 0; k < 60 && p && lamps.length < 44; k++) {
+        const q: { x: number; z: number } | null = flow.next(this, p.x, p.z);
+        if (!q) break;
+        const l = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+        const side = k % 2 ? 1 : -1;
+        const x = p.x - ((q.z - p.z) / l) * 2.6 * side;
+        const z = p.z + ((q.x - p.x) / l) * 2.6 * side;
+        p = q;
+        if (!this.firm(x, z, 1.2) || !this.free(x, z, 0.5, 1) || lamps.some((o) => Math.hypot(o.x - x, o.z - z) < 20)) continue;
+        lamps.push({ x, z });
+        this.props.push({ model: "lamp", x, y: this.height(x, z) - 0.1, z, yaw: Math.atan2(q.x - x, q.z - z), s: 0.9 });
+        this.solid("lamp", x, z, 0.9);
+      }
+    }
+  }
+
   private scatterPads(rng: Rng) {
-    for (let n = 0, tries = 0; n < 9 && tries < 300; tries++) {
-      const a = rng() * TAU;
-      const d = range(rng, 38, 98);
-      const x = Math.cos(a) * d;
-      const z = Math.sin(a) * d;
-      if (!this.free(x, z, 3) || this.normal(x, z).y < 0.95) continue;
-      if (this.pads.some((p) => Math.hypot(p.x - x, p.z - z) < 30)) continue;
-      const inward = Math.atan2(-z, -x) + range(rng, -0.9, 0.9);
-      this.pads.push({ x, y: this.height(x, z), z, vx: Math.cos(inward) * 13, vy: 25, vz: Math.sin(inward) * 13 });
+    for (let n = 0, tries = 0; n < 9 && tries < 900; tries++) {
+      const x = range(rng, -HALF, HALF);
+      const z = range(rng, -HALF, HALF);
+      if (this.walk.far(x, z) === Infinity || !this.free(x, z, 3, 4) || this.normal(x, z).y < 0.95) continue;
+      if (this.pads.some((p) => Math.hypot(p.x - x, p.z - z) < 24)) continue;
+      const pad = this.aimPad(rng, x, z, tries < 600 ? 12 : 0);
+      if (!pad) continue;
+      this.pads.push(pad);
       this.clearings.push({ x, z, r: 2 });
       n++;
     }
+  }
+
+  /** A pad throws to solid ground: over a gap, up a ledge, or just far ahead. `gain` asks for a way much shorter than on foot. */
+  private aimPad(rng: Rng, x: number, z: number, gain: number): Pad | null {
+    const y = this.height(x, z);
+    for (let i = 0; i < 10; i++) {
+      const a = rng() * TAU;
+      const d = range(rng, 22, 44);
+      const tx = x + Math.cos(a) * d;
+      const tz = z + Math.sin(a) * d;
+      const up = this.height(tx, tz) - y;
+      if (up < -20 || up > 32 || !this.firm(tx, tz, 4) || this.normal(tx, tz).y < 0.85) continue;
+      if (this.clearings.some((c) => Math.hypot(c.x - tx, c.z - tz) < 3)) continue;
+      if (gain && this.open(x, z, tx, tz)) continue;
+      const vy = Math.max(25, Math.sqrt(2 * RISE * (up + 5)));
+      const top = (vy * vy) / (2 * RISE);
+      const time = vy / RISE + Math.sqrt((2 * (top - up)) / FALL);
+      const v = d / time;
+      if (v > 22) continue;
+      let clear = true;
+      for (let k = 1; k < 12 && clear; k++) {
+        const t = (time * k) / 12;
+        const rise = vy / RISE;
+        const h = y + (t < rise ? vy * t - (RISE * t * t) / 2 : top - (FALL * (t - rise) ** 2) / 2);
+        const px = x + Math.cos(a) * v * t;
+        const pz = z + Math.sin(a) * v * t;
+        clear = this.height(px, pz) < h + (k > 9 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
+      }
+      if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
+    }
+    return null;
   }
 
   isClear(x: number, z: number) {

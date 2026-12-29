@@ -2,10 +2,12 @@ import type { V3 } from "../core/util";
 import { BIOMES } from "../data/biomes";
 import { isClass } from "../data/classes";
 import { ENEMY_IDS } from "../data/enemies";
+import { levelProblems } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELL_IDS } from "../data/spells";
 import { QUESTS } from "../data/story";
 import { ELEMENTS, WEAPON_IDS } from "../data/weapons";
+import { MAX_PARTS } from "../world/dump";
 import { MAX_PLAYERS, type ClientMsg, type Cue, type HostMsg, type Phase, type PlayerFx, type ProjKind, type ZoneKind } from "./protocol";
 
 type Fields = Record<string, unknown>;
@@ -60,6 +62,7 @@ const CLIENT: Checks<ClientMsg["k"]> = {
   take: (m) => id(m.id),
   revive: (m) => slot(m.slot),
   ready: () => true,
+  chart: () => true,
   xp: (m) => num(m.mul) && m.mul >= 1 && m.mul < 4,
   fx: (m) => obj(m.fx) && known(FX, m.fx.f, m.fx),
 };
@@ -71,7 +74,8 @@ const HOST: Checks<HostMsg["k"]> = {
   welcome: (m) => int(m.slot, 1, MAX_PLAYERS - 1),
   lobby: (m) => list(m.players, MAX_PLAYERS, (p) => obj(p) && slot(p.slot) && typeof p.name === "string" && p.name.length <= 40 && int(p.color, 0, 7) && level(p.level) && weapons(p.weapons) && cls(p.cls))
     && difficulty(m.difficulty) && bool(m.inRun) && typeof m.code === "string" && /^[A-Z0-9]{0,8}$/.test(m.code),
-  stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500),
+  stage: (m) => int(m.seed, 0, 2 ** 32) && stage(m.stage) && difficulty(m.difficulty) && int(m.level, 1, 500) && levelProblems(m.isle).length === 0 && int(m.sum, 0, 2 ** 32),
+  chart: (m) => int(m.n, 1, MAX_PARTS) && int(m.i, 0, MAX_PARTS - 1) && int(m.sum, 0, 2 ** 32) && typeof m.part === "string" && m.part.length <= 30_000,
   hud: (m) => oneOf(PHASES, m.phase) && within(m.time, 0, 1e6) && num(m.threat) && level(m.level) && num(m.xp)
     && Array.isArray(m.beacons) && m.beacons.length === 3 && m.beacons.every((b) => within(b, 0, 1)) && int(m.active, -1, 2)
     && (m.boss === null || (obj(m.boss) && oneOf(ENEMY_IDS, m.boss.type) && within(m.boss.hp, 0, 1)))

@@ -1,0 +1,29 @@
+import { BIOMES, type Biome } from "./biomes";
+import { RULES, type Level, type Mood } from "./levels";
+
+const mix = (a: number, b: number, k: number) => {
+  const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k) << s;
+  return ch(16) | ch(8) | ch(0);
+};
+
+const MOOD: Record<Mood, (b: Biome) => Partial<Biome>> = {
+  clear: () => ({}),
+  mist: (b) => ({
+    fogDensity: b.fogDensity * 1.45, fog: mix(b.fog, b.skyLow, 0.3), skyMid: mix(b.skyMid, b.fog, 0.55), skyLow: mix(b.skyLow, b.fog, 0.4),
+    moonIntensity: b.moonIntensity * 0.8, air: { ...b.air, density: b.air.density * 1.4 },
+  }),
+  dusk: (b) => ({
+    skyMid: mix(b.skyMid, 0xb0486a, 0.45), skyLow: mix(b.skyLow, 0xffa060, 0.5), fog: mix(b.fog, 0xa0586a, 0.4),
+    hemiSky: mix(b.hemiSky, 0xffc0a0, 0.35), moon: mix(b.moon, 0xffc890, 0.5),
+  }),
+  night: (b) => ({
+    skyTop: mix(b.skyTop, 0x02030c, 0.6), skyMid: mix(b.skyMid, 0x0a1030, 0.55), skyLow: mix(b.skyLow, 0x1c2a5c, 0.5), fog: mix(b.fog, 0x141c44, 0.55),
+    moonIntensity: b.moonIntensity * 0.85, hemiGround: mix(b.hemiGround, 0x10142c, 0.3), air: { ...b.air, density: b.air.density * 1.5, size: b.air.size * 1.15 },
+  }),
+};
+
+/** The chapter's colours and models under the name, mood and rule of a level. */
+export function levelLook(l: Level): Biome {
+  const b = BIOMES[l.chapter];
+  return { ...b, ...MOOD[l.mood ?? "clear"](b), name: l.name, lore: l.lore, power: BIOMES[RULES.indexOf(l.rule)].power };
+}

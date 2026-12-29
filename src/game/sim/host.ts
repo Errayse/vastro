@@ -1,9 +1,12 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
-import { AFFIXES, ENEMIES, FROZEN_DOLL, NEST_GUARDS, ROSTER, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
+import { AFFIXES, ENEMIES, FROZEN_DOLL, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
+import { planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELLS, type ReactionId } from "../data/spells";
 import { ELEMENTS, type Element, type WeaponId } from "../data/weapons";
 import { ABYSS_Y, World, type Poi } from "../world/world";
+import { dumpWorld } from "../world/dump";
+import { Flow } from "../world/flow";
 import { aiEclipse, aiQueen, aiRinger } from "./bosses";
 import { aiBrute, aiCog, aiCrab, aiDoll, aiDuelist, aiGunner, aiJelly, aiMoth, aiMourner, aiShade, aiWeaver, aiWick } from "./brains";
 import { Island } from "./island";
@@ -63,6 +66,12 @@ export interface Enemy extends V3 {
   thread: number;
   /** Time to the next fiery footprint. */
   trail: number;
+  /** The next bend on the way around a wall or a gap, and the prey it leads to; null when the way is straight. */
+  way: { x: number; z: number; to: V3; who: number; until: number } | null;
+  wayT: number;
+  /** Where it stood a second ago, to notice when it is wedged between two trees, and until when it backs out. */
+  mark: { x: number; z: number; t: number };
+  slip: number;
 }
 
 export interface SimPlayer {
@@ -127,6 +136,8 @@ export class HostSim {
   private dnQueue = new Map<number, [number, number, number, number][]>();
   private nestId = -1;
   private nestAwake = false;
+  /** Walking distances to every player, made anew as they move. */
+  private readonly flows = new Map<number, { at: number; t: number; flow: Flow }>();
 
   constructor(readonly emit: (m: HostMsg, to?: number) => void, readonly difficulty: number) {}
 
@@ -155,12 +166,13 @@ export class HostSim {
   }
 
   private stageMsg(): HostMsg {
-    return { k: "stage", seed: this.seed, stage: this.stage, difficulty: this.difficulty, level: this.level };
+    return { k: "stage", seed: this.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum };
   }
 
-  loadStage(stage: number) {
+  loadStage(stage: number, level: Level = planRun(this.seed)[stage]) {
     this.stage = stage;
-    this.world = new World(this.seed, stage);
+    this.world = new World(this.seed, stage, level);
+    this.flows.clear();
     this.quests += this.island?.done ?? 0;
     this.island = new Island(this, stage);
     this.enemies.clear();
@@ -229,6 +241,9 @@ export class HostSim {
         break;
       case "ready":
         if (this.phase === "depart") this.ready.add(slot);
+        break;
+      case "chart":
+        dumpWorld(this.world).forEach((part, i, all) => this.emit({ k: "chart", i, n: all.length, sum: this.world.sum, part }, slot));
         break;
       case "xp":
         p.xpMul = m.mul;
@@ -312,7 +327,7 @@ export class HostSim {
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
       elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
       phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: false, dead: false,
-      affix: null, veil: false, thread: 0, trail: 0,
+      affix: null, veil: false, thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25, mark: { x, z, t: this.time + 1 }, slip: 0,
     };
     if (elite && !def.boss) {
       e.affix = AFFIXES[Math.floor(this.rng() * AFFIXES.length)];
@@ -668,7 +683,7 @@ export class HostSim {
       const elite = this.rng() < eliteChance && budget - spent > ENEMIES[type].cost * 2;
       const x = at.x + range(this.rng, -4, 4);
       const z = at.z + range(this.rng, -4, 4);
-      if (this.world.height(x, z) < -3) continue;
+      if (this.world.height(x, z) < -3 || this.world.walk.far(x, z) === Infinity) continue;
       this.spawn(type, x, z, elite);
       spent += ENEMIES[type].cost * (elite ? 2.5 : 1);
     }
@@ -677,7 +692,7 @@ export class HostSim {
 
   /** One of this island's own, by weight, no dearer than the price when there is a choice. */
   pick(price: number): EnemyId {
-    const all = ROSTER[this.stage % ROSTER.length];
+    const all = Object.entries(this.world.level.enemies) as [EnemyId, number][];
     const fits = all.filter(([t]) => ENEMIES[t].cost <= price && ENEMIES[t].minThreat <= this.threat);
     if (!fits.length) return all[0][0];
     let roll = this.rng() * fits.reduce((a, [, w]) => a + w, 0);
@@ -700,8 +715,22 @@ export class HostSim {
     });
   }
 
+  /** Distances on foot to a player; null while nobody could walk there, on a floating rock or a cliff. */
+  private flowTo(slot: number): Flow | null {
+    const s = this.players.get(slot)?.s;
+    if (!s) return null;
+    const at = Flow.at(s.x, s.z);
+    let f = this.flows.get(slot);
+    if (!f || (f.at !== at && this.time - f.t > 0.4)) {
+      f = { at, t: this.time, flow: new Flow(this.world.heights, s.x, s.z) };
+      this.flows.set(slot, f);
+    }
+    return f.flow;
+  }
+
   private spawnPoint(p: V3 & { yaw: number }, center: V3 | null) {
     const c = center ?? p;
+    const { walk } = this.world;
     let best: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
     for (let i = 0; i < 14; i++) {
@@ -710,7 +739,7 @@ export class HostSim {
       const x = c.x + Math.cos(a) * d;
       const z = c.z + Math.sin(a) * d;
       const h = this.world.height(x, z);
-      if (h < -2) continue;
+      if (h < -2 || walk.far(x, z) === Infinity) continue;
       // Prefer ground on the player's level so a wave arrives together.
       const score = -Math.abs(h - p.y) + this.rng() * 5;
       if (score > bestScore) {
@@ -815,6 +844,16 @@ export class HostSim {
       e.trail = 1.3;
       this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 1.9, dur: 3.2, dmg: Math.round(this.dmgOut(e) * 0.18) });
     }
+    if (!e.def.flying && (e.wayT -= dt) <= 0) {
+      e.wayT = 0.25;
+      // A bend is kept until reached, or for a while: switching at once to the straight way could lead back behind the corner.
+      const { way } = e;
+      if (!way || way.who !== e.target || way.until < this.time || Math.hypot(way.x - e.x, way.z - e.z) < 1) {
+        const p = this.world.open(e.x, e.z, target.x, target.z) ? null : this.flowTo(e.target)?.next(this.world, e.x, e.z);
+        e.way = p ? { ...p, to: target, who: e.target, until: this.time + 1.5 } : null;
+      }
+    }
+    if (e.way) e.way.to = target;
     const slow = (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
     switch (e.type) {
       case "shade": aiShade(this, e, target, dt, slow); break;
@@ -839,7 +878,7 @@ export class HostSim {
 
   /** The sea is home for some and a burden for the rest. */
   private wade(e: Enemy) {
-    if (this.stage !== 0 || e.def.boss) return 1;
+    if (this.world.level.rule !== "tide" || e.def.boss) return 1;
     const level = this.island.tide;
     if (e.type === "jelly") return this.island.power.on === 2 ? 1.25 : 1;
     if (e.def.flying || e.y > level - 0.4) return 1;
@@ -848,6 +887,23 @@ export class HostSim {
 
   /** Moves on the ground, sliding around obstacles and climbing any slope. */
   walk(e: Enemy, dx: number, dz: number, speed: number, dt: number) {
+    // Whoever comes closer goes around walls and gaps; circling and backing off stay as they are.
+    if (e.way && dx * (e.way.to.x - e.x) + dz * (e.way.to.z - e.z) > 0) {
+      dx = e.way.x - e.x;
+      dz = e.way.z - e.z;
+    }
+    const prey = this.players.get(e.target)?.s;
+    if (this.time > e.mark.t) {
+      if (this.time - e.mark.t < 0.2 && prey && Math.hypot(prey.x - e.x, prey.z - e.z) > 6 && Math.hypot(e.x - e.mark.x, e.z - e.mark.z) < 0.8) {
+        e.slip = this.time + 0.8;
+        e.phase += Math.PI;
+      }
+      e.mark = { x: e.x, z: e.z, t: this.time + 1 };
+    }
+    if (e.slip > this.time) {
+      const s = Math.sin(e.phase) > 0 ? 1 : -1;
+      [dx, dz] = [-dx * 0.5 - dz * s, -dz * 0.5 + dx * s];
+    }
     const l = Math.hypot(dx, dz) || 1;
     e.vx += ((dx / l) * speed - e.vx) * Math.min(1, 7 * dt);
     e.vz += ((dz / l) * speed - e.vz) * Math.min(1, 7 * dt);

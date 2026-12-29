@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { assertNever, clamp01, damp, type V3 } from "../core/util";
+import { RULES } from "../data/levels";
 import { QUEST_INFO, type Quest } from "../data/story";
 import type { Game } from "../game";
 import { staticMesh } from "../render/assets";
@@ -7,7 +8,7 @@ import { SHAPE } from "../render/fx";
 import { stylize } from "../render/materials";
 import { Eye, Water } from "../render/water";
 import type { Cue, HudState, QuestState } from "../sim/protocol";
-import { GAZE, powerOf, tideLevel, type Power } from "../world/power";
+import { GAZE, tideLevel, type Power } from "../world/power";
 import { VENT_R } from "../world/world";
 
 /** Share of health the gaze burns twice a second. */
@@ -51,7 +52,7 @@ export class IslandView {
 
   load() {
     this.clear();
-    const kind = powerOf(this.g.stage);
+    const kind = this.g.world.level.rule;
     if (kind === "tide") {
       this.water = new Water(this.g.world);
       this.root.add(this.water.mesh);
@@ -90,7 +91,7 @@ export class IslandView {
     this.power = { ...p };
     if (was === p.on) return;
     const { g } = this;
-    const kind = powerOf(g.stage);
+    const kind = g.world.level.rule;
     const info = g.world.biome.power;
     if (kind === "geysers") return;
     if (p.on === 1) {
@@ -107,7 +108,7 @@ export class IslandView {
   private meet() {
     if (this.known) return;
     this.known = true;
-    this.g.voice.say("power");
+    this.g.voice.say("power", undefined, RULES.indexOf(this.g.world.level.rule));
   }
 
   start(q: Quest, id: number) {
@@ -191,7 +192,7 @@ export class IslandView {
     this.beat -= dt;
     const beat = this.beat <= 0;
     if (beat) this.beat = 0.08;
-    const kind = powerOf(this.g.stage);
+    const kind = this.g.world.level.rule;
     switch (kind) {
       case "tide": this.tide(dt); break;
       case "geysers": this.geysers(beat, dt); break;
@@ -445,7 +446,7 @@ export class IslandView {
 
   powerUi(): PowerUi | null {
     const { on, t } = this.power;
-    const kind = powerOf(this.g.stage);
+    const kind = this.g.world.level.rule;
     if (kind === "geysers" || on === 0) return null;
     const info = this.g.world.biome.power;
     const k = clamp01(t / (on === 1 ? 5 : kind === "tide" ? 20 : 6.5));

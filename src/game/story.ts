@@ -69,9 +69,10 @@ export class Narrator {
     return this.now || this.queue.length ? 0 : (performance.now() - this.quietSince) / 1000;
   }
 
-  say(on: Moment, quest?: Quest) {
+  /** `island` picks the words of another chapter: the rule of this level may come from there. */
+  say(on: Moment, quest?: Quest, island = this.stage()) {
     if (this.now && MINOR.includes(on)) return;
-    const fits = fitting(on, { island: this.stage(), quest, crew: this.crew() }).filter((s) => !this.said.has(s.id));
+    const fits = fitting(on, { island, quest, crew: this.crew() }).filter((s) => !this.said.has(s.id));
     const heard = this.profile().heard;
     const scene = fits.find((s) => !heard.includes(s.id)) ?? fits[Math.floor(Math.random() * fits.length)];
     if (!scene) return;
