@@ -218,6 +218,8 @@ export class AbyssView {
     }
     if (!this.bot) return;
     const a = this.state;
+    // Too far behind to walk: a tab that slept, or a player who has just come in.
+    if (a && Math.abs(a.s - this.s) > 8) this.s = a.s;
     if (a) this.s = Math.max(0, damp(this.s, a.s + this.speed * 0.15, 5, dt));
     const p = this.at;
     const light = a?.light ?? lightOf(plainBot(), 100, "calm");

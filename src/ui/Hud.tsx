@@ -35,6 +35,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               <div className="boss">
                 <b>{ENEMIES[h.boss.type].name}</b><span>{BOSS_TITLES[h.boss.type]}</span>
                 <div><i style={{ transform: `scaleX(${h.boss.hp})` }} /></div>
+                {h.abyss && <AbyssHud a={h.abyss} />}
               </div>
             ) : h.lock ? (
               <div className="boss">

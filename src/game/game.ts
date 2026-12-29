@@ -2323,8 +2323,9 @@ export class Game {
       if (this.input.hit("use")) this.audio.play("denied");
       return;
     }
+    // One press does one thing: at the bottom of the rift the same key would wake the robot at once.
+    if (this.use && this.use.t < 0) return;
     if (this.use?.key !== u.key) this.use = { key: u.key, t: 0 };
-    if (this.use.t < 0) return;
     this.use.t += dt;
     if (this.prompt) this.prompt.hold = clamp01(this.use.t / u.hold);
     if (this.use.t >= u.hold) {

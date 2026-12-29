@@ -91,8 +91,8 @@ export const deepPoints = (light: number) => Math.min(DEEP_CAP, Math.floor(Math.
 export const lightForPoint = (n: number) => 15 * n * n;
 
 /** How much stronger foes grow with the depth: they never stop. */
-export const deepHp = (depth: number) => (1 + 0.14 * depth) * 1.045 ** Math.max(0, depth - 8);
-export const deepHarm = (depth: number) => 1 + 0.06 * depth;
+export const deepHp = (depth: number) => (1 + 0.2 * depth) * 1.07 ** Math.max(0, depth - 5);
+export const deepHarm = (depth: number) => (1 + 0.09 * depth) * 1.03 ** Math.max(0, depth - 8);
 
 /** Darkness burns more with every second in it: share of health a second by the seconds spent. */
 export const DARK_MAX = 20;
