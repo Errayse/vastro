@@ -21,6 +21,154 @@ public partial class Main : Node
         if (args.Contains("--check")) { Check(); return; }
         if (args.Contains("--bake")) { _ = Bake(args); return; }
         if (args.Contains("--tour")) { _ = Tour(args); return; }
+        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+        Hud.LoadFonts();
+        prefs = args.Length > 0 ? new Prefs { Quality = (int)Enum.Parse<Quality>(Arg(args, "--q", "High")) } : Prefs.Load();
+        var over = new CanvasLayer { Layer = 5 };
+        over.AddChild(menu = new Menu(prefs, Apply));
+        AddChild(over);
+        if (args.Contains("--bot")) { _ = Trial(args); return; }
+        if (args.Contains("--scene")) { _ = Scenes(args); return; }
+        Apply();
+        Home();
+    }
+
+    private Prefs prefs = null!;
+    private Menu menu = null!;
+    private Game? game;
+    private bool loaded;
+
+    private void Apply()
+    {
+        AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb((float)Math.Max(prefs.Volume, 1e-4)));
+        if (DisplayServer.GetName() == "headless") return;
+        DisplayServer.WindowSetMode(prefs.Full ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed);
+        DisplayServer.WindowSetVsyncMode(prefs.Vsync ? DisplayServer.VSyncMode.Enabled : DisplayServer.VSyncMode.Disabled);
+        if (game != null) game.ShowFps = prefs.Fps;
+    }
+
+    private const string Help = "Мышь: огонь, правая кнопка: гарпун, Alt или боковая: прицел\nWASD, пробел дважды: прыжки, Shift: рывок, C: подкат\n1-4, колесо или X: оружие, R: перезарядка, F: действие";
+
+    private void Home()
+    {
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        menu.Open("ВАСТРО", "Пробный остров на Godot: Сады Отлива\n\n" + Help, true, ("Играть", () => _ = Play()), ("Выйти", () => GetTree().Quit()));
+    }
+
+    private async Task<Game> Build(uint seed)
+    {
+        menu.Open("Сады Отлива", "Остров поднимается из темноты…", false);
+        await Frames(2);
+        GetTree().Paused = false;
+        if (game != null) { game.QueueFree(); await Frames(2); }
+        if (!loaded)
+        {
+            Assets.Load();
+            Sound.Load();
+            loaded = true;
+        }
+        var t = Stopwatch.GetTimestamp();
+        AddChild(game = new Game(prefs) { ShowFps = prefs.Fps });
+        await game.Build(Db.Level("gardens"), seed);
+        GD.Print($"остров {seed} собран за {Stopwatch.GetElapsedTime(t).TotalMilliseconds:F0} мс");
+        game.Over += End;
+        return game;
+    }
+
+    private async Task Play()
+    {
+        var g = await Build((uint)Random.Shared.Next(1, int.MaxValue));
+        menu.Visible = false;
+        Input.MouseMode = Input.MouseModeEnum.Captured;
+        g.Playing = true;
+    }
+
+    private void End(bool win)
+    {
+        var s = game!.Sim;
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        menu.Open(win ? "Рассвет над Садами" : "Огонь погас", $"Время {(int)s.Age / 60}:{(int)s.Age % 60:00}, врагов погашено: {s.Kills}, маяков: {s.Charge.Count(c => c >= 1)} из 3", false, ("Ещё один остров", () => _ = Play()), ("В начало", Home));
+    }
+
+    private void Pause()
+    {
+        GetTree().Paused = true;
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        menu.Open("Пауза", Help, true, ("Продолжить", Resume), ("Новый остров", () => _ = Play()), ("Выйти из игры", () => GetTree().Quit()));
+    }
+    private void Resume()
+    {
+        menu.Visible = false;
+        Input.MouseMode = Input.MouseModeEnum.Captured;
+        GetTree().Paused = false;
+    }
+    public override void _Notification(int what)
+    {
+        if (what == NotificationApplicationFocusOut && game is { Playing: true, Bot: null } && !GetTree().Paused && prefs.Full && Input.MouseMode == Input.MouseModeEnum.Captured) Pause();
+    }
+    public override void _Input(InputEvent ev)
+    {
+        if (ev is not InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Godot.Key.Escape } || game is not { Playing: true, Bot: null }) return;
+        if (GetTree().Paused) Resume();
+        else Pause();
+        GetViewport().SetInputAsHandled();
+    }
+
+    /// Бот играет сам, мы меряем каждый кадр: сколько занял расчёт и не вмешалась ли уборка памяти.
+    private async Task Trial(string[] args)
+    {
+        var g = await Build(uint.Parse(Arg(args, "--seed", "7")));
+        menu.Visible = false;
+        g.Bot = new Bot();
+        g.God = args.Contains("--god");
+        g.Playing = true;
+        var over = 0;
+        g.Over += win => over = win ? 1 : -1;
+        var limit = double.Parse(Arg(args, "--time", "600"));
+        List<double> ms = [];
+        int g0 = GC.CollectionCount(0), g2 = GC.CollectionCount(2), most = 0;
+        var mem = GC.GetTotalAllocatedBytes();
+        var pause = GC.GetTotalPauseDuration();
+        var seen = pause;
+        var full = 0;
+        var phase = g.Sim.Phase;
+        var spent = 0.0;
+        while (over == 0 && spent < limit)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            spent = g.Sim.Age;
+            ms.Add(g.Spent - g.Parts[0]);
+            if (GC.GetTotalPauseDuration() is var now && now != seen) { GD.Print($"{spent:F0} с: уборка памяти {(now - seen).TotalMilliseconds:F1} мс, поколение {(GC.CollectionCount(2) > g2 + full ? 2 : GC.CollectionCount(1))}"); seen = now; full = GC.CollectionCount(2) - g2; }
+            if (g.Spent > 6) GD.Print($"{spent:F1} с: кадр {g.Spent:F1} мс (бот {g.Parts[0]:F1}, оружие {g.Parts[1]:F1}, правила {g.Parts[2]:F1}, опасности {g.Parts[3]:F1}, картинка {g.Parts[4]:F1})");
+            most = Math.Max(most, g.Sim.Foes.Count);
+            if (g.Sim.Phase != phase) GD.Print($"{spent:F0} с: {phase = g.Sim.Phase}, погашено {g.Sim.Kills}, здоровье {g.Hp:F0}");
+        }
+        ms.Sort();
+        GD.Print($"итог: {(over == 1 ? "победа" : over == -1 ? "гибель" : "время вышло")}, {g.Sim.Age:F0} с, погашено {g.Sim.Kills}, маяки {string.Join("/", g.Sim.Charge.Select(c => c.ToString("F2")))}, врагов сразу до {most}, уровень {g.Sim.Level}");
+        GD.Print($"кадров {ms.Count}: обычный {ms[ms.Count / 2]:F2} мс, 99% быстрее {ms[(int)(ms.Count * 0.99)]:F2}, 99.9% {ms[(int)(ms.Count * 0.999)]:F2}, самый долгий {ms[^1]:F2}");
+        GD.Print($"память: {(GC.GetTotalAllocatedBytes() - mem) / 1024.0 / ms.Count:F1} КБ на кадр, уборок {GC.CollectionCount(0) - g0}, полных {GC.CollectionCount(2) - g2}, пауз всего {(GC.GetTotalPauseDuration() - pause).TotalMilliseconds:F1} мс");
+        Exit();
+    }
+
+    /// Постановочные снимки: оружие в руках, враги рядом.
+    private async Task Scenes(string[] args)
+    {
+        var dir = Arg(args, "--out", "/tmp/scene");
+        System.IO.Directory.CreateDirectory(dir);
+        var g = await Build(uint.Parse(Arg(args, "--seed", "7")));
+        menu.Visible = false;
+        g.Playing = true;
+        g.God = true;
+        foreach (var name in Arg(args, "--shot", "revolver,smg,shotgun,match").Split(','))
+        {
+            await g.Stage(name, async () =>
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                GetViewport().GetTexture().GetImage().SaveJpg($"{dir}/{name}.jpg", 0.92f);
+                GD.Print($"снято {name}, прошло {Time.GetTicksMsec() / 1000.0:F1} с");
+            });
+        }
+        Exit();
     }
 
     /// Программному рендеру долго прибирать за собой, а снимки уже на диске.

@@ -7,6 +7,12 @@ namespace Vastro;
 /// Из чего сделана вещь. Числа из STUFF в src/game/render/materials.ts.
 public readonly record struct Stuff(float Metal = 0, float Gloss = 0.2f, float Relief = 0, float Grain = 0, float Moss = 0, float Through = 0);
 
+/// Имена параметров, которые меняются каждый кадр: созданы один раз, чтобы не сорить памятью.
+public static class N
+{
+    public static readonly StringName Hurt = "hurt", Dead = "dead", Flash = "flash", Speed = "speed", Zoom = "zoom", On = "on", Viewer = "viewer", Ignite = "ignite", Lit = "lit";
+}
+
 /// Модели, рисованные текстуры и материалы. Всё грузится до начала игры, чтобы в бою ничего не догружалось.
 public static class Assets
 {

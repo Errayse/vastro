@@ -8,5 +8,8 @@
     <!-- Короткие паузы сборщика мусора и меньше компиляции на ходу. -->
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
+    <TieredCompilationQuickJitForLoops>true</TieredCompilationQuickJitForLoops>
+    <!-- Сборка для игрока уже переведена в машинный код: первый выстрел ничего не ждёт. -->
+    <PublishReadyToRun Condition="'$(GodotTargetPlatform)' != '' and '$(Configuration)' != 'Debug'">true</PublishReadyToRun>
   </PropertyGroup>
 </Project>

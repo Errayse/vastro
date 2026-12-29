@@ -31,7 +31,8 @@ public partial class Env : Node3D
     public readonly Dictionary<int, MeshInstance3D> PoiMeshes = [];
     private MeshInstance3D gate = null!;
     private ShaderMaterial gateMat = null!;
-    private float ignite, shownIgnite;
+    private float ignite, shownIgnite, shownGate = -1;
+    private readonly Poi[] fires;
 
     // Трава растёт вокруг игрока. Её считают другие потоки, а память квадратов идёт по кругу.
     private sealed class Patch { public MultiMeshInstance3D Grass = null!, Bloom = null!, Stone = null!; public long Key = long.MinValue; public int Grown, Shown; }
@@ -39,6 +40,8 @@ public partial class Env : Node3D
     private readonly List<Patch> free = [];
     private readonly Dictionary<long, Patch> patches = [];
     private readonly ConcurrentQueue<Sown> sown = new();
+    private readonly BlockingCollection<(Patch P, long Key, int X, int Z)> orders = [];
+    private int sowX = int.MinValue, sowZ;
     private readonly double reach;
     private readonly int perPlot;
     private readonly Noise patchNoise;
@@ -48,6 +51,7 @@ public partial class Env : Node3D
         World = world;
         q = quality;
         b = world.Biome;
+        fires = world.Pois.Where(p => p.Kind == "beacon").ToArray();
         reach = q switch { Quality.Low => 34, Quality.Medium => 48, _ => 64 };
         perPlot = (int)(1500 * q switch { Quality.Low => 0.3, Quality.Medium => 0.65, _ => 1 });
         patchNoise = new Noise((int)(world.Seed ^ 5));
@@ -408,6 +412,8 @@ public partial class Env : Node3D
         var pebble = Flora.Pebble();
         var stone = Assets.Styled("prop", "rock_a", b, 0, 0.2f, 1);
         var side = (int)Math.Ceiling(reach / Plot) * 2 + 3;
+        // Один тихий поток: траве некуда спешить, а игре мешать нельзя.
+        new System.Threading.Thread(() => { foreach (var o in orders.GetConsumingEnumerable()) if (o.P.Key == o.Key) sown.Enqueue(Grow(o.P, o.Key, o.X, o.Z)); }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal, Name = "трава" }.Start();
         for (var i = 0; i < side * side; i++)
         {
             MultiMeshInstance3D New(Mesh mesh, Material mat, int most, bool shadow)
@@ -430,7 +436,7 @@ public partial class Env : Node3D
     public void Sow(double x, double z, bool now = false)
     {
         int cx = (int)Math.Floor(x / Plot), cz = (int)Math.Floor(z / Plot), n = (int)Math.Ceiling(reach / Plot);
-        foreach (var (key, p) in patches.ToArray())
+        if (now || cx != sowX || cz != sowZ) foreach (var (key, p) in patches)
         {
             int px = (int)(key >> 32), pz = (int)(uint)key;
             if (Math.Abs(px - cx) <= n + 1 && Math.Abs(pz - cz) <= n + 1) continue;
@@ -439,22 +445,27 @@ public partial class Env : Node3D
             p.Grass.Visible = p.Bloom.Visible = p.Stone.Visible = false;
             free.Add(p);
         }
-        List<Task> jobs = [];
-        for (var i = cx - n; i <= cx + n; i++)
+        if (now || cx != sowX || cz != sowZ)
         {
-            for (var j = cz - n; j <= cz + n; j++)
+            (sowX, sowZ) = (cx, cz);
+            List<Task> jobs = [];
+            for (var i = cx - n; i <= cx + n; i++)
             {
-                var key = KeyOf(i, j);
-                if (patches.ContainsKey(key) || free.Count == 0) continue;
-                var p = free[^1];
-                free.RemoveAt(free.Count - 1);
-                p.Key = key;
-                patches[key] = p;
-                int a = i, c = j;
-                jobs.Add(Task.Run(() => sown.Enqueue(Grow(p, key, a, c))));
+                for (var j = cz - n; j <= cz + n; j++)
+                {
+                    var key = KeyOf(i, j);
+                    if (patches.ContainsKey(key) || free.Count == 0) continue;
+                    var p = free[^1];
+                    free.RemoveAt(free.Count - 1);
+                    p.Key = key;
+                    patches[key] = p;
+                    int a = i, c = j;
+                    if (now) jobs.Add(Task.Run(() => sown.Enqueue(Grow(p, key, a, c))));
+                    else orders.Add((p, key, a, c));
+                }
             }
+            if (now) Task.WaitAll([.. jobs]);
         }
-        if (now) Task.WaitAll([.. jobs]);
         // По два квадрата за кадр: видеокарта получает новое понемногу.
         for (var k = 0; (now || k < 2) && sown.TryDequeue(out var s); k++)
         {
@@ -579,18 +590,24 @@ public partial class Env : Node3D
     /// Сколько горит маяк, от 0 до 1.
     public void SetBeacon(int i, double k)
     {
-        var p = World.Pois.Where(q => q.Kind == "beacon").ElementAt(i);
+        var p = fires[i];
         var v = new Vector4((float)p.X, (float)p.Y + 5, (float)p.Z, (float)k);
         if (lit[i] == v) return;
         lit[i] = v;
-        foreach (var m in Assets.Lit) m.SetShaderParameter("lit", lit);
+        foreach (var m in Assets.Lit) m.SetShaderParameter(N.Lit, lit);
         var (beam, mat, light) = beacons[i];
         beam.Visible = light.Visible = k > 0.01;
-        mat.SetShaderParameter("on", (float)k);
+        mat.SetShaderParameter(N.On, (float)k);
         light.LightEnergy = (float)k * 5;
     }
-    public void SetGate(double open) => gateMat.SetShaderParameter("on", (float)open);
+    public void SetGate(double open)
+    {
+        if (shownGate == (float)open) return;
+        gateMat.SetShaderParameter(N.On, shownGate = (float)open);
+    }
     public void Ignite() => ignite = 1;
+
+    public override void _ExitTree() => orders.CompleteAdding();
 
     public void SetTide(double level)
     {
@@ -600,15 +617,15 @@ public partial class Env : Node3D
 
     public void Frame(Vector3 cam, Vector3 feet, double dt)
     {
-        grass.SetShaderParameter("viewer", feet);
-        flower.SetShaderParameter("viewer", feet);
+        grass.SetShaderParameter(N.Viewer, feet);
+        flower.SetShaderParameter(N.Viewer, feet);
         cloudMesh.Position = new(cam.X, (float)World.AbyssY, cam.Z);
         domeMesh.Position = cam;
         motes.Position = petals.Position = cam + new Vector3(0, 2, 0);
         if (Math.Abs(shownIgnite - ignite) > 0.002)
         {
             shownIgnite = (float)Damp(shownIgnite, ignite, 0.8, dt);
-            dome.SetShaderParameter("ignite", shownIgnite);
+            dome.SetShaderParameter(N.Ignite, shownIgnite);
         }
         Sow(cam.X, cam.Z);
     }

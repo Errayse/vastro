@@ -42,3 +42,5 @@ for (const [dir, ext, list] of [["models", "glb", models], ["audio", "mp3", soun
     else copyFileSync(from, to);
   }
 }
+const gains = JSON.parse(readFileSync(`${root}public/audio/manifest.json`, "utf8"));
+writeFileSync(`${out}audio.json`, JSON.stringify(Object.fromEntries([...sounds].sort().map((n) => [n, { gain: gains[n]?.gain ?? 1 }])), null, 1) + "\n");

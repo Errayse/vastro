@@ -3,6 +3,7 @@ render_mode diffuse_lambert_wrap, shadows_disabled;
 #include "style.gdshaderinc"
 // Руки и оружие: свой угол обзора и сжатая глубина, чтобы ствол не проходил сквозь стены.
 uniform float zoom = 1.0;
+uniform float painted = 0.0;
 
 void vertex() {
 	sp = VERTEX;
@@ -18,6 +19,6 @@ void vertex() {
 }
 void fragment() {
 	vec3 n = NORMAL;
-	style(texture(map, UV).rgb * tint.rgb, UV, VERTEX, VIEW, INV_VIEW_MATRIX, vec4(0.0), n, ALBEDO, METALLIC, ROUGHNESS, AO, EMISSION);
+	style(mix(texture(map, UV).rgb * tint.rgb, COLOR.rgb, painted), UV, VERTEX, VIEW, INV_VIEW_MATRIX, vec4(0.0), n, ALBEDO, METALLIC, ROUGHNESS, AO, EMISSION);
 	NORMAL = n;
 }

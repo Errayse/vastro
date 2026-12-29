@@ -1,0 +1,206 @@
+{
+ "amb_tide": {
+  "gain": 0.4
+ },
+ "amb_wind": {
+  "gain": 0.4
+ },
+ "ammo_low": {
+  "gain": 0.4
+ },
+ "beacon_done": {
+  "gain": 0.85
+ },
+ "beacon_loop": {
+  "gain": 0.35
+ },
+ "beacon_start": {
+  "gain": 0.62
+ },
+ "blade_hit": {
+  "gain": 0.58
+ },
+ "boss_death": {
+  "gain": 0.9
+ },
+ "boss_intro": {
+  "gain": 0.85
+ },
+ "boss_roar": {
+  "gain": 0.85
+ },
+ "casing_1": {
+  "gain": 0.2
+ },
+ "casing_2": {
+  "gain": 0.2
+ },
+ "chest_open": {
+  "gain": 0.6
+ },
+ "crab_block": {
+  "gain": 0.42
+ },
+ "crab_charge": {
+  "gain": 0.57
+ },
+ "dash": {
+  "gain": 0.5
+ },
+ "downed": {
+  "gain": 0.65
+ },
+ "elite_spawn": {
+  "gain": 0.68
+ },
+ "empty_click": {
+  "gain": 0.4
+ },
+ "enemy_death_big": {
+  "gain": 0.65
+ },
+ "enemy_death_small": {
+  "gain": 0.48
+ },
+ "enemy_leap": {
+  "gain": 0.48
+ },
+ "enemy_shoot": {
+  "gain": 0.5
+ },
+ "enemy_spawn": {
+  "gain": 0.5
+ },
+ "explosion": {
+  "gain": 0.78
+ },
+ "footstep_1": {
+  "gain": 0.22
+ },
+ "footstep_2": {
+  "gain": 0.22
+ },
+ "footstep_3": {
+  "gain": 0.22
+ },
+ "grapple_attach": {
+  "gain": 0.55
+ },
+ "grapple_fire": {
+  "gain": 0.5
+ },
+ "heal": {
+  "gain": 0.5
+ },
+ "hit": {
+  "gain": 0.4
+ },
+ "hit_crit": {
+  "gain": 0.5
+ },
+ "hurt": {
+  "gain": 0.6
+ },
+ "ignite": {
+  "gain": 0.5
+ },
+ "isle_bird": {
+  "gain": 0.5
+ },
+ "isle_drip": {
+  "gain": 0.5
+ },
+ "isle_leaves": {
+  "gain": 0.5
+ },
+ "jelly_zap": {
+  "gain": 0.37
+ },
+ "jump": {
+  "gain": 0.35
+ },
+ "jump_double": {
+  "gain": 0.4
+ },
+ "jumppad": {
+  "gain": 0.6
+ },
+ "kill": {
+  "gain": 0.55
+ },
+ "land": {
+  "gain": 0.45
+ },
+ "moth_screech": {
+  "gain": 0.5
+ },
+ "music_boss": {
+  "gain": 0.58
+ },
+ "music_calm": {
+  "gain": 0.84
+ },
+ "music_combat": {
+  "gain": 0.66
+ },
+ "music_victory": {
+  "gain": 0.85
+ },
+ "pickup_spark": {
+  "gain": 0.35
+ },
+ "reload_end": {
+  "gain": 0.5
+ },
+ "reload_start": {
+  "gain": 0.45
+ },
+ "shot_match": {
+  "gain": 0.46
+ },
+ "shot_revolver": {
+  "gain": 0.62
+ },
+ "shot_shotgun": {
+  "gain": 0.72
+ },
+ "shot_smg": {
+  "gain": 0.42
+ },
+ "shot_sub": {
+  "gain": 0.7
+ },
+ "shot_tail": {
+  "gain": 0.3
+ },
+ "slam": {
+  "gain": 0.9
+ },
+ "slide_loop": {
+  "gain": 0.35
+ },
+ "splash_1": {
+  "gain": 0.38
+ },
+ "splash_2": {
+  "gain": 0.41
+ },
+ "tide_fall": {
+  "gain": 0.41
+ },
+ "tide_rise": {
+  "gain": 0.51
+ },
+ "tram_arrive": {
+  "gain": 0.65
+ },
+ "ui_click": {
+  "gain": 0.35
+ },
+ "wave_warning": {
+  "gain": 0.7
+ },
+ "weapon_swap": {
+  "gain": 0.42
+ }
+}
