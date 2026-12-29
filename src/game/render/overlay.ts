@@ -18,7 +18,7 @@ export interface Marker {
   p: V3;
   label: string;
   color: string;
-  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox" | "stash" | "cave" | "haven";
+  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox" | "shrine" | "font" | "rift" | "bot" | "hearth" | "stash" | "cave" | "haven";
   clampEdge: boolean;
   progress?: number;
   maxDist?: number;
@@ -504,6 +504,24 @@ export class Overlay {
         break;
       case "mailbox":
         c.rect(x - 6.5, y - 4.5, 13, 9); c.moveTo(x - 6.5, y - 4.5); c.lineTo(x, y + 1); c.lineTo(x + 6.5, y - 4.5); c.stroke();
+        break;
+      case "shrine":
+        c.moveTo(x, y - 7); c.lineTo(x + 6, y - 1); c.lineTo(x + 2.5, y + 6); c.lineTo(x - 2.5, y + 6); c.lineTo(x - 6, y - 1); c.closePath(); c.stroke();
+        c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill();
+        break;
+      case "font":
+        c.arc(x, y - 1, 6, 0, Math.PI); c.closePath(); c.moveTo(x, y + 5); c.lineTo(x, y + 7); c.moveTo(x, y - 7); c.lineTo(x, y - 3); c.stroke();
+        break;
+      case "rift":
+        c.arc(x, y - 1, 5, 0.6, 5.6); c.moveTo(x - 3, y + 3); c.lineTo(x, y + 7); c.lineTo(x + 3, y + 3); c.stroke();
+        break;
+      case "bot":
+        c.arc(x, y + 1, 5, 0, 7); c.moveTo(x, y - 4); c.lineTo(x, y - 7); c.stroke();
+        c.beginPath(); c.arc(x - 1.8, y, 1.1, 0, 7); c.arc(x + 1.8, y, 1.1, 0, 7); c.fill();
+        break;
+      case "hearth":
+        c.moveTo(x, y - 7); c.quadraticCurveTo(x + 6, y - 1, x + 4, y + 3); c.quadraticCurveTo(x, y + 6, x - 4, y + 3); c.quadraticCurveTo(x - 5, y, x, y - 7); c.fill();
+        c.beginPath(); c.moveTo(x - 6, y + 7); c.lineTo(x + 6, y + 7); c.stroke();
         break;
       case "haven":
         c.moveTo(x, y - 7); c.quadraticCurveTo(x + 7, y, x + 4, y + 5); c.lineTo(x - 4, y + 5); c.quadraticCurveTo(x - 7, y, x, y - 7); c.fill();

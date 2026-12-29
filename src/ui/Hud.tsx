@@ -9,6 +9,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { SPEAKERS, type Said } from "@/game/story";
 import { Art, Face, hex as css, tone } from "./art";
+import { AbyssHud } from "./Abyss";
 import { Icon, Part, Spark } from "./icons";
 
 export function Hud({ game, s }: { game: Game; s: UiState }) {
@@ -27,7 +28,8 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
   return (
     <>
       {h && (
-        <div className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
+        <div style={{ "--dark": h.abyss?.dark ?? 0 } as React.CSSProperties} className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
+          {h.abyss && <div className="gloom" aria-hidden="true" />}
           <div className="hud-tl">
             <div key={h.level} className="lvl" title="Уровень отряда"><b><small>ур.</small>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
             <div className="sparks"><Spark />{h.sparks}{h.phase === "camp" && <><Part />{h.parts}</>}</div>
@@ -45,6 +47,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               <div className="boss">
                 <b>{ENEMIES[h.boss.type].name}</b><span>{BOSS_TITLES[h.boss.type]}</span>
                 <div><i style={{ transform: `scaleX(${h.boss.hp})` }} /></div>
+                {h.abyss && <AbyssHud a={h.abyss} keys={keys} />}
               </div>
             ) : h.lock ? (
               <div className="boss">
@@ -57,7 +60,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
                 <div><dt>Всего</dt><dd>{Math.round(h.meter.total)}</dd></div>
                 <div><dt>Криты</dt><dd>{Math.round(h.meter.crit * 100)}%</dd></div>
               </dl>
-            )) : (
+            )) : h.phase === "abyss" ? h.abyss && <AbyssHud a={h.abyss} keys={keys} /> : (
               <div className="beacons" aria-label="Маяки">
                 {h.beacons.map((b, i) => <i key={i} className={b >= 1 ? "lit" : h.active === i ? "hot" : ""} style={{ "--p": b } as React.CSSProperties} />)}
               </div>
@@ -130,7 +133,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
           {h.down && (
             <div className="downed" role="status">
               <b>{h.down.dead ? "Фитиль погас" : "Ты гаснешь"}</b>
-              <span>{h.down.dead ? "Вернёшься, когда вспыхнет следующий маяк" : h.down.spare ? `Запасной фитиль загорится через ${Math.ceil(h.down.t)}` : h.team.length ? `Товарищ может вернуть тебе огонь. ${Math.ceil(h.down.t)}` : "Огонь уходит"}</span>
+              <span>{h.down.dead ? h.phase === "abyss" ? "Вернёшься, когда отряд пройдёт ярус" : "Вернёшься, когда вспыхнет следующий маяк" : h.down.spare ? `Запасной фитиль загорится через ${Math.ceil(h.down.t)}` : h.team.length ? `Товарищ может вернуть тебе огонь. ${Math.ceil(h.down.t)}` : "Огонь уходит"}</span>
             </div>
           )}
         </div>

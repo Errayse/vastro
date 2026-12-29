@@ -160,7 +160,7 @@ describe("the same island for everybody", () => {
     const w = new World(3, 0, HOME[0]);
     const raw = dumpWorld(w).join("");
     expect(readDump(raw, PROP_MODELS)).not.toBeNull();
-    for (const bad of ["", "{}", "null", raw.slice(0, -9), raw.replace('"model":"tram"', '"model":"nope"'), raw.replace('"kind":"gate"', '"kind":"door"'), raw.replace(/"tideY":[^,]+/, '"tideY":null')]) expect(readDump(bad, PROP_MODELS)).toBeNull();
+    for (const bad of ["", "{}", "null", raw.slice(0, -9), raw.replace('"model":"tram"', '"model":"nope"'), raw.replace('"kind":"gate"', '"kind":"nope"'), raw.replace(/"tideY":[^,]+/, '"tideY":null')]) expect(readDump(bad, PROP_MODELS)).toBeNull();
   });
 });
 

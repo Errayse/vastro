@@ -14,6 +14,7 @@ export const BINDS = [
   { id: "skill", name: "Способность героя", key: "KeyV" },
   { id: "reload", name: "Перезарядка", key: "KeyR" },
   { id: "swap", name: "Сменить оружие", key: "KeyX" },
+  { id: "flare", name: "Бросить факел в бездне", key: "KeyG" },
   { id: "use", name: "Действие", key: "KeyF" },
   { id: "perks", name: "Выбор осколков", key: "Tab" },
   { id: "map", name: "Карта острова", key: "KeyM" },

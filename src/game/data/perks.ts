@@ -1,4 +1,5 @@
 import type { Rng } from "../core/util";
+import { ALL_BOONS } from "./boons";
 import type { ClassId } from "./classes";
 
 export type Rarity = "common" | "rare" | "epic" | "legendary";
@@ -70,6 +71,11 @@ export interface Stats {
   attune: number;
   /** Bonus damage per 10 health above the usual 120. */
   weight: number;
+  /** Multipliers of healing and of the harm that the dark of the abyss does. */
+  heal: number;
+  dark: number;
+  /** Share of health lost every second. */
+  drain: number;
 }
 /** No sum of armor lets less than this share of damage through. */
 export const ARMOR_CAP = 0.6;
@@ -77,7 +83,7 @@ export const baseStats = (): Stats => ({
   dmg: 1, fireRate: 1, reload: 1, mag: 1, crit: 0, critMul: 2, maxHp: 120, hpMul: 1, regen: 0, armor: 0, shield: 0,
   speed: 1, jumps: 2, dashes: 2, dashCd: 1, hookCd: 1, spell: 1, spellCd: 1, lifesteal: 0, aoe: 1, xp: 1, luck: 0,
   burn: 0, frost: 0, shock: 0, multishot: 0, jump: 1, grav: 1, dashPow: 1, skill: 1, skillCd: 1, glide: 0, skate: 0,
-  gun: 1, melee: 1, swing: 1, reach: 1, leech: 0, guard: 1, taken: 1, noncrit: 1, shieldMul: 1, shieldRate: 1, regenMul: 1, attune: 0, weight: 0,
+  gun: 1, melee: 1, swing: 1, reach: 1, leech: 0, guard: 1, taken: 1, noncrit: 1, shieldMul: 1, shieldRate: 1, regenMul: 1, attune: 0, weight: 0, heal: 1, dark: 1, drain: 0,
 });
 
 /** Last step after every source has had its say: totals that depend on other totals, and the limits. */
@@ -163,6 +169,8 @@ export interface PerkDef {
   apply?: (s: Stats, n: number) => void;
   /** Offered only to this class. */
   cls?: ClassId;
+  /** Picture borrowed from another card. */
+  art?: string;
 }
 
 const P = (
@@ -252,7 +260,7 @@ export const STYLES: readonly StyleDef[] = [
   S("blood", "drop", "Масло из жил", "Заклинания можно читать без перезарядки за 14% здоровья", "Здоровье уходит, даже если промахнулся"),
   S("casings", "burst", "Дождь гильз", "Перезарядка выпускает волну. Чем пустее магазин, тем она сильнее", "−20% к магазину", (s) => { s.mag -= 0.2; }),
 ];
-export const PERK_BY_ID: ReadonlyMap<string, PerkDef> = new Map([...PERKS, ...STYLES].map((p) => [p.id, p]));
+export const PERK_BY_ID: ReadonlyMap<string, PerkDef> = new Map([...PERKS, ...STYLES, ...ALL_BOONS].map((p) => [p.id, p]));
 
 export type Build = Record<string, number>;
 

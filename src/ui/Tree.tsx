@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { freePoints, levelFromXp, takenBy } from "@/game/data/meta";
+import { DEEP_CAP } from "@/game/data/abyss";
+import { freePoints, pointsOf, takenBy } from "@/game/data/meta";
 import { baseStats, settle } from "@/game/data/perks";
 import {
-  applyTree, BRANCH_IDS, BRANCHES, EDGES, follow, linesOf, NODES, pathTo, PLANS, POINTS_PER_LEVEL, pointsAt, rooted, spentOn, START, treeOf, UPGRADES, WIDE,
+  applyTree, BRANCH_IDS, BRANCHES, EDGES, follow, linesOf, NODES, pathTo, PLANS, POINTS_PER_LEVEL, rooted, spentOn, START, treeOf, UPGRADES, WIDE,
   type NodeDef, type Plan, type UpgradeDef,
 } from "@/game/data/tree";
 import { clamp } from "@/game/core/util";
@@ -68,7 +69,7 @@ export function Tree({ game }: { game: Game }) {
     }
     set([...taken, ...way], "tree_buy");
   };
-  const plan = (it: Plan) => set(follow(p.cls, it, pointsAt(levelFromXp(p.xp))), "tree_buy");
+  const plan = (it: Plan) => set(follow(p.cls, it, pointsOf(p)), "tree_buy");
   const zoom = (k: number) => setCam((c) => ({ ...c, k: clamp(c.k * k, 1, 3) }));
   const move = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -153,7 +154,7 @@ export function Tree({ game }: { game: Game }) {
             {lost > 0 && <em>Нажми, чтобы вернуть {points(lost)}</em>}
           </div>
         )}
-        <div className="web-points"><b>{free}</b><span>{plural(free, "свободное очко", "свободных очка", "свободных очков")}<small>+{POINTS_PER_LEVEL} за уровень</small></span></div>
+        <div className="web-points"><b>{free}</b><span>{plural(free, "свободное очко", "свободных очка", "свободных очков")}<small>+{POINTS_PER_LEVEL} за уровень, до {DEEP_CAP} за свет бездны</small></span></div>
         <div className="web-tools">
           <div className="seg">
             <button aria-pressed={side === "hero"} onClick={() => setSide(side === "hero" ? null : "hero")}>Герой</button>

@@ -54,8 +54,11 @@ const SHINE: Record<string, { color: number; y: number; power: number; far?: num
   mushroom: { color: 0x7affd8, y: 2.6, power: 34 }, boiler: { color: 0xff8a40, y: 2.4, power: 60 }, forge: { color: 0xff8a40, y: 1.6, power: 50 }, tram: { color: 0xffd9a0, y: 4.5, power: 80 },
   // The hall of the boss is lit from above, or the fight would be lost in the dark.
   gate: { color: 0xcfe0ff, y: 17, power: 520, far: 70 },
+  shrine: { color: 0xb050ff, y: 2, power: 46 }, font: { color: 0x8fe8ff, y: 1.6, power: 34 }, rift: { color: 0x7a5cff, y: 1.4, power: 40 },
 };
 const SHINING = 6;
+/** In the abyss little shines by itself: painted lamps and crystals keep this much of their glow. */
+const DEEP_GLOW = 0.3;
 /** Squares of grass sown in one frame while running. */
 const SOW = 2;
 
@@ -93,6 +96,11 @@ export class Environment {
   private readonly lights: { light: THREE.PointLight; at: number }[] = [];
   private lantern: THREE.PointLight | null = null;
 
+  /** A floor of the abyss: total darkness. */
+  private get deep() {
+    return this.world.level.depth !== undefined;
+  }
+
   constructor(readonly world: World, scene: THREE.Scene, private readonly q: Quality) {
     const b = world.biome;
     this.sky = new Sky(b);
@@ -109,8 +117,8 @@ export class Environment {
     // What the star does not reach is lit by the whole sky at once.
     this.glow = skyLight({ top: b.skyTop, mid: b.skyMid, low: b.skyLow, ground: b.hemiGround, star: b.moon, sun: shared.uSunDir.value });
     scene.environment = this.glow?.texture ?? null;
-    scene.environmentIntensity = world.roof ? 0.35 : 0.9;
-    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
+    scene.environmentIntensity = this.deep ? 0.06 : world.roof ? 0.35 : 0.9;
+    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, this.deep ? 0.3 : world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
     this.sun = new THREE.DirectionalLight(b.moon, b.moonIntensity);
     // The vault would keep every ray of the star out.
     if (q.shadow && !world.roof) {
@@ -270,17 +278,18 @@ export class Environment {
   /** Where light comes from when there is no sky. */
   private buildLights() {
     const w = this.world;
-    const things = [...w.props, ...w.pois.map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 })), ...(w.level.delve ? [{ model: "gate", ...w.arena, s: 1 }] : [])];
+    // In the abyss only the font has a light of its own; the rest is up to the robot.
+    const things = [...(this.deep ? [] : w.props), ...w.pois.filter((p) => !this.deep || p.kind === "font").map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 })), ...(w.level.delve ? [{ model: "gate", ...w.arena, s: 1 }] : [])];
     for (const p of things) {
       const o = SHINE[p.model];
       if (o) this.shine.push({ x: p.x, y: p.y + o.y * p.s, z: p.z, color: o.color, power: o.power, far: o.far ?? 30 });
     }
-    for (let i = 0; i < SHINING; i++) {
+    for (let i = 0; i < (this.deep ? 1 : SHINING); i++) {
       const light = new THREE.PointLight(0xffffff, 0, 30, 1.6);
       this.lights.push({ light, at: -1 });
       this.group.add(light);
     }
-    this.lantern = new THREE.PointLight(0xffe2b8, 26, 30, 1.5);
+    this.lantern = this.deep ? new THREE.PointLight(0xffe2b8, 2.6, 9, 1.4) : new THREE.PointLight(0xffe2b8, 26, 30, 1.5);
     this.group.add(this.lantern);
   }
 
@@ -292,7 +301,7 @@ export class Environment {
       const d = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z);
       if (d < 75) near.push({ i, d });
     });
-    const want = near.sort((a, b) => a.d - b.d).slice(0, SHINING).map((n) => n.i);
+    const want = near.sort((a, b) => a.d - b.d).slice(0, this.lights.length).map((n) => n.i);
     const waiting = want.filter((i) => !this.lights.some((l) => l.at === i));
     for (const l of this.lights) {
       const keep = want.includes(l.at);
@@ -321,7 +330,7 @@ export class Environment {
     const shore = this.world.rule === "tide" ? this.world.tideY : -999;
     m.customProgramCacheKey = () => `ground${fine}${b.vein}`;
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore }, uWorm: { value: new THREE.Color(b.mote).multiplyScalar(this.world.roof ? 1 : 0) } });
+      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore }, uWorm: { value: new THREE.Color(b.mote).multiplyScalar(!this.world.roof ? 0 : this.deep ? 0.12 : 1) } });
       s.vertexShader = s.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aTrail; varying float vTrail; varying vec3 vW; varying vec3 vWN;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTrail = aTrail; vW = (modelMatrix * vec4(position,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);");
@@ -502,6 +511,8 @@ export class Environment {
       const h = w.height(x, z);
       if (h < -3 || w.room(x, z) < 2 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
       if (w.normal(x, z).y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)] > 0.5) continue;
+      // Little grows without any light, and tall grass would hide the robot.
+      if (this.deep && r() < 0.8) continue;
       const patch = this.blade.patch.fbm(x * 0.05, z * 0.05, 2);
       if (patch < (w.roof ? 0.12 : -0.16) && r() < (w.roof ? 0.95 : 0.75)) continue;
       at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
@@ -586,8 +597,8 @@ export class Environment {
   private propMaterial(name: string, map: THREE.Texture | null, far = false) {
     const tree = name.startsWith("tree");
     const m = this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.82, side: tree ? THREE.DoubleSide : THREE.FrontSide }));
-    const glow = GLOW[name] ?? (tree ? 0.75 : 0.7);
-    return stylize(m, { glow, rim: 0.3, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
+    const glow = (GLOW[name] ?? (tree ? 0.75 : 0.7)) * (this.deep ? DEEP_GLOW : 1);
+    return stylize(m, { glow, rim: this.deep ? 0.5 : 0.3, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
   }
 
   private buildProps() {
@@ -762,6 +773,16 @@ export class Environment {
           this.group.add(beam);
           break;
         }
+        case "shrine":
+        case "font":
+        case "cache":
+          this.poiMeshes.set(p.id, make({ shrine: "altar", font: "well", cache: "chest" }[p.kind], p.x, p.y, p.z, p.yaw));
+          break;
+        // The robot's own view draws these.
+        case "rift":
+        case "door":
+        case "hearth":
+          break;
         case "chest":
         case "nest":
           this.poiMeshes.set(p.id, make("chest", p.x, p.y, p.z, p.yaw));
@@ -903,7 +924,7 @@ export class Environment {
     const kind = this.world.pois[id]?.kind;
     if (!m || kind === "beacon") return;
     (m.material as THREE.MeshStandardMaterial).color.setScalar(0.35);
-    if (kind === "chest" || kind === "nest") m.rotation.x = -0.12;
+    if (kind === "chest" || kind === "nest" || kind === "cache") m.rotation.x = -0.12;
   }
 
   showPoi(id: number, on: boolean) {

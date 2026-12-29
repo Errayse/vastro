@@ -55,7 +55,7 @@ export interface Pad extends V3 {
   vy: number;
   vz: number;
 }
-export type PoiKind = "beacon" | "chest" | "altar" | "well" | "gate" | "tram" | "nest" | "quest" | "mailbox" | "stash" | "cave" | "haven";
+export type PoiKind = "beacon" | "chest" | "altar" | "well" | "gate" | "tram" | "nest" | "quest" | "mailbox" | "stash" | "cave" | "haven" | "shrine" | "font" | "rift" | "cache" | "door" | "hearth";
 export interface Poi extends V3 {
   id: number;
   kind: PoiKind;
@@ -86,7 +86,7 @@ export const SOLID: Record<string, { r: number; h: number } | undefined> = {
   lamp: { r: 0.2, h: 4 }, gear: { r: 1.8, h: 4 }, statue: { r: 1.25, h: 4 }, beacon: { r: 1.45, h: 9 },
   boat: { r: 1.7, h: 2.4 }, shellbig: { r: 0.95, h: 3 }, boiler: { r: 1.5, h: 4.4 }, clock: { r: 1, h: 6.2 }, face: { r: 2.1, h: 3.4 }, hand: { r: 1.1, h: 4 },
   valve: { r: 0.45, h: 1.4 }, forge: { r: 0.8, h: 1.4 }, mailbox: { r: 0.3, h: 1.4 },
-  stash: { r: 0.5, h: 0.8 }, chest: { r: 0.7, h: 0.9 }, altar: { r: 0.9, h: 1.1 }, well: { r: 0.95, h: 0.7 },
+  stash: { r: 0.5, h: 0.8 }, chest: { r: 0.7, h: 0.9 }, altar: { r: 0.9, h: 1.1 }, well: { r: 0.95, h: 0.7 }, shrine: { r: 0.9, h: 1.1 }, font: { r: 0.95, h: 0.7 }, cache: { r: 0.7, h: 0.9 },
 };
 
 /** Flat room an errand needs around its place. */
@@ -181,7 +181,7 @@ export class World {
 
   /** The island's own power; a camp has none. */
   get rule() {
-    return this.camp ? null : this.level.rule;
+    return this.camp || this.level.depth ? null : this.level.rule;
   }
 
   private build(rng: Rng) {
@@ -217,9 +217,15 @@ export class World {
     this.arena = { x: gate.x, y: this.height(gate.x, gate.z), z: gate.z };
     const tramA = Math.atan2(tram.z, tram.x);
     this.tramYaw = tramA;
-    // At the bottom of a dungeon the middle of the hall stays free; its treasure stands aside.
-    if (this.level.delve) this.addPoi("nest", gate.x + 13, gate.z, 0);
-    else this.addPoi("gate", gate.x, gate.z, 0);
+    if (this.level.depth) {
+      this.layAbyss(rng, tramA);
+      return;
+    }
+    // At the bottom of a dungeon the floor has given way: that is the road into the abyss. The treasure stands aside.
+    if (this.level.delve) {
+      this.addPoi("nest", gate.x + 13, gate.z, 0);
+      this.addPoi("rift", gate.x, gate.z, 0);
+    } else this.addPoi("gate", gate.x, gate.z, 0);
     for (const b of beacons) {
       this.addPoi("beacon", b.x, b.z, Math.atan2(gate.x - b.x, gate.z - b.z));
       this.solid("beacon", b.x, b.z, 1);
@@ -254,6 +260,29 @@ export class World {
     this.scatterPads(rng);
   }
 
+  /** A floor of the abyss: the way down through the halls, hidden stores off it, and a hall at the end where the robot drills. */
+  private layAbyss(rng: Rng, a: number) {
+    const [gate, tram] = this.places;
+    this.spawn = { x: tram.x - Math.cos(a) * 3, y: this.height(tram.x, tram.z), z: tram.z - Math.sin(a) * 3 };
+    this.walk = new Flow(this.footing, this.spawn.x, this.spawn.z);
+    const from = Math.atan2(this.spawn.z - gate.z, this.spawn.x - gate.x);
+    const put = (kind: PoiKind, x: number, z: number, r: number) => {
+      this.addPoi(kind, x, z, Math.atan2(gate.x - x, gate.z - z));
+      this.clearings.push({ x, z, r });
+      this.solid(kind, x, z, 1);
+    };
+    for (const turn of [Math.PI - 0.55, Math.PI + 0.55]) put("door", gate.x + Math.cos(from + turn) * 17, gate.z + Math.sin(from + turn) * 17, 4);
+    put("font", gate.x + Math.cos(from + Math.PI / 2) * 14, gate.z + Math.sin(from + Math.PI / 2) * 14, 3);
+    // Room for a small camp: the crew rests here while the floor is quiet.
+    put("hearth", gate.x + Math.cos(from - Math.PI / 2) * 12, gate.z + Math.sin(from - Math.PI / 2) * 12, 6);
+    // Stores lie away from the robot's way: whoever wants them leaves the light.
+    const rail = railOf(this);
+    const off = (x: number, z: number) => Math.min(...rail.map((p) => Math.hypot(p.x - x, p.z - z)));
+    const halls = this.places.slice(2).map((p) => ({ p, d: off(p.x, p.z) })).filter((o) => o.d > 11 && this.walk.far(o.p.x, o.p.z) < Infinity).sort((q, w) => q.d - w.d);
+    for (const { p } of halls.slice(0, 6)) put("cache", p.x, p.z, 4);
+    this.scatterProps(rng);
+  }
+
   /** The halls where the dark can shut people in, the last one at the bottom. */
   get halls(): readonly { x: number; z: number; r: number }[] {
     return [...this.places.filter((p) => p.k === "spot"), ...this.places.slice(0, 1)];
@@ -262,6 +291,15 @@ export class World {
   /** What would spoil a run on this layout. */
   private inspect(): string[] {
     const out: string[] = [];
+    if (this.level.depth) {
+      const caches = this.pois.filter((p) => p.kind === "cache").length;
+      if (this.pois.some((p) => this.walk.far(p.x, p.z) === Infinity)) out.push("не дойти в бездне");
+      if (caches < 3) out.push("не хватило места: cache");
+      const rail = railOf(this);
+      const end = rail[rail.length - 1];
+      if (Math.hypot(end.x - this.arena.x, end.z - this.arena.z) > 4 || end.s < 70 || end.s > 340) out.push("не дойти: arena");
+      return out;
+    }
     const count = (k: PoiKind) => this.pois.filter((p) => p.kind === k).length;
     for (const p of this.pois) if (!p.high && this.walk.far(p.x, p.z) === Infinity) out.push(`не дойти: ${p.kind}`);
     if (this.level.haven && !count("haven")) out.push("нет места для лагеря");
@@ -437,8 +475,10 @@ export class World {
 
   /** What a level of this width must offer besides the beacons. */
   private wanted(): [PoiKind, number][] {
-    if (this.level.delve) return [["nest", 1], ["chest", 3], ["altar", 1], ["well", 1]];
-    return [["cave", 1], ["quest", Math.min(PLACED.length, this.many(2, 1.2))], ["nest", this.many(1, 1.25)], ["altar", this.many(1, 0.8)], ["mailbox", 1], ["chest", this.many(4, 0.8)], ["well", this.many(2)]];
+    // What only the dungeons have.
+    const only: [PoiKind, number][] = this.roof ? [["shrine", 1], ["font", 1]] : [];
+    if (this.level.delve) return [["nest", 1], ["chest", 3], ["altar", 1], ["well", 1], ...only];
+    return [["cave", 1], ["quest", Math.min(PLACED.length, this.many(2, 1.2))], ["nest", this.many(1, 1.25)], ["altar", this.many(1, 0.8)], ["mailbox", 1], ["chest", this.many(4, 0.8)], ["well", this.many(2)], ...only];
   }
 
   private scatterPois(rng: Rng) {
@@ -642,6 +682,7 @@ export class World {
     const many = { few: 0.55, normal: 1, many: 1.25 }[this.level.trees ?? "normal"];
     place(this.biome.trees, Math.round(LAND[this.level.land].trees * many * this.scale ** 1.9), wood ? 4.6 : 5, wood ? 0.95 : 0.75, wood ? 1.7 : 1.45, true);
     place(this.biome.props, this.many(62, 1.7), 11, 0.8, 1.7);
+    if (this.level.depth) return;
     this.lightRoads();
     for (const p of this.pois) {
       if (p.kind !== "beacon" && p.kind !== "gate") continue;
@@ -858,6 +899,20 @@ export class World {
     if (l < 0.5) return true;
     return !this.raycast(a, { x: dx / l, y: dy / l, z: dz / l }, l - 0.3);
   }
+}
+
+/** The way of the robot through a floor of the abyss: corners, and metres walked up to each. */
+export function railOf(w: World): { x: number; z: number; s: number }[] {
+  const flow = new Flow(w.footing, w.arena.x, w.arena.z);
+  const out = [{ x: w.spawn.x, z: w.spawn.z, s: 0 }];
+  for (let i = 0; i < 300; i++) {
+    const p = out[out.length - 1];
+    const q = flow.next(w, p.x, p.z);
+    const d = q ? Math.hypot(q.x - p.x, q.z - p.z) : 0;
+    if (!q || d < 0.01) break;
+    out.push({ ...q, s: p.s + d });
+  }
+  return out;
 }
 
 function inside(c: Collider, x: number, z: number, pad: number) {
