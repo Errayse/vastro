@@ -4,7 +4,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Speech } from "./Hud";
 import { Face, hex } from "./art";
-import { Ember } from "./icons";
+import { Ember, Part } from "./icons";
 
 export function End({ game, s }: { game: Game; s: UiState }) {
   const e = s.end;
@@ -15,7 +15,7 @@ export function End({ game, s }: { game: Game; s: UiState }) {
       <section>
         <h1>{e.win ? "Рассвет" : "Фонари погасли"}</h1>
         <p className="lead">{e.win ? "Крышка сорвана, и Вастро проснулась. Она проживёт недолго для звезды, зато светит по-настоящему. На островах скрипят ставни: кто-то возвращается домой." : "Тишь сомкнулась, но маяки помнят тепло. Трамвай уйдёт снова."}</p>
-        <div className="plate gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}. Дерево ждёт в мастерской</em>}</div>
+        <div className="plate gain"><Ember /><b>+{e.embers}</b><span>углей для мастерской</span>{e.parts > 0 && <><Part /><b>+{e.parts}</b><span>деталей</span></>}{e.levelUp > 0 && <em>Новый уровень: {levelFromXp(game.profile.xp)}. Дерево ждёт в мастерской</em>}</div>
         <dl className="stats">
           <div><dt>Время</dt><dd>{formatTime(e.time)}</dd></div>
           <div><dt>Маяки</dt><dd>{e.beacons}</dd></div>

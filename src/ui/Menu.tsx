@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
 import { LETTERS } from "@/game/data/story";
+import { TALKS } from "@/game/data/talks";
+import { SPEAKERS } from "@/game/story";
 import { DIFFICULTIES, freePoints, levelFromXp, PLAYER_COLORS, xpForLevel } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
@@ -102,6 +104,7 @@ function Solo({ game, back, toHero }: { game: Game; back: () => void; toHero: ()
 
 function Story({ game, back }: { game: Game; back: () => void }) {
   const known = LETTERS.filter((l) => game.profile.letters.includes(l.id));
+  const told = TALKS.filter((t) => game.profile.talks.includes(t.id));
   useEffect(() => () => game.voice.stop(), [game]);
   return (
     <Panel title="Почему темно" back={back}>
@@ -120,6 +123,16 @@ function Story({ game, back }: { game: Game; back: () => void }) {
               <summary>{l.title}</summary>
               <p>{l.text}</p>
               <button className="secondary" onClick={() => game.voice.read(l)}>Послушать</button>
+            </details>
+          ))}
+        </div>
+        <h3>Разговоры у костра: {told.length}</h3>
+        {told.length === 0 && <p className="muted">Перед каждым островом трамвай стоит в лагере. Подсядь к Вере или к тому, кто греется у огня.</p>}
+        <div className="diary">
+          {told.map((t) => (
+            <details key={t.id}>
+              <summary>{SPEAKERS[t.who]}. {t.title}</summary>
+              {t.lines.map(([who, text], i) => <p key={i}><b>{who === "me" ? "Ты" : SPEAKERS[who]}:</b> {text}</p>)}
             </details>
           ))}
         </div>

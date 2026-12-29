@@ -1,4 +1,5 @@
 import { CLASS_IDS, CLASSES, isClass, type ClassId, type Kit } from "./classes";
+import type { CharmId, FitId, GunGear, SkinId } from "./gear";
 import type { SpellId } from "./spells";
 import { pointsAt, rooted, settleOld, type Upgrades } from "./tree";
 import type { WeaponId } from "./weapons";
@@ -42,6 +43,20 @@ export interface Profile {
   /** Lines of the story already heard and letters already found. */
   heard: string[];
   letters: string[];
+  /** Conversations finished in the camps. */
+  talks: string[];
+  /** How the last run ended, so that Vera has something to say about it. */
+  last: { win: boolean; stage: number } | null;
+  /** Brass parts for the workbench, and everything made of them. */
+  parts: number;
+  gear: Partial<Record<WeaponId, GunGear>>;
+  fits: FitId[];
+  charms: CharmId[];
+  worn: CharmId[];
+  /** Skins bought, the one each hero wears, and the finish of each weapon. */
+  skins: SkinId[];
+  skin: Partial<Record<ClassId, SkinId>>;
+  finish: Partial<Record<WeaponId, SkinId>>;
 }
 
 export const PLAYER_COLORS = [0xffb14a, 0x5fe3d0, 0xff7aa8, 0x9db4ff, 0xb8f069, 0xf4f0e6] as const;
@@ -54,7 +69,7 @@ export const defaultProfile = (): Profile => ({
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
   settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
-  heard: [], letters: [],
+  heard: [], letters: [], talks: [], last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;

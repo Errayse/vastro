@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { assertNever, type V3 } from "../core/util";
 import { ENEMIES } from "../data/enemies";
-import { isFlying, WEAPONS, type Element, type FlyingKind, type WeaponId } from "../data/weapons";
+import { gunDef } from "../data/gear";
+import { isFlying, type Element, type FlyingKind, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import type { EnemyView } from "../render/actors";
 import type { ProjKind } from "../sim/protocol";
@@ -113,6 +114,10 @@ export class Shots {
   own(s: OwnShot, mine = true) {
     this.own_.push({ ...s, p: { ...s.p }, v: { ...s.v }, mine, trail: 0, target: null, seen: new Set(), turns: 0, prev: { ...(s.from ?? s.p) }, age: 0, set: false });
   }
+  /** The weapon behind a shot, with what the bench has done to it. */
+  private defOf(kind: FlyingKind) {
+    return this.g.combat?.def(WEAPON_OF[kind]) ?? gunDef(WEAPON_OF[kind]);
+  }
   /** Sets off every mine this player has laid. */
   detonate() {
     for (const s of this.own_) if (s.kind === "mine" && s.mine && s.age > 0.15) s.life = 0;
@@ -200,7 +205,7 @@ export class Shots {
   /** Arrows pass through, discs turn from wall to wall and to the next enemy, needles bend toward theirs. False when it is spent. */
   private fly(s: Live, kind: FlyingKind, dt: number): boolean {
     const { world, fx, audio, combat } = this.g;
-    const def = WEAPONS[WEAPON_OF[kind]];
+    const def = this.defOf(kind);
     const color = OWN[s.kind].color;
     if (s.kind === "needle") {
       if (!s.target || !this.g.enemies.views.has(s.target.id)) s.target = this.ahead(s, 26, 0.86);
@@ -328,9 +333,9 @@ export class Shots {
     if (s.kind === "arrow" && s.r > 0) {
       fx.explosion(s.p, s.r, OWN.arrow.color);
       audio.play("explosion", { at: s.p, vol: 0.55, rate: 1.3 });
-      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, WEAPONS.bow.dmg * 0.55 * s.dmg, "none", 6, false);
+      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, this.defOf("arrow").dmg * 0.55 * s.dmg, "none", 6, false);
     } else if (s.kind === "ball" || s.kind === "mine") {
-      const def = WEAPONS[WEAPON_OF[s.kind]];
+      const def = this.defOf(s.kind);
       if (s.mine) this.g.boom(s.p, def.aoe, def.dmg * (s.kind === "ball" ? 0.8 : 1) * s.dmg, s.el === "none" ? "fire" : s.el, 12);
       if (s.mine) this.g.shakeAt(s.p, 0.5);
     } else if (s.kind === "disc") fx.burst(s.p, { n: 9, color: 0xffffff, color2: OWN.disc.color, speed: 6, size: 0.24, life: 0.4, streak: 1 });
