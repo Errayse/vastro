@@ -58,7 +58,8 @@ export interface Enemy extends V3 {
   sub: number;
   a: number;
   goal: V3;
-  nest: boolean;
+  /** The nest it guards, or -1. */
+  nest: number;
   dead: boolean;
   affix: Affix | null;
   /** The veil of an elite still holds. */
@@ -100,6 +101,9 @@ export const xpNeed = (level: number) => Math.round(55 * 1.19 ** (level - 1) + 2
 
 const STEP = 1 / 30;
 const ENEMY_CAP = 58;
+/** Metres from everybody at which an enemy is given up, and the reach of the search for a way to a player. */
+const LEFT = 125;
+const CHASE = 260;
 /** Fastest a leap can carry an enemy, m/s. */
 const LEAP_SPEED = 45;
 
@@ -138,8 +142,12 @@ export class HostSim {
   private wipeT = 0;
   private endT = -1;
   private dnQueue = new Map<number, [number, number, number, number][]>();
-  private nestId = -1;
-  private nestAwake = false;
+  private readonly nests = new Set<number>();
+  /** How hard the last seconds were for the crew, 0 to 1, and the breath of the night: it presses until they have had enough, holds, then leaves them alone. */
+  private stress = 0;
+  private breath: "build" | "peak" | "rest" = "build";
+  private breathT = 0;
+  private farT = 0;
   /** Walking distances to every player, made anew as they move. */
   private readonly flows = new Map<number, { at: number; t: number; flow: Flow }>();
 
@@ -214,8 +222,9 @@ export class HostSim {
     this.phase = phase;
     this.credits = 0;
     this.spawnT = 6;
-    this.nestAwake = false;
-    this.nestId = this.world.pois.find((p) => p.kind === "nest")?.id ?? -1;
+    this.nests.clear();
+    this.stress = this.breathT = 0;
+    this.breath = "build";
     for (const p of this.players.values()) p.seen = false;
     this.emit(this.stageMsg());
     this.emit({ k: "phase", phase });
@@ -229,7 +238,11 @@ export class HostSim {
     return this.time - this.rest;
   }
   get threat() {
-    return 1 + this.stage * 1.15 + (this.age / 60) * 0.13 + this.lit * 0.16;
+    return 1 + this.stage * 1.15 + this.minutes * 0.13 + this.lit * 0.16;
+  }
+  /** Minutes by the clock the night grows stronger by. Wide islands take longer, so it runs slower than the real one. */
+  private get minutes() {
+    return (this.age / 60) * 0.7;
   }
   alive() {
     return [...this.players.values()].filter((p) => p.seen && !(p.s.flags & (PF.down | PF.dead)));
@@ -238,6 +251,8 @@ export class HostSim {
   setState(slot: number, s: PlayerState) {
     const p = this.players.get(slot);
     if (!p) return;
+    const fell = s.flags & PF.down && !(p.s.flags & PF.down);
+    if (p.seen) this.stress = clamp01(this.stress + Math.max(0, p.s.hp - s.hp) * 1.1 + (fell ? 0.6 : 0));
     p.s = s;
     p.seen = true;
   }
@@ -312,7 +327,7 @@ export class HostSim {
         this.emit({ k: "used", id, by: p.slot });
         break;
       case "nest":
-        if (!this.nestAwake || [...this.enemies.values()].some((e) => e.nest)) return;
+        if (!this.nests.has(id) || [...this.enemies.values()].some((e) => e.nest === id)) return;
         this.used.add(id);
         this.emit({ k: "used", id, by: p.slot });
         break;
@@ -340,7 +355,7 @@ export class HostSim {
     const n = this.players.size;
     const a = this.world.arena;
     const b = this.spawn(type, a.x, a.z, false);
-    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.55 * (n - 1)) * (1 + (this.age / 60) * 0.018);
+    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.55 * (n - 1)) * (1 + this.minutes * 0.018);
     b.state = ES.spawn;
     b.t = 3.2;
     b.y = a.y + (b.def.flying ? 11 : 0);
@@ -351,13 +366,13 @@ export class HostSim {
   spawn(type: EnemyId, x: number, z: number, elite: boolean): Enemy {
     const def = ENEMIES[type];
     const n = this.players.size;
-    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + (this.age / 60) * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1);
+    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + this.minutes * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1);
     const ground = this.world.height(x, z);
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
       elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
-      phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: false, dead: false,
+      phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: -1, dead: false,
       affix: null, veil: false, thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25, mark: { x, z, t: this.time + 1 }, slip: 0,
     };
     if (elite && !def.boss) {
@@ -370,7 +385,7 @@ export class HostSim {
   }
 
   dmgOut(e: Enemy) {
-    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + (this.age / 60) * 0.013) * (e.elite ? 1.35 : 1));
+    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + this.minutes * 0.013) * (e.elite ? 1.35 : 1));
   }
 
   // ---------------------------------------------------------------- damage
@@ -608,6 +623,10 @@ export class HostSim {
     this.wellsTick(dt);
     for (const e of [...this.enemies.values()]) if (!e.dead) this.enemyTick(e, dt);
     this.separate();
+    if ((this.farT -= dt) <= 0) {
+      this.farT = 1;
+      this.forget();
+    }
     if (this.phase !== "camp") this.checkWipe(dt);
     if (this.endT > 0) {
       this.endT -= dt;
@@ -690,18 +709,17 @@ export class HostSim {
         return;
       }
     }
-    if (!this.nestAwake && this.nestId >= 0) {
-      const n = this.world.pois[this.nestId];
-      if (this.alive().some((p) => Math.hypot(p.s.x - n.x, p.s.z - n.z) < 24)) this.wakeNest(n);
+    for (const n of this.world.pois) {
+      if (n.kind === "nest" && !this.nests.has(n.id) && this.alive().some((p) => Math.hypot(p.s.x - n.x, p.s.z - n.z) < 24)) this.wakeNest(n);
     }
   }
 
   private wakeNest(n: Poi) {
-    this.nestAwake = true;
+    this.nests.add(n.id);
     const guards = NEST_GUARDS[this.stage % NEST_GUARDS.length];
     guards.forEach((t, i) => {
       const a = (i / guards.length) * TAU;
-      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0).nest = true;
+      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0).nest = n.id;
     });
   }
 
@@ -710,11 +728,13 @@ export class HostSim {
     const alive = this.alive();
     if (!alive.length) return;
     const n = this.players.size;
-    const swell = 0.75 + 0.45 * Math.sin(this.time * 0.13);
-    const mood = this.phase === "boss" ? 0.32 : this.active >= 0 ? 1.25 : 0.42 * swell;
+    this.breathe(alive, dt);
+    // A trodden road belongs to people: the dark comes out there less.
+    const lit = alive.every(({ s }) => this.world.onTrail(s.x, s.z)) ? 0.7 : 1;
+    const mood = this.phase === "boss" ? 0.32 : this.active >= 0 ? 1.25 : (this.breath === "rest" ? 0.1 : this.breath === "peak" ? 0.9 : 0.6) * lit;
     this.credits += dt * (0.8 + this.threat * 0.62) * (0.65 + 0.45 * n) * mood;
     this.spawnT -= dt;
-    if (this.spawnT > 0) return;
+    if (this.spawnT > 0 || (this.breath === "rest" && this.active < 0 && this.phase !== "boss")) return;
     const cap = Math.min(ENEMY_CAP, 20 + n * 7 + this.stage * 4);
     const budget = this.credits;
     this.spawnT = this.active >= 0 ? range(this.rng, 1.8, 3.2) : range(this.rng, 4, 7);
@@ -737,6 +757,34 @@ export class HostSim {
       spent += ENEMIES[type].cost * (elite ? 2.5 : 1);
     }
     this.credits = Math.max(0, this.credits - spent);
+  }
+
+  private breathe(alive: readonly SimPlayer[], dt: number) {
+    const close = [...this.enemies.values()].filter((e) => alive.some(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) < 38)).length;
+    this.stress = clamp01(this.stress + (close ? close * 0.0035 : -0.05) * dt);
+    this.breathT += dt;
+    const turn = (to: "build" | "peak" | "rest") => {
+      this.breath = to;
+      this.breathT = 0;
+    };
+    // The light of a beacon and the master of the island set a pace of their own; both leave the crew a rest after them.
+    if (this.active >= 0 || this.phase === "boss") turn("peak");
+    else if (this.breath === "build" && (this.stress > 0.75 || this.breathT > 75)) turn("peak");
+    else if (this.breath === "peak" && this.breathT > 6) turn("rest");
+    else if (this.breath === "rest" && (close > 3 ? this.breathT > 45 : this.breathT > 26)) {
+      this.stress = 0;
+      turn("build");
+    }
+  }
+
+  /** Those left far behind go back into the dark, or the island would fill up with them. */
+  private forget() {
+    const alive = this.alive();
+    if (!alive.length || this.phase === "camp") return;
+    for (const e of [...this.enemies.values()]) {
+      if (e.def.boss || e.nest >= 0 || this.island.keeps(e)) continue;
+      if (alive.every(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) > LEFT)) this.enemies.delete(e.id);
+    }
   }
 
   /** One of this island's own, by weight, no dearer than the price when there is a choice. */
@@ -768,10 +816,10 @@ export class HostSim {
   private flowTo(slot: number): Flow | null {
     const s = this.players.get(slot)?.s;
     if (!s) return null;
-    const at = Flow.at(s.x, s.z);
+    const at = Flow.at(this.world.grid, s.x, s.z);
     let f = this.flows.get(slot);
     if (!f || (f.at !== at && this.time - f.t > 0.4)) {
-      f = { at, t: this.time, flow: new Flow(this.world.heights, s.x, s.z) };
+      f = { at, t: this.time, flow: new Flow(this.world.heights, s.x, s.z, CHASE) };
       this.flows.set(slot, f);
     }
     return f.flow;

@@ -1,6 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { LANDS, LEVELS, levelProblems, type Level } from "../../src/game/data/levels";
-import { GRID } from "../../src/game/world/lands";
 import { World } from "../../src/game/world/world";
 import { drawMaps } from "./map";
 
@@ -12,7 +11,7 @@ const MAX_RETRIES = 3;
 /** Share of the land two runs may have in common. The old islands had 0.88. */
 const MAX_SAME = 0.86;
 const HINTS: Record<string, string> = {
-  "не хватило места": "поставьте size: \"large\" или выберите другую землю.",
+  "не хватило места": "поставьте size: \"large\" или \"huge\" либо выберите другую землю.",
   "негде прятаться": "для правила gaze нужны укрытия: trees: \"many\", земля forest, canyon или hills.",
   "прилив топит": "поставьте relief: \"normal\" или другое правило.",
   "не дойти": "поставьте relief: \"low\" или paths: \"many\".",
@@ -26,8 +25,8 @@ function outline(w: World) {
   const s = Math.sin(w.tramYaw);
   const out = new Uint8Array(48 * 48);
   for (let i = 0; i < out.length; i++) {
-    const u = ((i % 48) - 23.5) * 5.6;
-    const v = (Math.floor(i / 48) - 23.5) * 5.6;
+    const u = ((i % 48) - 23.5) * 5.6 * w.scale;
+    const v = (Math.floor(i / 48) - 23.5) * 5.6 * w.scale;
     const h = w.height(u * c - v * s, u * s + v * c);
     // Bands of 7 metres: relief counts as much as the shore.
     out[i] = h < -3 ? 0 : 1 + Math.floor(Math.max(0, h) / 7);
@@ -114,7 +113,7 @@ export function main(args: string[]): number {
     if (r.retries > MAX_RETRIES) notes.push(`Подходящая раскладка находится слишком редко (${r.retries.toFixed(1)} лишних попыток): поставьте relief: "low" или size: "large".`);
     if (r.same > MAX_SAME) notes.push(`Забеги слишком похожи (${Math.round(r.same * 100)}%): выберите другую землю из: ${LANDS.join(", ")}.`);
     const file = `maps/${level.id}.png`;
-    writeFileSync(file, drawMaps(r.worlds, GRID));
+    writeFileSync(file, drawMaps(r.worlds));
     console.log(`${notes.length ? "✗" : "✓"} ${level.id.padEnd(15)} ${level.land.padEnd(12)} похожесть ${Math.round(r.same * 100)}%, до босса ${Math.round(r.far)} м, лишних попыток ${r.retries.toFixed(1)}, ${Math.round(r.ms)} мс, карта ${file}`);
     for (const n of notes) console.log(`    ${n}`);
     if (notes.length) failed++;

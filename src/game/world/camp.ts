@@ -1,6 +1,6 @@
 import { makeNoise, makeRng, lerp, range, smoothstep, TAU, type V3 } from "../core/util";
 import { HOME, type Level } from "../data/levels";
-import { CELL, GRID, HALF, VOID } from "./lands";
+import { CELL, halfOf, VOID } from "./lands";
 import { SOLID, World, type Collider, type Prop } from "./world";
 
 export type SpotKind = "fire" | "bench" | "rack" | "mirror" | "vera" | "guest";
@@ -26,6 +26,10 @@ export interface Camp {
   tents: (V3 & { yaw: number })[];
   seats: (V3 & { yaw: number })[];
 }
+
+/** Points along one side of a camp. */
+const GRID = 161;
+const HALF = halfOf(GRID);
 
 interface Plan {
   name: string;
@@ -76,7 +80,7 @@ const MARKS = [10, 20, 30, 45] as const;
 const LANE = 11;
 
 /** The chapter's look under the camp's own name. */
-export const campLevel = (stage: number): Level => ({ ...HOME[stage], name: PLANS[stage].name, lore: PLANS[stage].lore });
+export const campLevel = (stage: number): Level => ({ ...HOME[stage], size: "small", name: PLANS[stage].name, lore: PLANS[stage].lore });
 
 /** The camp before island `stage`. It is the same in every run, so nobody has to send it. */
 export function campWorld(stage: number): World {

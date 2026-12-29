@@ -18,7 +18,7 @@ type Checks<K extends string> = Record<K, (m: Fields) => boolean>;
 const PHASES: readonly Phase[] = ["camp", "beacons", "gate", "boss", "depart"];
 const PROJ_KINDS: readonly ProjKind[] = ["orb", "spit", "queen", "eclipse", "spark", "rock", "blade"];
 const ZONES: readonly ZoneKind[] = ["fire", "shock", "void"];
-const CUES: readonly Cue[] = ["charge", "rev", "bounce", "crash", "scream", "crack", "thread", "throw", "unward", "elite", "pearl", "valve", "forge", "bow"];
+const CUES: readonly Cue[] = ["charge", "rev", "bounce", "crash", "scream", "crack", "thread", "throw", "unward", "elite", "pearl", "valve", "forge", "bow", "bell", "wrong", "lantern", "track"];
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const within = (v: unknown, lo: number, hi: number) => num(v) && v >= lo && v <= hi;
@@ -108,7 +108,7 @@ const HOST: Checks<HostMsg["k"]> = {
   revive: (m) => slot(m.slot) && by(m.by),
   respawn: () => true,
   end: ({ result: r }) => obj(r) && bool(r.win) && within(r.time, 0, 1e6) && stage(r.stage) && list(r.kills, MAX_PLAYERS, id)
-    && int(r.beacons, 0, BIOMES.length * 3) && int(r.bosses, 0, BIOMES.length) && int(r.quests, 0, BIOMES.length * 2) && difficulty(r.difficulty),
+    && int(r.beacons, 0, BIOMES.length * 3) && int(r.bosses, 0, BIOMES.length) && int(r.quests, 0, 1000) && difficulty(r.difficulty),
   fx: (m) => slot(m.by) && obj(m.fx) && known(FX, m.fx.f, m.fx),
   leave: (m) => slot(m.slot),
 };

@@ -1,8 +1,10 @@
 import type { ClassId } from "./classes";
 
 export type Speaker = "vera" | "star" | "horn" | ClassId;
-export type Quest = "fireflies" | "pearls" | "valves" | "forge" | "anchors" | "duel";
-export const QUESTS: readonly Quest[] = ["fireflies", "pearls", "valves", "forge", "anchors", "duel"];
+export type Quest = "fireflies" | "pearls" | "valves" | "forge" | "anchors" | "duel" | "race" | "bells" | "hunt" | "star";
+export const QUESTS: readonly Quest[] = ["fireflies", "pearls", "valves", "forge", "anchors", "duel", "race", "bells", "hunt", "star"];
+/** Errands that wait at a place of their own. A star falls wherever it likes. */
+export const PLACED: readonly Quest[] = QUESTS.filter((q) => q !== "star");
 export const QUEST_INFO: Record<Quest, { name: string; todo: string; reward: string }> = {
   fireflies: { name: "Проводы светлячков", todo: "Идите рядом с роем и не подпускайте к нему Тишь", reward: "Осколок редкости Пламя" },
   pearls: { name: "Дары отлива", todo: "Соберите жемчужины, пока они не погасли", reward: "Искры и здоровье" },
@@ -10,6 +12,10 @@ export const QUEST_INFO: Record<Quest, { name: string; todo: string; reward: str
   forge: { name: "Голодная кузница", todo: "Гасите Тишь рядом с кузницей", reward: "Оружие с печатью мастера" },
   anchors: { name: "Якоря Затмения", todo: "Разбейте все четыре якоря", reward: "Осколок редкости Звезда" },
   duel: { name: "Гость в круге", todo: "Победите того, кто ждёт в круге", reward: "Оружие с печатью мастера" },
+  race: { name: "Последний обход", todo: "Зажгите фонари по порядку, пока огонь фонарщика не погас", reward: "Искры и здоровье" },
+  bells: { name: "Куранты по памяти", todo: "Послушайте, в каком порядке бьют часы, и подойдите к ним так же", reward: "Осколок редкости Пламя" },
+  hunt: { name: "Большая охота", todo: "Пройдите по следу и разорите логова одно за другим", reward: "Оружие с печатью мастера" },
+  star: { name: "Упавшая искра", todo: "Добегите до искры и согрейте её, пока она не погасла", reward: "Искры и осколок" },
 };
 export type Moment =
   | "run" | "arrive" | "power" | "beacon" | "beacons" | "boss" | "bossDown" | "mateDown" | "lowHp"
