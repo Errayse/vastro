@@ -236,11 +236,14 @@ export class Overlay {
     c.drawImage(m.map.img, -me.x, -me.y);
     c.restore();
     c.globalAlpha = 1;
-    c.strokeStyle = "rgba(244,236,222,.55)";
-    c.lineWidth = 2;
-    c.beginPath();
-    c.arc(cx, cy, R, 0, 7);
-    c.stroke();
+    // A blue rail between two gold lines, like every bar of the interface.
+    for (const [r, w, ink] of [[R + 3, 7, "#8a5c33"], [R + 2.5, 5, "#163b85"], [R, 2, "#e9c48a"]] as const) {
+      c.strokeStyle = ink;
+      c.lineWidth = w;
+      c.beginPath();
+      c.arc(cx, cy, r, 0, 7);
+      c.stroke();
+    }
     const cs = Math.cos(m.yaw);
     const sn = Math.sin(m.yaw);
     const place = (x: number, z: number) => {
