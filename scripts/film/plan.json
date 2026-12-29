@@ -1,0 +1,28 @@
+{
+  "scenes": [
+    { "id": "chalk", "clip": "01", "from": 0, "to": 3.6, "fadeIn": [1, "black"] },
+    { "id": "face", "clip": "01b", "from": 0, "to": 4 },
+    { "id": "day", "clip": "02", "from": 0, "to": 5.5 },
+    { "id": "kids", "clip": "02b", "from": 0, "to": 4.7 },
+    { "id": "tram", "clip": "02", "from": 5.5, "to": 8.5 },
+    { "id": "sea", "clip": "03", "from": 0, "to": 10 },
+    { "id": "lamp", "clip": "04", "from": 0, "to": 10, "fadeIn": [0.5, "white"] },
+    { "id": "desk", "clip": "05", "from": 0, "to": 9 },
+    { "id": "foundry", "clip": "06", "from": 0, "to": 3.9 },
+    { "id": "hammer", "clip": "06b", "from": 0, "to": 4.6 },
+    { "id": "arch", "clip": "06", "from": 6, "to": 8.4 },
+    { "id": "fair", "clip": "07", "from": 0, "to": 8 },
+    { "id": "lid", "clip": "08", "from": 0, "to": 3.9 },
+    { "id": "ray", "clip": "08b", "from": 0, "to": 1.9 },
+    { "id": "shut", "clip": "08", "from": 8, "to": 9.8 },
+    { "id": "tear", "clip": "08b", "from": 2.1, "to": 4 },
+    { "id": "shard", "clip": "09", "from": 0, "to": 6 },
+    { "id": "still", "clip": "10", "from": 0, "to": 8, "fadeIn": [0.9, "white"] },
+    { "id": "hush", "clip": "11", "from": 0, "to": 8, "fadeOut": [0.5, "black"] },
+    { "id": "farewell", "clip": "12", "from": 0, "to": 13, "fadeIn": [0.6, "black"], "fadeOut": [0.8, "black"] },
+    { "id": "wake", "clip": "13", "from": 0, "to": 9, "fadeIn": [0.5, "black"] },
+    { "id": "finale", "clip": "14", "from": 0, "to": 14, "hold": 7, "fadeOut": [0.9, "black"] }
+  ],
+  "logo": 11,
+  "words": 13.4
+}

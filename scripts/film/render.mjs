@@ -1,5 +1,5 @@
-// Shoots the opening film: node scripts/film/render.mjs [--out DIR] [--size 1920x816] [--at 3,10.5] [--jobs N]
-// The frames go to DIR/frames, `cut.py` joins them with the sound. `--at` shoots single moments to DIR/stills.
+// Draws what lies over the clips of the opening film: node scripts/film/render.mjs [--out DIR] [--jobs N]
+// DIR/title gets the logo with the closing words, DIR/captions the words of the promo cut. `cut.py` lays them over the clips.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -10,12 +10,11 @@ import { chromium } from "playwright";
 import { build } from "vite";
 
 const { values } = parseArgs({
-  options: { out: { type: "string", default: path.join(tmpdir(), "vastro-film") }, size: { type: "string", default: "1920x816" }, at: { type: "string" }, jobs: { type: "string", default: "4" } },
+  options: { out: { type: "string", default: path.join(tmpdir(), "vastro-film") }, jobs: { type: "string", default: "4" } },
 });
-const [width, height] = values.size.split("x").map(Number);
-const folder = path.join(values.out, values.at ? "stills" : "frames");
+const titles = path.join(values.out, "title");
 /** The words of the promo cut; the game writes them itself, over the clean film. */
-const strips = path.join(values.out, values.at ? "stills" : "captions");
+const strips = path.join(values.out, "captions");
 const dist = path.join(values.out, "dist");
 process.env.FILM_DIST = dist;
 await mkdir(values.out, { recursive: true });
@@ -35,36 +34,32 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
-const all = values.at ? values.at.split(",").map((t) => Math.round(Number(t) * 24)) : null;
 let queue;
+const name = (n) => `${String(n).padStart(5, "0")}.png`;
 
 async function worker(first) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
   try {
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await browser.newPage({ viewport: { width: 1920, height: 816 } });
     page.setDefaultTimeout(0);
     page.on("pageerror", (e) => console.error(e.message));
-    page.on("console", (m) => m.type() === "error" && !m.text().includes("404") && console.error(m.text()));
     await page.goto(base);
     await page.waitForFunction(() => "film" in window);
     if (first) {
-      const { list, frames, captions } = await page.evaluate(() => ({ list: window.film.list, frames: window.film.frames, captions: window.film.captions }));
-      await writeFile(path.join(values.out, "shots.json"), JSON.stringify(list));
-      await writeFile(path.join(values.out, "captions.json"), JSON.stringify(captions));
-      queue = all ?? Array.from({ length: frames }, (_, i) => i);
-      for (const dir of [folder, strips]) {
-        if (!all) await rm(dir, { recursive: true, force: true });
+      const film = await page.evaluate(() => ({ from: window.film.first, frames: window.film.frames, captions: window.film.captions }));
+      await writeFile(path.join(values.out, "captions.json"), JSON.stringify(film.captions));
+      for (const dir of [titles, strips]) {
+        await rm(dir, { recursive: true, force: true });
         await mkdir(dir, { recursive: true });
       }
-      console.log(`${queue.length} frames`);
+      queue = Array.from({ length: film.frames }, (_, n) => ({ n, title: n >= film.from }));
+      console.log(`${film.frames} frames`);
     }
     while (!queue) await new Promise((r) => setTimeout(r, 100));
-    // Neighbours share their paintings, so frames go out in short runs.
-    for (let run = queue.splice(0, 12); run.length; run = queue.splice(0, 12)) for (const n of run) {
-      const jpeg = await page.evaluate((i) => window.film.shoot(i), n);
-      await writeFile(path.join(folder, `${String(n).padStart(5, "0")}.jpg`), Buffer.from(jpeg, "base64"));
-      const words = await page.evaluate((i) => window.film.caption(i), n);
-      await writeFile(path.join(strips, `${String(n).padStart(5, "0")}.png`), Buffer.from(words, "base64"));
+    // Neighbours share their line of dust, so frames go out in runs.
+    for (let run = queue.splice(0, 24); run.length; run = queue.splice(0, 24)) for (const { n, title } of run) {
+      await writeFile(path.join(strips, name(n)), Buffer.from(await page.evaluate((i) => window.film.caption(i), n), "base64"));
+      if (title) await writeFile(path.join(titles, name(n)), Buffer.from(await page.evaluate((i) => window.film.title(i), n), "base64"));
     }
   } finally {
     await browser.close();

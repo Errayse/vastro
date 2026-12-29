@@ -1,12 +1,13 @@
-"""Lay the sound under the frames of `render.mjs` and make the film.
+"""Join the clips of the opening film, lay the logo and the sound over them.
 
-    pip install numpy scipy && python3 scripts/film/cut.py [FRAMES_DIR] [--promo OUT.mp4]
+    pip install numpy scipy && python3 scripts/film/cut.py CLIPS_DIR [--over DIR] [--promo OUT.mp4]
 
-Everything is taken from public/audio, so the film speaks and plays with the voices and the score of the game.
+CLIPS_DIR holds the clips named in plan.json (01.mp4, 01b.mp4 ...) and sound/ with the music and the effects made for them.
+They are too heavy for git and lie in the files of the project: logo-intro/sinematik. DIR is the output of render.mjs.
 public/video/intro.webm is the clean film for the game; `--promo` adds a 1920x1080 mp4 with the words in the picture.
 
-Vera's takes in scripts/film/voice are synthetic: Supertonic 3 (OpenRAIL-M, sale is allowed, listeners have to be told
-that the voice is generated; the settings screen says so), voice 0, language ru, 24 steps, speed 0.86 to 0.98.
+Everything here is made with neural networks through Higgsfield: the clips with Kling 4.5 from Seedream 5.5 stills, the voice
+of Vera with Eleven v4, the music with Eleven Music 2.5, the effects in sound/ with Mirelo SFX 2. The settings screen says so.
 """
 import argparse
 import json
@@ -14,6 +15,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy import signal
@@ -22,6 +24,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 AUDIO = ROOT / "public/audio"
 SR = 48000
 FPS = 24
+# The moment of the last clip of the lid when it hits the ground.
+BLOW = 0.3
 MANIFEST = json.loads((AUDIO / "manifest.json").read_text())
 
 
@@ -55,18 +59,16 @@ class Mix:
         x = x[:self.n - i]
         self.buses[bus][i:i + len(x)] += x * gain
 
-    def music(self, name, at, to, gain=1.0, start=0.0, fade_in=.02, fade_out=.4):
-        """Plays a piece of the score from its second `start` between two moments of the film."""
-        x = load(name)
-        need = int((to - at + fade_out) * SR)
-        i = int(start * SR)
-        x = np.take(x, np.arange(i, i + need), axis=0, mode="wrap") if MANIFEST[name]["loop"] else x[i:i + need]
+    def piece(self, bus, path, at, to, gain=1.0, start=0.0, fade_in=.02, fade_out=.4):
+        """Plays a file from its second `start` between two moments of the film."""
+        if start < 0:
+            at, start = at - start, 0
+        x = load(path.stem, path.parent)[int(start * SR):][:int((to - at) * SR)]
         env = np.ones(len(x))
         a, b = int(fade_in * SR), int(fade_out * SR)
         env[:a] *= np.linspace(0, 1, a) ** 2
-        if len(x) == need:
-            env[-b:] *= np.linspace(1, 0, b) ** 1.5
-        self.add("music", x * env[:, None], at, gain)
+        env[-b:] *= np.linspace(1, 0, b) ** 1.5
+        self.add(bus, x * env[:, None], at, gain)
 
     def hit(self, name, at, gain=1.0, rate=1.0, wet=.0):
         x = load(name)
@@ -93,7 +95,7 @@ class Mix:
         voice = self.buses["voice"]
         # Speech pushes the rest aside.
         level = signal.sosfiltfilt(signal.butter(2, 2.5, fs=SR, output="sos"), np.abs(voice).max(1))
-        duck = 1 / (1 + 34 * np.clip(level, 0, .2))
+        duck = 1 / (1 + 14 * np.clip(level, 0, .2))
         x = self.buses["music"] * duck[:, None] + self.buses["sfx"] * (duck ** .85)[:, None] + voice
         said = level > .02
         rest = x - voice
@@ -105,126 +107,122 @@ class Mix:
         return x * env[:, None]
 
 
-def rain(seconds):
-    """Rain on slate: soft noise with single drops in it."""
-    rng = np.random.default_rng(11)
-    n = int(seconds * SR)
-    x = signal.sosfilt(signal.butter(2, [500, 7500], "band", fs=SR, output="sos"), rng.normal(size=(n, 2)), axis=0) * .05
-    drops = np.zeros((n, 2))
-    for i in rng.integers(0, n - 3000, int(seconds * 45)):
-        t = np.arange(1400) / SR
-        drops[i:i + 1400] += (np.sin(2 * np.pi * rng.uniform(1400, 4200) * t) * np.exp(-t * 260) * rng.uniform(.01, .06))[:, None] * [rng.uniform(.3, 1), rng.uniform(.3, 1)]
-    env = np.minimum(1, np.minimum(np.arange(n), np.arange(n)[::-1]) / SR)
-    return (x + drops) * env[:, None]
+def clip_sound(clips, scene):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(scene["from"]), "-t", str(scene["to"] - scene["from"]), "-i", str(clips / f"{scene['clip']}.mp4"), "-vn", "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, "<f4").reshape(-1, 2).astype(float)
+    n = int(.04 * SR)
+    env = np.ones(len(x))
+    env[:n], env[-n:] = np.linspace(0, 1, n), np.linspace(1, 0, n)
+    return x * env[:, None]
 
 
-def score(shots, words):
-    at = {s["id"]: s["start"] for s in shots}
-    end = shots[-1]["start"] + shots[-1]["dur"]
-    m = Mix(end)
-    bar = 240 / 132
+def score(clips, scenes, words):
+    at = {s["id"]: s["start"] for s in scenes}
+    m = Mix(scenes[-1]["start"] + scenes[-1]["dur"])
 
-    # A roof at night, then the memory of the day.
-    m.bed("amb_wind", 0, at["day"] + .8, .5, 1.2)
-    m.music("music_calm_3", .8, at["day"] + .4, .6, fade_in=2.5, fade_out=.9)
-    m.music("music_calm", at["day"], at["lamp"] + .3, 1.15, fade_in=.5, fade_out=1.2)
-    m.bed("amb_tide", at["day"], at["lamp"], .45, 1)
-    m.hit("tram_arrive", at["day"] + 1.4, .2)
-    m.hit("tide_fall", at["bright"] + .2, .5, .7)
-    m.hit("beam_charge", at["bright"] + 2.5, .16, .6, .4)
-    # The lamp burns brightest before the end.
-    m.bed("flame_loop", at["lamp"], at["lamp"] + 5.2, .28, 1.2)
-    m.hit("rail_charge", at["lamp"] + 3.4, .4, .8)
-    m.hit("needle_pop", at["lamp"] + 5.15, 1.0, .7, .3)
-    m.hit("shard_break", at["lamp"] + 5.18, .5, 1.1, .2)
-    m.music("music_calm_3", at["lamp"] + 5.6, at["foundry"] - .25, .6, start=8, fade_in=1.6, fade_out=.25)
-    m.hit("letter", at["sum"] + 3.9, .5)
-    # The hammer keeps the bar, and the same music goes on to the fair.
-    for i in range(12):
-        t = at["foundry"] + i * bar / 2
-        m.hit("forge_hit", t, .95 if i % 2 == 0 else .7, 1 if i % 2 == 0 else 1.08, .25)
-    m.bed("flame_loop", at["foundry"], at["fair"], .3, .3)
-    m.music("music_calm_2", at["foundry"], at["lid"] + 5.38, 1.25, start=0, fade_in=.02, fade_out=.03)
-    m.bed("wick_fuse", at["fair"], at["lid"], .4, .3)
-    m.hit("tide_rise", at["lid"] + 5.4 - 1.95, .6, 1.9)
-    m.bed("cog_roll", at["lid"] + 1.4, at["lid"] + 5.35, .7, .5)
-    # The lid is shut: one blow and silence.
-    m.hit("forge_hit", at["lid"] + 5.4, 1.2, .55, .7)
-    m.hit("slam", at["lid"] + 5.4, .9, .7, .5)
+    # The clips with clean effects keep their own sound, the rest came with music and get effects made for them.
+    own = {"chalk": 1.0, "lamp": .9, "foundry": .9, "hammer": 1.0, "shut": 1.3, "shard": 1.0, "still": 1.0, "hush": 1.1}
+    for s in scenes:
+        if s["id"] in own:
+            m.add("sfx", clip_sound(clips, s), s["start"], own[s["id"]])
+    m.piece("sfx", clips / "sound/sky.mp3", at["day"], at["tram"] + .3, .3, fade_in=.6, fade_out=.8)
+    m.bed("amb_wind", 0, at["day"] + .5, .3, 1.2)
+    m.hit("tram_arrive", at["tram"] + .2, .25)
+    m.bed("amb_tide", at["sea"], at["lamp"], .6, .6)
+    m.hit("tide_fall", at["sea"] + .3, .5, .7)
+    m.hit("beam_charge", at["sea"] + 7, .25, .6, .4)
+    m.hit("letter", at["desk"] + 8, .45)
+    m.piece("sfx", clips / "sound/fair.mp3", at["fair"], at["lid"], 2.4, fade_in=.3, fade_out=.6)
+    m.bed("cog_roll", at["lid"], at["shut"] + .4, .5, .6)
+    m.hit("forge_hit", at["shut"] + BLOW, 1.0, .55, .7)
+    m.hit("slam", at["shut"] + BLOW, .8, .7, .5)
     # The shard falls and beats like a heart.
-    m.hit("anchor_break", at["shard"] - .02, .8, .8, .5)
-    m.bed("amb_void", at["shard"], at["platform"] + .5, .75, .8)
     for i in range(4):
-        for shift, gain in ((0, 1.25), (.26, .8)):
-            m.hit("shot_sub", at["shard"] + i * 1.05 + shift, gain, .55, .15)
-    m.hit("explosion_big", at["still"] - .45, .55, .6, .6)
-    for shift, rate, gain in ((.3, 1.5, .5), (.75, 1.9, .35), (1.4, 2.3, .22)):
-        m.hit("shield_break", at["still"] + shift, gain, rate, .8)
-        m.hit("doll_crack", at["still"] + shift + .1, gain * .8, 1.2, .6)
-    m.music("music_calm_3", at["still"] + 1.6, at["platform"] + .4, .55, start=16, fade_in=2.5, fade_out=1.2)
-    m.hit("moth_screech", at["hush"] + 1.2, .2, .7, .6)
-    m.hit("moth_screech", at["hush"] + 4.6, .28, .6, .6)
-    m.hit("gaze_end", at["hush"] + 6.6, .6, .7, .4)
-    # The farewell, the way back and the ring.
-    m.add("sfx", rain(end - at["platform"] + .2), at["platform"] - .3, .9)
-    m.music("music_menu", at["platform"], at["finale"] + 5.2, .9, start=0, fade_in=1.0, fade_out=1.2)
-    m.hit("tram_depart", at["platform"] + 6.6, .75)
-    m.hit("ignite", at["wake"] + 3, .8)
-    m.hit("revived", at["wake"] + 3.1, .45)
-    for i in range(3):
-        m.hit("ignite", at["wake"] + 4.5 + i * .45, .45, 1.15 + .1 * i)
-    for t in (.9, 1.3, 1.7):
-        m.hit("valve", at["finale"] + t, .55, .8, .6)
-        m.hit("voice_star", at["finale"] + t, .22, 1.3, .6)
-    m.bed("cog_roll", at["finale"] + 1.2, at["finale"] + 5.3, .4, 1.2)
-    m.hit("tram_arrive", at["finale"] + 3.2, .75)
-    wake = at["finale"] + 6
-    m.hit("tide_rise", wake - 1.95, .5, 1.9)
-    m.music("music_victory", wake - 2.4, end, 1.45, fade_in=.01)
-    m.hit("beacon_done", wake - .05, .6)
-    m.say("beacon_g2_1", at["finale"] + 2.2, 1.2, .5)
+        for shift, gain in ((0, 1.1), (.26, .7)):
+            m.hit("shot_sub", at["shard"] + .6 + i * 1.05 + shift, gain, .55, .15)
+    m.hit("doll_crack", at["still"] + 6.4, .4, 1.2, .6)
+    m.hit("moth_screech", at["hush"] + 1.2, .16, .7, .6)
+    m.piece("sfx", clips / "sound/rain.mp3", at["farewell"], at["wake"] + .4, .8, fade_in=.6, fade_out=1)
+    m.hit("ignite", at["wake"] + 3.6, .6)
+    m.piece("sfx", clips / "sound/gate.mp3", at["finale"], at["finale"] + 9, .8, fade_in=.2, fade_out=1)
+    m.hit("beacon_done", at["finale"] + 11, .5)
+
+    # Four cues, each laid so that its turn falls on a cut.
+    m.piece("music", clips / "sound/music_1.mp3", 0, at["desk"] + .4, 1.0, start=13.9 - at["day"], fade_in=1.5, fade_out=2)
+    m.piece("music", clips / "sound/music_1.mp3", at["desk"] + .3, at["foundry"] - .1, .9, start=.6, fade_in=.3, fade_out=.8)
+    blow = at["shut"] + BLOW
+    m.piece("music", clips / "sound/music_2.mp3", at["foundry"], blow + 2, .75, start=33.6 - (blow - at["foundry"]), fade_in=.03, fade_out=1)
+    m.piece("music", clips / "sound/music_3.mp3", at["farewell"] - 16, at["wake"] + 2, 1.15, fade_in=.5, fade_out=2.5)
+    m.piece("music", clips / "sound/music_4.mp3", at["finale"] - 9, at["finale"] + scenes[-1]["dur"], 1.0, fade_in=.5, fade_out=2)
+
+    m.say("beacon_g2_1", at["finale"] + 8.2, 1.25, .5)
     # Vera tells the story close to the ear, with a little of the room around her.
     for line in words:
         for t, take in line.get("voice", []):
-            m.say(take, t, 1.15, .06, ROOT / "scripts/film/voice")
+            m.say(take, t, 1.15, .05, ROOT / "scripts/film/voice")
     return m.master()
+
+
+def shoot(clips, over, plan, scene):
+    """One scene as a nearly lossless file: cut, faded, and for the last one slowed at the end and with the logo over it."""
+    a, b, dur = scene["from"], scene["to"], scene["dur"]
+    f = f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps={FPS},scale=1926:816:flags=lanczos,crop=1920:816,setsar=1"
+    if hold := scene.get("hold"):
+        slow = 4
+        cut = b - a - slow
+        f += (f",split[p][q];[p]trim=0:{cut},setpts=PTS-STARTPTS[r];[q]trim=start={cut},setpts=(PTS-STARTPTS)*{(slow + hold) / slow},"
+              f"minterpolate=fps={FPS}:mi_mode=mci,tpad=stop_mode=clone:stop_duration=1,trim=0:{slow + hold},setpts=PTS-STARTPTS[t];[r][t]concat=n=2")
+    f += f",tpad=stop_mode=clone:stop_duration=1,trim=end_frame={round(dur * FPS)}"
+    inputs = ["-i", str(clips / f"{scene['clip']}.mp4")]
+    if scene is plan["scenes"][-1]:
+        first = round((scene["start"] + plan["logo"]) * FPS)
+        inputs += ["-framerate", str(FPS), "-start_number", str(first), "-i", str(over / "title/%05d.png")]
+        f += f",format=yuv444p[film];[1:v]setpts=PTS+{plan['logo']}/TB[name];[film][name]overlay=eof_action=pass:format=auto"
+    if scene.get("fadeIn"):
+        f += f",fade=t=in:st=0:d={scene['fadeIn'][0]}:c={scene['fadeIn'][1]}"
+    if scene.get("fadeOut"):
+        f += f",fade=t=out:st={dur - scene['fadeOut'][0]}:d={scene['fadeOut'][0]}:c={scene['fadeOut'][1]}"
+    out = over / f"scene_{scene['id']}.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f"{f},format=yuv420p[out]", "-map", "[out]", "-r", str(FPS), "-c:v", "libx264", "-crf", "8", "-preset", "veryfast", str(out)], check=True)
+    return out
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("frames", nargs="?", default=pathlib.Path(tempfile.gettempdir()) / "vastro-film", type=pathlib.Path)
+    p.add_argument("clips", type=pathlib.Path)
+    p.add_argument("--over", default=pathlib.Path(tempfile.gettempdir()) / "vastro-film", type=pathlib.Path, help="the output of render.mjs")
     p.add_argument("--promo", type=pathlib.Path)
     p.add_argument("--sound-only", action="store_true")
     a = p.parse_args()
-    shots = json.loads((a.frames / "shots.json").read_text())
-    words = json.loads((a.frames / "captions.json").read_text())
-    x = score(shots, words)
-    raw, wav = a.frames / "raw.wav", a.frames / "sound.wav"
+    plan = json.loads((ROOT / "scripts/film/plan.json").read_text())
+    scenes, end = plan["scenes"], 0
+    for s in scenes:
+        s["start"], s["dur"] = end, s["to"] - s["from"] + s.get("hold", 0)
+        end = round(end + s["dur"], 4)
+    words = json.loads((a.over / "captions.json").read_text())
+    x = score(a.clips, scenes, words)
+    raw, wav = a.over / "raw.wav", a.over / "sound.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", str(raw)], input=x.astype("<f4").tobytes(), check=True)
     # One gain for the whole film and a limiter for the peaks: the hush has to stay quieter than the fight.
     report = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(raw), "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
     loud = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", report)[-1])
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", f"volume={-15.5 - loud:.2f}dB,alimiter=limit=0.84:attack=4:release=90:level=false", "-ar", str(SR), str(wav)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", f"volume={-15.5 - loud:.2f}dB,alimiter=limit=0.8:attack=4:release=90:level=false", "-ar", str(SR), str(wav)], check=True)
     if a.sound_only:
         return
-    # One list of frames for all shots.
-    listing = a.frames / "frames.txt"
-    files = sorted((a.frames / "frames").glob("*.jpg"))
-    assert len(files) == round((shots[-1]["start"] + shots[-1]["dur"]) * FPS), "some frames are missing: run render.mjs again"
-    listing.write_text("".join(f"file '{f}'\nduration {1 / FPS}\n" for f in files))
-    source = ["-r", str(FPS), "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wav)]
-    end = shots[-1]["start"] + shots[-1]["dur"]
-    fades = f"fade=t=in:st=0:d=0.6,fade=t=out:st={end - .6:.3f}:d=0.6"
+    with ThreadPoolExecutor(4) as pool:
+        parts = list(pool.map(lambda s: shoot(a.clips, a.over, plan, s), reversed(scenes)))[::-1]
+    whole, listing = a.over / "whole.mkv", a.over / "scenes.txt"
+    listing.write_text("".join(f"file '{f.name}'\n" for f in parts))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", str(listing), "-c", "copy", str(whole)], check=True)
+    source = ["-i", str(whole), "-i", str(wav)]
     out = ROOT / "public/video/intro.webm"
     out.parent.mkdir(exist_ok=True)
-    jobs = []
-    vp9 = ["ffmpeg", "-v", "error", "-y", *source, "-vf", f"{fades},format=yuv420p", "-r", str(FPS), "-c:v", "libvpx-vp9", "-b:v", "1300k", "-maxrate", "3000k", "-bufsize", "6400k", "-crf", "38", "-row-mt", "1", "-tile-columns", "2", "-threads", "4", "-g", "96",
-           "-cpu-used", "2", "-color_range", "tv", "-c:a", "libopus", "-b:a", "112k", "-shortest", "-map_metadata", "-1", str(out)]
-    jobs.append(vp9)
+    jobs = [["ffmpeg", "-v", "error", "-y", *source, "-map", "0:v", "-map", "1:a", "-c:v", "libvpx-vp9", "-b:v", "1500k", "-maxrate", "3500k", "-bufsize", "7000k", "-crf", "36", "-row-mt", "1", "-tile-columns", "2", "-threads", "4", "-g", "96",
+             "-cpu-used", "4", "-color_range", "tv", "-c:a", "libopus", "-b:a", "128k", "-shortest", "-map_metadata", "-1", str(out)]]
     if a.promo:
-        chain = f"[0:v]{fades},pad=1920:1080:0:(oh-ih)/2:black[v];[v][2:v]overlay=0:948,format=yuv420p[out]"
-        jobs.append(["ffmpeg", "-v", "error", "-y", *source, "-r", str(FPS), "-i", str(a.frames / "captions/%05d.png"), "-filter_complex", chain, "-map", "[out]", "-map", "1:a", "-r", str(FPS), "-c:v", "libx264", "-crf", "17",
-                     "-preset", "medium", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-t", str(end), str(a.promo)])
+        chain = "[0:v]pad=1920:1080:0:(oh-ih)/2:black[v];[v][2:v]overlay=0:948,format=yuv420p[out]"
+        jobs.append(["ffmpeg", "-v", "error", "-y", *source, "-framerate", str(FPS), "-i", str(a.over / "captions/%05d.png"), "-filter_complex", chain, "-map", "[out]", "-map", "1:a", "-c:v", "libx264", "-crf", "18",
+                     "-preset", "fast", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-t", str(end), str(a.promo)])
     for p in [subprocess.Popen(j) for j in jobs]:
         assert p.wait() == 0, "ffmpeg failed"
 
