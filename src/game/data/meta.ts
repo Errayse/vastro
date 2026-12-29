@@ -17,6 +17,8 @@ export interface Settings {
   autoQuality: boolean;
   shake: number;
   invertY: boolean;
+  /** Show the opening film at every launch, not only at the first one. */
+  intro: boolean;
 }
 
 export interface Profile {
@@ -40,6 +42,8 @@ export interface Profile {
   maxDifficulty: number;
   stats: { runs: number; wins: number; kills: number; bosses: number; bestTime: number };
   settings: Settings;
+  /** The opening film has been shown. */
+  introSeen: boolean;
   /** Lines of the story already heard and letters already found. */
   heard: string[];
   letters: string[];
@@ -68,8 +72,8 @@ export const defaultProfile = (): Profile => ({
   v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, passives: {}, refund: 0, weapons: [], spells: ["fire", "frost"],
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
-  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
-  heard: [], letters: [], talks: [], last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
+  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false, intro: false },
+  introSeen: false, heard: [], letters: [], talks: [], last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;

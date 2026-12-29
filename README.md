@@ -58,6 +58,8 @@ npm run pc:dist                   # установщик и portable-верси�
 - `src/game/world/camp.ts`, `src/game/player/camp.ts`: лагеря и всё, что в них стоит. Обвесы, обереги и облики описаны в `src/game/data/gear.ts`, разговоры в `src/game/data/talks.ts`.
 - `src/net`, `src/app/api/rooms`: WebRTC-каналы и сервер комнат, через который игроки находят друг друга.
 - `src/ui`: интерфейс на React.
+- `scripts/logo/build.py`: рисует логотип (`public/ui/logo*.svg`) и значок игры.
+- `scripts/film`: вступительный ролик. Сцены описаны в `shots.ts`, слова в `src/game/data/intro.ts`. `render.mjs` снимает кадры в мире игры, `cut.py` сводит звук и собирает `public/video/intro.webm`, с `--promo` ещё и mp4 с субтитрами в кадре.
 - `desktop`: оболочка на Electron. Игра лежит внутри приложения.
 - `desktop/crew`: отряд без сервера. Комнату держит компьютер хоста, код приглашения содержит его адрес и секрет.
 

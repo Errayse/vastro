@@ -13,6 +13,7 @@ import { Difficulty } from "./Difficulty";
 import { HeroChip, HeroPicker } from "./Hero";
 import { Speech } from "./Hud";
 import { Ember, Icon } from "./icons";
+import { Logo } from "./Logo";
 import { SettingsPanel } from "./Settings";
 import { Workshop } from "./Workshop";
 
@@ -36,7 +37,7 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
       <div className="menu-col">
         {tab === "home" && (
           <>
-            <header><h1 className="wordmark">Вастро</h1><p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p></header>
+            <header><Logo /><p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p></header>
             <nav className="route" aria-label="Меню">
               {stops.map((t) => <button key={t.tab} onClick={() => setTab(t.tab)}><i /><b>{t.name}</b>{t.note && <small>{t.note}</small>}</button>)}
               {pc && <button onClick={() => pc?.quit()}><i /><b>Выйти из игры</b></button>}
@@ -114,6 +115,7 @@ function Story({ game, back }: { game: Game; back: () => void }) {
           <p>Люди ушли. Остались фарфоровые автоматы с тёплым фитилём внутри. Четверо из них знали мастера Горна, и каждому есть что исправить.</p>
           <p>Каждую ночь Вера выводит трамвай номер ноль. Рельсы до самого неба проложил её отец, мастер Горн, и однажды он не вернулся. На каждом острове стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
           <p>Девять маяков. Три хозяина островов. Потом рассвет, если повезёт.</p>
+          <button className="secondary" onClick={() => game.playIntro()}>Посмотреть вступление</button>
         </div>
         <h3>Письма мастера Горна: {known.length} из {LETTERS.length}</h3>
         {known.length === 0 && <p className="muted">На островах остались почтовые ящики. В них письма, которые никто не отправил.</p>}

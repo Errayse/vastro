@@ -5,7 +5,9 @@ import { Game } from "@/game/game";
 import { pc } from "@/lib/platform";
 import { End } from "./End";
 import { Hud } from "./Hud";
+import { Intro } from "./Intro";
 import { Lobby } from "./Lobby";
+import { Logo } from "./Logo";
 import { Menu } from "./Menu";
 import { Modals } from "./Modals";
 
@@ -45,7 +47,7 @@ export function App() {
     <main className="stage">
       <canvas ref={gl} className="gl" />
       <canvas ref={hud} className="overlay" />
-      {failed ? <div className="boot"><h1 className="wordmark">Вастро</h1><p className="boot-error" role="alert">{failed}</p></div> : game && <Screens game={game} />}
+      {failed ? <div className="boot"><Logo lit={0} /><p className="boot-error" role="alert">{failed}</p></div> : game && <Screens game={game} />}
     </main>
   );
 }
@@ -63,12 +65,13 @@ function Screens({ game }: { game: Game }) {
     <div className="ui" onClickCapture={click} onPointerOver={hover}>
       {s.screen === "boot" && (
         <div className="boot">
-          <h1 className="wordmark">Вастро</h1>
+          <Logo lit={Math.min(s.loading, 0.999)} />
           <div className="boot-bar" role="progressbar" aria-label="Загрузка" aria-valuenow={Math.round(s.loading * 100)}><i style={{ transform: `scaleX(${s.loading})` }} /></div>
           <p>{s.loadingText}</p>
         </div>
       )}
-      {s.screen === "menu" && <Menu game={game} s={s} />}
+      {s.intro && <Intro game={game} />}
+      {s.screen === "menu" && !s.intro && <Menu game={game} s={s} />}
       {s.screen === "lobby" && <Lobby game={game} s={s} />}
       {s.screen === "game" && <Hud game={game} s={s} />}
       {s.screen === "game" && <Modals game={game} s={s} />}

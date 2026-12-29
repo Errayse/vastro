@@ -265,10 +265,29 @@ export class Game {
     this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
     this.loadWorld(new World(20261, 0, HOME[0]));
     this.showMenuScene();
-    this.store.set({ loading: 1, screen: "menu" });
-    this.audio.setMusic("menu");
+    // A friend's invitation is not kept waiting by the film.
+    const invited = new URLSearchParams(window.location.search).has("room");
+    const intro = !invited && (!this.profile.introSeen || this.profile.settings.intro);
+    this.store.set({ loading: 1, screen: "menu", intro });
+    if (!intro) this.audio.setMusic("menu");
     this.lastT = performance.now();
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** The opening film; the menu and its music wait until it ends. */
+  playIntro() {
+    this.voice.stop();
+    this.audio.setMusic("none");
+    this.store.set({ intro: true });
+  }
+  endIntro() {
+    if (!this.store.state.intro) return;
+    if (!this.profile.introSeen) {
+      this.profile.introSeen = true;
+      saveProfile(this.profile);
+    }
+    this.store.set({ intro: false });
+    this.audio.setMusic("menu");
   }
 
   /** A worker clock keeps the host simulating while its tab is in the background. */
@@ -310,7 +329,8 @@ export class Game {
     this.session?.update(dt);
     if (this.playing) this.play(dt, real);
     else this.menu(real);
-    if (render) this.view.render(real);
+    // Nothing of the island shows under the opening film.
+    if (render && !this.store.state.intro) this.view.render(real);
     this.input.endFrame();
   }
 

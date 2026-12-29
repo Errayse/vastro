@@ -34,6 +34,7 @@ export function SettingsPanel({ game }: { game: Game }) {
         </div>
       </div>
       <label className="check"><input type="checkbox" checked={v.invertY} onChange={(e) => game.setSettings({ invertY: e.target.checked })} /> Перевернуть ось Y</label>
+      <label className="check"><input type="checkbox" checked={v.intro} onChange={(e) => game.setSettings({ intro: e.target.checked })} /> Показывать вступление при каждом входе</label>
       {pc && <Fullscreen />}
     </div>
   );

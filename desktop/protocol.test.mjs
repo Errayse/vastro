@@ -14,6 +14,7 @@ beforeAll(async () => {
   await mkdir(path.join(folder, "client-private"));
   await writeFile(path.join(root, "index.html"), "<h1>ok</h1>");
   await writeFile(path.join(root, "audio", "a b.mp3"), "sound");
+  await writeFile(path.join(root, "film.webm"), "film");
   await writeFile(path.join(folder, "client-private", "secret.txt"), "secret");
 });
 afterAll(() => rm(folder, { recursive: true, force: true }));
@@ -37,6 +38,7 @@ describe("files", () => {
     const answer = await setup().get("/audio/a%20b.mp3");
     expect(answer.headers.get("content-type")).toBe("audio/mpeg");
     expect(await answer.text()).toBe("sound");
+    expect((await setup().get("/film.webm")).headers.get("content-type")).toBe("video/webm");
   });
 
   it("answers 404 for missing files and folders, 405 for writes", async () => {

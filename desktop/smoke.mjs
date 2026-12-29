@@ -66,6 +66,12 @@ async function play(app) {
   });
   try {
     const start = page.getByRole("button", { name: "Выйти в рейс" });
+    const film = page.locator(".intro video");
+    await film.waitFor({ timeout: LOAD_TIMEOUT });
+    await page.waitForFunction(() => (document.querySelector(".intro video")?.currentTime ?? 0) > 1, undefined, { timeout: STEP_TIMEOUT });
+    check(true, "the opening film plays by itself at the first launch");
+    await page.screenshot({ path: path.join(out, "intro.png"), timeout: STEP_TIMEOUT });
+    await page.keyboard.press("Escape");
     await start.waitFor({ timeout: LOAD_TIMEOUT });
     check((await page.locator("h1").first().innerText()).trim() === "Вастро", "main menu is on screen");
     check(new URL(page.url()).host === "vastro", `page address is ${page.url()}`);
