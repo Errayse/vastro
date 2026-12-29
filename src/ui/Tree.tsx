@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
+import { DEEP_CAP } from "@/game/data/abyss";
 import { freePoints, pointsOf, takenBy } from "@/game/data/meta";
 import { baseStats, settle } from "@/game/data/perks";
 import {
@@ -117,7 +118,7 @@ export function Tree({ game }: { game: Game }) {
         <div className="web-zoom"><button className="secondary" aria-label="Ближе" onClick={() => zoom(1.3)}>+</button><button className="secondary" aria-label="Дальше" onClick={() => zoom(1 / 1.3)}>−</button></div>
       </div>
       <aside className="web-side">
-        <div className="web-points"><b>{free}</b><span>{plural(free, "свободное очко", "свободных очка", "свободных очков")}<small>Ещё {POINTS_PER_LEVEL} за каждый уровень игрока. У каждого героя своё дерево.</small></span></div>
+        <div className="web-points"><b>{free}</b><span>{plural(free, "свободное очко", "свободных очка", "свободных очков")}<small>Ещё {POINTS_PER_LEVEL} за каждый уровень игрока, до {DEEP_CAP} даёт свет бездны. У каждого героя своё дерево.</small></span></div>
         {p.refund > 0 && <p className="plate web-news">Дерево стало другим. За старое вернулось {p.refund} <Ember /><button className="secondary" onClick={() => game.updateProfile((q) => { q.refund = 0; })}>Понятно</button></p>}
         <div className="plate web-leaf" style={{ "--c": node ? BRANCHES[node.branch].color : undefined } as React.CSSProperties}>
           {node ? (

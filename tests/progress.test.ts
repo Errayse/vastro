@@ -41,6 +41,9 @@ describe("saved progress", () => {
     expect(p.embers).toBe(embers + back);
     expect(p.refund).toBe(back);
     expect(freePoints(p)).toBeGreaterThan(20);
+    // Nobody had been to the abyss yet; its light adds points on top of the level.
+    expect([p.deep, p.deepest]).toEqual([0, 0]);
+    expect(freePoints({ ...p, deep: 60 })).toBe(freePoints(p) + 2);
     // Only once.
     disk["vastro.profile"] = JSON.stringify(p);
     expect(loadProfile().embers).toBe(embers + back);
