@@ -23,6 +23,8 @@ export class Island {
   /** Walking distances from the errand's place, and for the fireflies the way to their goal. */
   private around: Flow | null = null;
   private way: Flow | null = null;
+  /** The bend the swarm flies to now. It is kept until reached: choosing anew on every step could turn it back and forth for ever. */
+  private leg: { x: number; z: number } | null = null;
 
   constructor(private readonly sim: HostSim, private readonly stage: number) {
     // The first tide and the first gaze come once people have looked around.
@@ -128,6 +130,7 @@ export class Island {
     switch (q) {
       case "fireflies": {
         const end = this.spot(poi, 44, 60, [], 0) ?? this.spot(poi, 28, 44, [], 0) ?? this.spot(poi, 14, 28, [], 0);
+        this.leg = null;
         this.way = end && new Flow(sim.world.heights, end.x, end.z);
         return end && [[poi.x, poi.y + 2, poi.z, 0], [end.x, end.y, end.z, 0]];
       }
@@ -174,9 +177,10 @@ export class Island {
         const escort = near(s, 13);
         if (escort) {
           // The swarm keeps to ground its guards can walk.
-          const via = sim.world.open(s[0], s[2], end[0], end[2]) ? null : this.way?.next(sim.world, s[0], s[2]);
-          const gx = via ? via.x - s[0] : dx;
-          const gz = via ? via.z - s[2] : dz;
+          const goal = { x: end[0], z: end[2] };
+          if (!this.leg || Math.hypot(this.leg.x - s[0], this.leg.z - s[2]) < 0.05) this.leg = sim.world.open(s[0], s[2], goal.x, goal.z) ? goal : (this.way?.next(sim.world, s[0], s[2]) ?? goal);
+          const gx = this.leg.x - s[0];
+          const gz = this.leg.z - s[2];
           const g = Math.hypot(gx, gz) || 1;
           const step = Math.min(g, 3.7 * dt);
           s[0] += (gx / g) * step;

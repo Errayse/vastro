@@ -67,8 +67,11 @@ export interface Enemy extends V3 {
   /** Time to the next fiery footprint. */
   trail: number;
   /** The next bend on the way around a wall or a gap, and the prey it leads to; null when the way is straight. */
-  way: { x: number; z: number; to: V3 } | null;
+  way: { x: number; z: number; to: V3; who: number; until: number } | null;
   wayT: number;
+  /** Where it stood a second ago, to notice when it is wedged between two trees, and until when it backs out. */
+  mark: { x: number; z: number; t: number };
+  slip: number;
 }
 
 export interface SimPlayer {
@@ -324,7 +327,7 @@ export class HostSim {
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
       elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
       phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: false, dead: false,
-      affix: null, veil: false, thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25,
+      affix: null, veil: false, thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25, mark: { x, z, t: this.time + 1 }, slip: 0,
     };
     if (elite && !def.boss) {
       e.affix = AFFIXES[Math.floor(this.rng() * AFFIXES.length)];
@@ -843,9 +846,14 @@ export class HostSim {
     }
     if (!e.def.flying && (e.wayT -= dt) <= 0) {
       e.wayT = 0.25;
-      const p = !this.world.open(e.x, e.z, target.x, target.z) && this.flowTo(e.target)?.next(this.world, e.x, e.z);
-      e.way = p ? { ...p, to: target } : null;
+      // A bend is kept until reached, or for a while: switching at once to the straight way could lead back behind the corner.
+      const { way } = e;
+      if (!way || way.who !== e.target || way.until < this.time || Math.hypot(way.x - e.x, way.z - e.z) < 1) {
+        const p = this.world.open(e.x, e.z, target.x, target.z) ? null : this.flowTo(e.target)?.next(this.world, e.x, e.z);
+        e.way = p ? { ...p, to: target, who: e.target, until: this.time + 1.5 } : null;
+      }
     }
+    if (e.way) e.way.to = target;
     const slow = (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
     switch (e.type) {
       case "shade": aiShade(this, e, target, dt, slow); break;
@@ -883,6 +891,18 @@ export class HostSim {
     if (e.way && dx * (e.way.to.x - e.x) + dz * (e.way.to.z - e.z) > 0) {
       dx = e.way.x - e.x;
       dz = e.way.z - e.z;
+    }
+    const prey = this.players.get(e.target)?.s;
+    if (this.time > e.mark.t) {
+      if (this.time - e.mark.t < 0.2 && prey && Math.hypot(prey.x - e.x, prey.z - e.z) > 6 && Math.hypot(e.x - e.mark.x, e.z - e.mark.z) < 0.8) {
+        e.slip = this.time + 0.8;
+        e.phase += Math.PI;
+      }
+      e.mark = { x: e.x, z: e.z, t: this.time + 1 };
+    }
+    if (e.slip > this.time) {
+      const s = Math.sin(e.phase) > 0 ? 1 : -1;
+      [dx, dz] = [-dx * 0.5 - dz * s, -dz * 0.5 + dx * s];
     }
     const l = Math.hypot(dx, dz) || 1;
     e.vx += ((dx / l) * speed - e.vx) * Math.min(1, 7 * dt);

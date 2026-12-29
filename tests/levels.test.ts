@@ -135,24 +135,26 @@ describe("finding the way", () => {
 
   it.each(["canyon", "archipelago", "ring", "mountains"] as const)("brings a walker to a player far away: %s", (land) => {
     const l = of(land);
-    const sim = new HostSim(() => {}, 0);
-    sim.addPlayer({ slot: 0, name: "A", color: 0, level: 1, weapons: ["revolver", "smg"] });
-    sim.start(1234);
-    sim.loadStage(l.chapter, l);
-    const w = sim.world;
-    const flow = new Flow(w.heights, w.spawn.x, w.spawn.z);
-    // The nearest beacon that cannot be reached in a straight line.
-    const from = w.pois.filter((p) => p.kind === "beacon" && !w.open(p.x, p.z, w.spawn.x, w.spawn.z)).sort((a, b) => flow.far(a.x, a.z) - flow.far(b.x, b.z))[0];
-    if (!from) throw new Error("no beacon");
-    const e = sim.spawn("brute", from.x + 3, from.z, false);
-    let best = Infinity;
-    for (let i = 0; i < 30 * 90 && best > 8; i++) {
-      sim.setState(0, state(w.spawn));
-      sim.update(1 / 30);
-      best = Math.min(best, Math.hypot(e.x - w.spawn.x, e.z - w.spawn.z));
+    for (const seed of [1234, 15, ...seeds(4)]) {
+      const sim = new HostSim(() => {}, 0);
+      sim.addPlayer({ slot: 0, name: "A", color: 0, level: 1, weapons: ["revolver", "smg"] });
+      sim.start(seed);
+      sim.loadStage(l.chapter, l);
+      const w = sim.world;
+      const flow = new Flow(w.heights, w.spawn.x, w.spawn.z);
+      // The nearest beacon that cannot be reached in a straight line.
+      const from = w.pois.filter((p) => p.kind === "beacon" && !w.open(p.x, p.z, w.spawn.x, w.spawn.z)).sort((a, b) => flow.far(a.x, a.z) - flow.far(b.x, b.z))[0];
+      if (!from) continue;
+      const e = sim.spawn("brute", from.x + 3, from.z, false);
+      let best = Infinity;
+      for (let i = 0; i < 30 * 90 && best > 8; i++) {
+        sim.setState(0, state(w.spawn));
+        sim.update(1 / 30);
+        best = Math.min(best, Math.hypot(e.x - w.spawn.x, e.z - w.spawn.z));
+      }
+      expect(best, `seed ${seed}`).toBeLessThanOrEqual(8);
     }
-    expect(best).toBeLessThanOrEqual(8);
-  });
+  }, 60_000);
 });
 
 describe("errands on every land", () => {
@@ -170,6 +172,26 @@ describe("errands on every land", () => {
         expect(sim.island.quest?.q, `${s}/${q}`).toBe(q);
         for (const p of sim.island.quest?.pts ?? []) expect(sim.world.walk.far(p[0], p[2]), `${s}/${q}`).toBeLessThan(Infinity);
       }
+    }
+  }, 60_000);
+
+  it.each(LEVELS.filter((l) => l.events.includes("fireflies")).map((l) => [l.id, l] as const))("%s: a guarded swarm arrives", (_, l) => {
+    for (const s of [15, ...seeds(12)]) {
+      const sim = new HostSim(() => {}, 0);
+      sim.addPlayer({ slot: 0, name: "A", color: 0, level: 1, weapons: ["revolver", "smg"] });
+      sim.start(s);
+      sim.loadStage(l.chapter, l);
+      const poi = sim.world.pois.find((p) => p.quest === "fireflies");
+      if (!poi) throw new Error("no errand");
+      sim.setState(0, state(poi));
+      sim.handle(0, { k: "use", id: poi.id });
+      for (let i = 0; i < 74 * 30 && sim.island.quest; i++) {
+        const [x, y, z] = sim.island.quest.pts[0];
+        sim.setState(0, state({ x, y: y - 2, z }));
+        for (const e of [...sim.enemies.values()]) sim.kill(e, 0, false);
+        sim.update(1 / 30);
+      }
+      expect(sim.island.done, `seed ${s}`).toBe(1);
     }
   }, 60_000);
 });
