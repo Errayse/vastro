@@ -305,6 +305,7 @@ export class Combat {
     if (blade) {
       this.audioBlade(def);
       this.g.kick(def.kick * 0.4);
+      this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 7).map(round) } });
       return;
     }
     vm.shot(def.kick, last ? 0xfff0a0 : def.color);

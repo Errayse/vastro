@@ -390,11 +390,10 @@ export const linesOf = (n: NodeDef): string[] => [...modLines(n.mods), ...(n.tex
 export const modLines = (mods: Mods): string[] =>
   (Object.entries(mods) as [keyof Mods, number][]).filter(([, v]) => Math.abs(v) > 1e-9).map(([k, v]) => MODS[k].say(v));
 
+/** Sums first, multipliers after: the order the nodes were taken in never changes the hero. */
 export function applyTree(s: Stats, taken: readonly string[]) {
-  for (const id of taken) {
-    const mods = NODES.get(id)?.mods;
-    if (mods) for (const [k, v] of Object.entries(mods) as [keyof Mods, number][]) MODS[k].apply(s, v);
-  }
+  const mods = taken.flatMap((id) => Object.entries(NODES.get(id)?.mods ?? {}) as [keyof Mods, number][]);
+  for (const late of [false, true]) for (const [k, v] of mods) if (!!MODS[k].late === late) MODS[k].apply(s, v);
 }
 export const flagsOf = (taken: readonly string[]): ReadonlySet<Flag> => new Set(taken.flatMap((id) => NODES.get(id)?.flag ?? []));
 

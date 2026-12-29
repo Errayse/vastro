@@ -96,6 +96,8 @@ const num = (v: number) => `${v > 0 ? "+" : "−"}${String(Math.round(Math.abs(v
 interface Mod {
   say: (v: number) => string;
   apply: (s: Stats, v: number) => void;
+  /** Multiplies a total that other nodes add to, so it waits for all of them. */
+  late?: true;
 }
 const add = (key: keyof Stats, say: Mod["say"]): Mod => ({ say, apply: (s, v) => { s[key] += v; } });
 const more = (key: keyof Stats, say: Mod["say"]): Mod => ({ say, apply: (s, v) => { s[key] *= 1 + v; } });
@@ -141,11 +143,11 @@ const MOD_LIST = {
   aoe: add("aoe", (v) => `${pc(v)} к радиусу взрывов`),
   attune: add("attune", (v) => `${pc(v).slice(1)} прибавки к заклинаниям усиливают и оружие`),
   weight: add("weight", (v) => `${pc(v)} к урону за каждые 10 здоровья сверх 120, до +120%`),
-  more: { say: (v) => `${pc(v)} ко всему урону, и оружия, и заклинаний`, apply: (s, v) => { s.gun *= 1 + v; s.melee *= 1 + v; s.spell *= 1 + v; } },
-  moreDmg: { say: (v) => `${pc(v)} ко всему урону оружия`, apply: (s, v) => { s.gun *= 1 + v; s.melee *= 1 + v; } },
-  moreGun: more("gun", (v) => `${pc(v)} ко всему урону стрельбы`),
-  moreMelee: more("melee", (v) => `${pc(v)} ко всему ближнему урону`),
-  moreSpell: more("spell", (v) => `${pc(v)} ко всей силе заклинаний`),
+  more: { late: true, say: (v) => `${pc(v)} ко всему урону, и оружия, и заклинаний`, apply: (s, v) => { s.gun *= 1 + v; s.melee *= 1 + v; s.spell *= 1 + v; } },
+  moreDmg: { late: true, say: (v) => `${pc(v)} ко всему урону оружия`, apply: (s, v) => { s.gun *= 1 + v; s.melee *= 1 + v; } },
+  moreGun: { ...more("gun", (v) => `${pc(v)} ко всему урону стрельбы`), late: true },
+  moreMelee: { ...more("melee", (v) => `${pc(v)} ко всему ближнему урону`), late: true },
+  moreSpell: { ...more("spell", (v) => `${pc(v)} ко всей силе заклинаний`), late: true },
 } satisfies Record<string, Mod>;
 export type ModKey = keyof typeof MOD_LIST;
 export type Mods = Partial<Record<ModKey, number>>;

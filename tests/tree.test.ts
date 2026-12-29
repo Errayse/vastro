@@ -26,6 +26,16 @@ const blade = (s: Stats) => s.dmg * s.melee * s.fireRate * s.swing * crit(s, 0.0
 const magic = (s: Stats) => s.spell / s.spellCd;
 
 describe("the web", () => {
+  it("makes the same hero whatever order the nodes were taken in", () => {
+    for (const cls of CLASS_IDS) for (const p of PLANS) {
+      const taken = follow(cls, p, MAX_POINTS);
+      const want = statsOf(cls, taken);
+      for (const other of [[...taken].reverse(), rooted(cls, taken)]) {
+        const got = statsOf(cls, other);
+        for (const k of Object.keys(want) as (keyof Stats)[]) expect(got[k], `${cls} ${p.id} ${k}`).toBeCloseTo(want[k], 6);
+      }
+    }
+  });
   it("is one piece for every hero, and every node says what it does", () => {
     for (const cls of CLASS_IDS) {
       const all = treeOf(cls).map((n) => n.id);
