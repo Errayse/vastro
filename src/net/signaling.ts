@@ -99,7 +99,7 @@ export const api = {
     api: at,
     ...(await request<{ code: string; hostToken: string }>(at, { meta })),
   }),
-  list: async () => (await request<{ rooms: RoomInfo[] }>(SITE_API)).rooms,
+  list: async (arena?: string) => (await request<{ rooms: RoomInfo[] }>(arena ? `${SITE_API}?arena=${arena}` : SITE_API)).rooms,
   join: async (at: string, code: string): Promise<PeerKey> => ({
     api: at,
     code,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BINDS, label, standsFor, walkKeys } from "@/game/data/binds";
+import { BATTLE_BINDS, BINDS, label, standsFor, walkKeys } from "@/game/data/binds";
 import { boonOf, TIER } from "@/game/data/boons";
 import { CLASSES } from "@/game/data/classes";
 import { RARITY } from "@/game/data/perks";
@@ -164,7 +164,7 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
 /** The usual keys in the order a new player needs them; changing them is one tab away. */
 function Keys({ game }: { game: Game }) {
   const l = game.profile.settings.keys;
-  const rows: [string, string][] = [[walkKeys(l), "Бег"], ...BINDS.slice(4).map((b): [string, string] => [label(l, b.id), b.name]), ...(standsFor(l, "Mouse1") === "Mouse1" ? [["СКМ", "Тоже способность героя"] as [string, string]] : []), ["Колесо", "Сменить оружие"]];
+  const rows: [string, string][] = [[walkKeys(l), "Бег"], ...BINDS.slice(4).filter((b) => !BATTLE_BINDS.includes(b.id)).map((b): [string, string] => [label(l, b.id), b.name]), ...(standsFor(l, "Mouse1") === "Mouse1" ? [["СКМ", "Тоже способность героя"] as [string, string]] : []), ["Колесо", "Сменить оружие"]];
   return <dl className="plate keys">{rows.map(([k, v]) => <div key={v + k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>;
 }
 

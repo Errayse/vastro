@@ -22,9 +22,10 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
   const [tab, setTab] = useState<Tab>("home");
   const p = game.profile;
   const back = () => setTab("home");
-  const stops: { tab: Tab; name: string; note?: string }[] = [
+  const stops: { tab: Tab | "battle"; name: string; note?: string }[] = [
     { tab: "solo", name: "Выйти в рейс", note: "В одиночку, три острова" },
     { tab: "crew", name: "Собрать отряд", note: "До четырёх игроков" },
+    { tab: "battle", name: "Битва маяков", note: "Команда на команду, до 5 на 5" },
     { tab: "class", name: "Герой", note: CLASSES[p.cls].name },
     { tab: "workshop", name: "Мастерская", note: freePoints(p) > 0 ? `Свободных очков дерева: ${freePoints(p)}` : "Оружие, заклинания, дерево" },
     { tab: "story", name: "История", note: p.letters.length ? `Писем: ${p.letters.length} из ${LETTERS.length}` : undefined },
@@ -38,7 +39,7 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
           <>
             <header><h1 className="wordmark">Вастро</h1><p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p></header>
             <nav className="route" aria-label="Меню">
-              {stops.map((t) => <button key={t.tab} onClick={() => setTab(t.tab)}><i /><b>{t.name}</b>{t.note && <small>{t.note}</small>}</button>)}
+              {stops.map((t) => <button key={t.tab} onClick={() => (t.tab === "battle" ? game.arena.openMenu() : setTab(t.tab))}><i /><b>{t.name}</b>{t.note && <small>{t.note}</small>}</button>)}
               {pc && <button onClick={() => pc?.quit()}><i /><b>Выйти из игры</b></button>}
             </nav>
             <Badge game={game} />

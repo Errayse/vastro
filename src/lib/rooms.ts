@@ -1,9 +1,12 @@
 // Server-only: room registry and WebRTC signaling mailbox.
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import type { RoomInfo, RoomMeta } from "../net/types";
+import { roomSize, type RoomInfo, type RoomMeta } from "../net/types";
 import { sql } from "./db";
 
+/** Seats of a co-op crew and of the largest battle. */
 export const MAX_PLAYERS = 4;
+export const MAX_ROOM = 10;
+const SEATS = `(case when arena is null then ${MAX_PLAYERS} else left(arena, 1)::int + right(arena, 1)::int end)`;
 export const MAX_LIVE_ROOMS = 500;
 export const MAX_BODY_BYTES = 16 * 1024;
 export const MAX_QUEUED_PER_ROOM = 96;
@@ -125,6 +128,10 @@ function parseBoolean(value: unknown): boolean {
   return typeof value === "boolean" ? value : fail();
 }
 
+export function parseArena(value: unknown): string {
+  return typeof value === "string" && /^[1-5]x[1-5]$/.test(value) ? value : fail();
+}
+
 export function parsePartialMeta(value: unknown): Partial<RoomMeta> {
   if (value === undefined) return {};
   if (typeof value !== "object" || value === null || Array.isArray(value)) return fail();
@@ -132,24 +139,26 @@ export function parsePartialMeta(value: unknown): Partial<RoomMeta> {
   const meta: Partial<RoomMeta> = {};
   if (fields.name !== undefined) meta.name = parseName(fields.name);
   if (fields.isPublic !== undefined) meta.isPublic = parseBoolean(fields.isPublic);
-  if (fields.players !== undefined) meta.players = parseInteger(fields.players, 1, MAX_PLAYERS);
+  if (fields.players !== undefined) meta.players = parseInteger(fields.players, 1, MAX_ROOM);
   if (fields.stage !== undefined) meta.stage = parseInteger(fields.stage, 0, 9999);
   if (fields.inRun !== undefined) meta.inRun = parseBoolean(fields.inRun);
+  if (fields.arena !== undefined) meta.arena = parseArena(fields.arena);
   return meta;
 }
 
 export function parseMeta(value: unknown): RoomMeta {
-  const { name, isPublic, players, stage, inRun } = parsePartialMeta(value);
+  const { name, isPublic, players, stage, inRun, arena } = parsePartialMeta(value);
   if (
     name === undefined ||
     isPublic === undefined ||
     players === undefined ||
     stage === undefined ||
-    inRun === undefined
+    inRun === undefined ||
+    players > roomSize(arena)
   ) {
     return fail();
   }
-  return { name, isPublic, players, stage, inRun };
+  return { name, isPublic, players, stage, inRun, ...(arena && { arena }) };
 }
 
 // --- helpers --------------------------------------------------------------
@@ -226,12 +235,12 @@ export async function createRoom(meta: RoomMeta): Promise<{ code: string; hostTo
     const [row] = await sql<{ live: number; created: number }>(
       `with live as (select count(*)::int as n from rooms where ${ALIVE}),
        ins as (
-         insert into rooms (code, host_token_hash, name, is_public, players, stage, in_run)
-         select $1, $2, $3, $4::boolean, $5::smallint, $6::int, $7::boolean from live where n < $8::int
+         insert into rooms (code, host_token_hash, name, is_public, players, stage, in_run, arena)
+         select $1, $2, $3, $4::boolean, $5::smallint, $6::int, $7::boolean, $9::text from live where n < $8::int
          on conflict (code) do nothing
          returning code)
        select (select n from live) as live, (select count(*) from ins)::int as created`,
-      [code, sha256(hostToken), meta.name, meta.isPublic, meta.players, meta.stage, meta.inRun, MAX_LIVE_ROOMS],
+      [code, sha256(hostToken), meta.name, meta.isPublic, meta.players, meta.stage, meta.inRun, MAX_LIVE_ROOMS, meta.arena ?? null],
     );
     if (row?.created === 1) return { code, hostToken };
     if (row && row.live >= MAX_LIVE_ROOMS) break;
@@ -239,33 +248,35 @@ export async function createRoom(meta: RoomMeta): Promise<{ code: string; hostTo
   throw new RoomError("too_many_rooms");
 }
 
-export async function listPublicRooms(): Promise<RoomInfo[]> {
+/** Co-op crews, or battles of one format. */
+export async function listPublicRooms(arena?: string): Promise<RoomInfo[]> {
   const rows = await sql<{
     code: string;
     name: string;
     players: number;
     stage: number;
     in_run: boolean;
+    arena: string | null;
   }>(
-    `select code, name, players, stage, in_run from (
-       select code, name, stage, in_run, created_at,
+    `select code, name, players, stage, in_run, arena from (
+       select code, name, stage, in_run, created_at, arena, ${SEATS} as seats,
          greatest(players, 1 + (select count(*) from room_peers p where p.room_code = rooms.code))::int as players
-       from rooms where is_public and ${ALIVE}
-     ) open where players < $1::int order by created_at desc limit 20`,
-    [MAX_PLAYERS],
+       from rooms where is_public and ${ALIVE} and arena is not distinct from $1::text
+     ) open where players < seats order by created_at desc limit 20`,
+    [arena ?? null],
   );
-  return rows.map(({ in_run, ...room }) => ({ ...room, inRun: in_run, isPublic: true }));
+  return rows.map(({ in_run, arena: sides, ...room }) => ({ ...room, inRun: in_run, isPublic: true, ...(sides && { arena: sides }) }));
 }
 
 export async function joinRoom(code: string): Promise<{ peerId: string; peerToken: string }> {
   const peerId = randomText(PEER_ID_LENGTH);
   const peerToken = newToken();
   // Two joins can pick the same free slot; the loser inserts nothing and picks again.
-  for (let attempt = 0; attempt < MAX_PLAYERS; attempt++) {
+  for (let attempt = 0; attempt < MAX_ROOM; attempt++) {
     const [row] = await sql<{ found: number; free: number; joined: number }>(
-      `with room as (select code from rooms where code = $1 and ${ALIVE} for update),
+      `with room as (select code, ${SEATS} as seats from rooms where code = $1 and ${ALIVE} for update),
        free as (
-         select s.slot from generate_series(1, $4::int) as s (slot)
+         select s.slot from room, generate_series(1, room.seats - 1) as s (slot)
          where not exists (select 1 from room_peers p where p.room_code = $1 and p.slot = s.slot)
          order by s.slot limit 1),
        ins as (
@@ -279,7 +290,7 @@ export async function joinRoom(code: string): Promise<{ peerId: string; peerToke
        select (select count(*) from room)::int as found,
          (select count(*) from free)::int as free,
          (select count(*) from ins)::int as joined`,
-      [code, peerId, sha256(peerToken), MAX_PLAYERS - 1],
+      [code, peerId, sha256(peerToken)],
     );
     if (!row || row.found === 0) throw new RoomError("room_not_found");
     if (row.joined === 1) return { peerId, peerToken };
@@ -353,7 +364,7 @@ export async function pollAsHost({ code, token, cursor, meta, drop }: HostPoll):
        update rooms set heartbeat_at = now(),
          name = coalesce($4::text, name), is_public = coalesce($5::boolean, is_public),
          players = coalesce($6::smallint, players), stage = coalesce($7::int, stage),
-         in_run = coalesce($8::boolean, in_run)
+         in_run = coalesce($8::boolean, in_run), arena = case when arena is null then null else coalesce($10::text, arena) end
        where code = $1 and host_token_hash = $2 and ${KEPT}
        returning code),
      dropped as (
@@ -376,6 +387,7 @@ export async function pollAsHost({ code, token, cursor, meta, drop }: HostPoll):
       meta.stage ?? null,
       meta.inRun ?? null,
       drop,
+      meta.arena ?? null,
     ],
   );
   return toSignals(rows);

@@ -3,6 +3,9 @@ import type { Stats } from "../data/perks";
 import { ABYSS_Y, type World } from "../world/world";
 import type { Input } from "./input";
 
+/** What legs need to know of the land. */
+export type Footing = Pick<World, "height" | "normal" | "resolve" | "ceiling" | "ground" | "pads" | "roof" | "vault" | "room">;
+
 export type BodyEvent =
   | { e: "jump"; air: boolean }
   | { e: "land"; speed: number; pound: Pound | null }
@@ -135,7 +138,7 @@ export class Body {
     this.events.push({ e: "hookEnd", arrived, enemy });
   }
 
-  update(dt: number, input: Input | null, stats: Stats, w: World) {
+  update(dt: number, input: Input | null, stats: Stats, w: Footing) {
     this.invuln -= dt;
     this.sinceDash += dt;
     this.slideCd -= dt;
@@ -335,7 +338,7 @@ export class Body {
     this.v.z += wz * a;
   }
 
-  private move(dt: number, w: World) {
+  private move(dt: number, w: Footing) {
     // Sub-steps keep a dash from tunnelling through a pillar.
     const n = Math.max(1, Math.ceil((Math.hypot(this.v.x, this.v.y, this.v.z) * dt) / 0.35));
     const h = dt / n;
@@ -400,7 +403,7 @@ export class Body {
   }
 
   /** Where the vault comes down to the floor there is a wall: slide along it. */
-  private squeeze(ox: number, oz: number, h: number, w: World) {
+  private squeeze(ox: number, oz: number, h: number, w: Footing) {
     const tight = () => w.room(this.p.x, this.p.z) < HEIGHT + 0.5;
     if (!tight()) return;
     const nx = w.room(ox + 0.8, oz) - w.room(ox - 0.8, oz);
@@ -422,7 +425,7 @@ export class Body {
     }
   }
 
-  private pads(w: World, stats: Stats) {
+  private pads(w: Footing, stats: Stats) {
     if (this.padCd > 0) return;
     for (const q of w.pads) {
       if (Math.hypot(q.x - this.p.x, q.z - this.p.z) > 1.7 || Math.abs(this.p.y - q.y) > 1) continue;

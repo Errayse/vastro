@@ -1,4 +1,4 @@
-import { BINDS, canBind, keyOf, label, rebind, type Bind } from "@/game/data/binds";
+import { BATTLE_BINDS, BINDS, canBind, keyOf, label, rebind, type Bind } from "@/game/data/binds";
 import { AIMS, type AimColor, type Settings } from "@/game/data/meta";
 import { useEffect, useRef, useState } from "react";
 import type { Game } from "@/game/game";
@@ -19,7 +19,8 @@ const AIM: Slider = { k: "aimSize", name: "Размер", min: 0.6, max: 2, step
 const GROUPS: [string, readonly Bind[]][] = [
   ["Движение", ["up", "left", "down", "right", "jump", "dash", "slide"]],
   ["Бой", ["fire", "hook", "spell1", "spell2", "skill", "reload", "swap"]],
-  ["Остальное", ["use", "perks", "map"]],
+  ["Остальное", ["use", "perks", "map", "flare"]],
+  ["Битва маяков", BATTLE_BINDS],
 ];
 const SOUND: Slider[] = [loud("master", "Общая громкость"), loud("music", "Музыка"), loud("sfx", "Звуки"), loud("voice", "Голоса")];
 const INKS: Record<AimColor, string> = { cream: "Кремовый", mint: "Мятный", sky: "Голубой", rose: "Розовый", sun: "Жёлтый" };

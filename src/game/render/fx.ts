@@ -85,7 +85,7 @@ export class Fx {
   readonly casings = new Bits("casing", 46);
   readonly spikes = new Spikes();
   readonly ripples: Ripple[] = [];
-  world: World | null = null;
+  world: Pick<World, "height" | "normal"> | null = null;
   density = 1;
 
   constructor(scene: THREE.Scene) {

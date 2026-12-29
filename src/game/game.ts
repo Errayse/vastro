@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Arena } from "../arena/arena";
 import { pc, type CrewState } from "../lib/platform";
 import { codePlace, DEFAULT_PLACE, setHostPlace, type HostPlace } from "../net/crew";
 import { listRooms } from "../net/room";
@@ -122,6 +123,8 @@ export class Game {
   readonly avatars: Avatars;
   readonly voice: Narrator;
   readonly island: IslandView;
+  /** The mode for two teams; while it is live, the voyage stands aside. */
+  readonly arena: Arena;
   readonly camp: CampView;
   readonly abyss: AbyssView;
   readonly meter = new Meter();
@@ -253,10 +256,25 @@ export class Game {
     this.applyTaste();
     this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, () => this.crewClasses(), (line) => this.store.set({ line }));
     this.island = new IslandView(this);
+    this.arena = new Arena({
+      stage: () => ({ view: this.view, audio: this.audio, input: this.input, fx: this.fx, vm: this.vm, overlay: this.overlay, canvas: hud, enemies: this.enemies, settings: () => this.profile.settings }),
+      me: () => ({ name: this.profile.name, cls: this.profile.cls, color: this.profile.color }),
+      hide: () => this.hideMenuScene(),
+      back: () => {
+        this.loadWorld(new World(20261, 0, HOME[0]));
+        this.showMenuScene();
+        this.audio.setMusic("menu");
+      },
+      invite: () => {
+        const codes = this.store.state.crew?.codes;
+        return codes?.internet ?? codes?.lan ?? "";
+      },
+    });
     this.camp = new CampView(this);
     this.abyss = new AbyssView(this);
     this.input.onLock = (locked) => {
       this.store.set({ locked });
+      this.arena.onLock(locked);
       if (!locked && this.playing && this.store.state.modal === "none" && !document.hidden) this.setModal("pause");
     };
     this.input.onLockFailed = () => {
@@ -265,6 +283,7 @@ export class Game {
     };
     this.input.onEscape = () => {
       if (this.playing && this.store.state.modal !== "none") this.resume();
+      this.arena.onEscape();
     };
     window.addEventListener("resize", this.onResize);
     window.addEventListener("beforeunload", this.onUnload);
@@ -282,7 +301,7 @@ export class Game {
     void this.audio.unlock();
   };
   private readonly onUnload = (e: BeforeUnloadEvent) => {
-    if (this.playing) e.preventDefault();
+    if (this.playing || this.arena.live) e.preventDefault();
   };
 
   async boot() {
@@ -334,14 +353,16 @@ export class Game {
       this.frames = this.fpsT = 0;
       if (render) this.tuneQuality();
     }
-    const paused = this.isPaused();
+    const paused = this.isPaused() || this.arena.paused;
     if (this.session instanceof HostSession) this.session.paused = paused;
     this.slowmo = Math.max(0, this.slowmo - real);
     // Hit-stop only bends local time when nobody else shares the clock.
     const dt = paused ? 0 : real * (this.slowmo > 0 && this.session?.solo ? 0.35 : 1);
     shared.uTime.value += paused ? 0 : dt;
     this.session?.update(dt);
-    if (this.playing) this.play(dt, real);
+    this.arena.update(real);
+    if (this.arena.match) this.arena.match.update(dt, real);
+    else if (this.playing) this.play(dt, real);
     else this.menu(real);
     if (render) this.view.render(real);
     this.input.endFrame();
@@ -350,7 +371,7 @@ export class Game {
   /** Steps quality down after five slow seconds in a row, ignoring the first moments of an island. */
   private tuneQuality() {
     const { autoQuality, quality } = this.profile.settings;
-    if (!autoQuality || !this.playing || quality === "low" || this.isPaused() || document.hidden) {
+    if (!autoQuality || !(this.playing || this.arena.live) || quality === "low" || this.isPaused() || document.hidden) {
       this.slowT = -4;
       return;
     }
@@ -395,6 +416,13 @@ export class Game {
     this.meter.reset();
   }
 
+  private hideMenuScene() {
+    this.clearKeepers();
+    this.voice.stop();
+    this.env?.dispose(this.view.scene);
+    this.env = null;
+    this.vm.root.visible = true;
+  }
   private showMenuScene() {
     this.vm.root.visible = false;
     this.overlay.clear();
@@ -532,13 +560,14 @@ export class Game {
 
   async refreshRooms() {
     await Promise.all([
-      listRooms().then((rooms) => this.store.set({ rooms }), () => this.store.set({ rooms: [] })),
+      listRooms().then((rooms) => this.store.set({ rooms: rooms.filter((r) => !r.arena) }), () => this.store.set({ rooms: [] })),
       pc?.crew.nearby().then((nearby) => this.store.set({ nearby }), () => this.store.set({ nearby: [] })),
     ]);
   }
 
   private onCrew(crew: CrewState | null) {
     this.store.set({ crew });
+    this.arena.refreshInvite();
     const { lobby } = this.store.state;
     if (lobby) this.store.set({ lobby: { ...lobby, code: this.inviteCode() } });
   }
@@ -623,8 +652,9 @@ export class Game {
     this.store.set({ profileRev: this.store.state.profileRev + 1 });
     // On an island the crew has other things to do than to watch somebody change.
     if (this.session && (!this.playing || this.world.camp)) this.session.setMe(this.me());
-    if (!this.playing) this.refreshKeepers();
-    else this.refit();
+    this.arena.refreshMe();
+    if (this.playing) this.refit();
+    else if (!this.arena.live) this.refreshKeepers();
   }
   /** Something was bought or put on during a run: it counts from this moment. */
   private refit() {
@@ -663,11 +693,14 @@ export class Game {
     if (p.quality && p.quality !== q) {
       this.view.setQuality(QUALITY[p.quality]);
       this.fx.density = DENSITY[p.quality];
-      const used = this.hud.used;
-      this.env?.dispose(this.view.scene);
-      this.env = new Environment(this.world, this.view.scene, QUALITY[p.quality]);
-      for (const id of used) this.env.setPoiUsed(id);
-      this.env.setGate(this.hud.phase === "gate");
+      if (this.arena.match) this.arena.match.setQuality();
+      else {
+        const used = this.hud.used;
+        this.env?.dispose(this.view.scene);
+        this.env = new Environment(this.world, this.view.scene, QUALITY[p.quality]);
+        for (const id of used) this.env.setPoiUsed(id);
+        this.env.setGate(this.hud.phase === "gate");
+      }
     }
     this.store.set({ profileRev: this.store.state.profileRev + 1 });
   }
@@ -2896,6 +2929,7 @@ export class Game {
     window.removeEventListener("pointerup", this.onGesture, true);
     window.removeEventListener("keydown", this.onGesture, true);
     this.leave();
+    this.arena.leave();
     this.stopCrew();
     this.voice.stop();
     this.island.dispose();

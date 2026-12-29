@@ -551,7 +551,7 @@ function lanterns(rig: Rig, color: number): THREE.PointLight {
   return lamp;
 }
 
-function handOf(rig: Rig): THREE.Object3D | null {
+export function handOf(rig: Rig): THREE.Object3D | null {
   const hands: THREE.Object3D[] = [];
   rig.root.traverse((o) => { if (/right.?hand$/i.test(o.name)) hands.push(o); });
   return hands[0] ?? null;

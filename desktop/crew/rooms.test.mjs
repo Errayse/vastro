@@ -86,6 +86,20 @@ describe.each(Object.entries(versions))("rooms on %s", (_name, open) => {
     expect(await r.list()).toHaveLength(1);
   });
 
+  it("give a battle as many places as its format has", async () => {
+    await r.create({ ...META, arena: "5x3" });
+    const peers = [];
+    for (let i = 0; i < 7; i++) peers.push(await r.join());
+    await expect(r.join()).rejects.toMatchObject({ code: "room_full" });
+    await r.hostPoll({ drop: [peers[0].peerId] });
+    await expect(r.join()).resolves.toBeTruthy();
+    // The owner may make the battle bigger.
+    await r.hostPoll({ meta: { arena: "5x5" } });
+    await r.join();
+    await r.join();
+    await expect(r.join()).rejects.toMatchObject({ code: "room_full" });
+  });
+
   it("a refused host poll changes nothing", async () => {
     await r.create(META);
     const peer = await r.join();

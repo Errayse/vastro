@@ -14,12 +14,19 @@ export const BINDS = [
   { id: "skill", name: "Способность героя", key: "KeyV" },
   { id: "reload", name: "Перезарядка", key: "KeyR" },
   { id: "swap", name: "Сменить оружие", key: "KeyX" },
-  { id: "flare", name: "Бросить факел в бездне", key: "KeyG" },
+  { id: "flare", name: "Факел в бездне, сердечник в битве", key: "KeyG" },
   { id: "use", name: "Действие", key: "KeyF" },
   { id: "perks", name: "Выбор осколков", key: "Tab" },
-  { id: "map", name: "Карта острова", key: "KeyM" },
+  { id: "map", name: "Карта", key: "KeyM" },
+  { id: "build", name: "Строить", key: "KeyB" },
+  { id: "infuse", name: "Сердечник в оружие", key: "KeyH" },
+  { id: "other", name: "Другой сердечник", key: "KeyZ" },
+  { id: "recall", name: "Вернуться на базу", key: "KeyT" },
+  { id: "ping", name: "Метка для своих", key: "KeyN" },
 ] as const;
 export type Bind = (typeof BINDS)[number]["id"];
+/** Only the lighthouse battle listens to these. */
+export const BATTLE_BINDS: readonly Bind[] = ["build", "infuse", "other", "recall", "ping"];
 
 /**
  * The player's layout: a pressed key and the standard key it stands for.

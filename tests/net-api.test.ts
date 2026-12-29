@@ -32,11 +32,21 @@ describe("rooms api", () => {
     expect(created.status).toBe(200);
     expect(created.headers.get("cache-control")).toBe("no-store");
     const { code, hostToken } = (await created.json()) as { code: string; hostToken: string };
-    const listed = await GET();
+    const listed = await GET(new Request(URL_BASE));
     expect(listed.headers.get("cache-control")).toBe("no-store");
     expect(await listed.json()).toEqual({ rooms: [{ ...META, code }] });
     const polled = await poll(post({ token: hostToken, cursor: 0 }), at(code));
     expect(await polled.json()).toEqual({ messages: [] });
+  });
+
+  it("lists battles apart from crews", async () => {
+    await create(post({ meta: META }));
+    await create(post({ meta: { ...META, name: "Битва", arena: "5x5" } }));
+    await create(post({ meta: { ...META, name: "Дуэль", arena: "1x1" } }));
+    const names = async (query: string) => ((await (await GET(new Request(URL_BASE + query))).json()) as { rooms: { name: string }[] }).rooms.map((r) => r.name);
+    expect(await names("")).toEqual(["Тест"]);
+    expect(await names("?arena=5x5")).toEqual(["Битва"]);
+    expect(await names("?arena=1x1")).toEqual(["Дуэль"]);
   });
 
   it("refuses cross-site, wrongly typed, oversized and malformed requests", async () => {

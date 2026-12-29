@@ -176,7 +176,7 @@ export class ViewModel {
     return out.set(p.x, p.y + 0.05, p.z - WEAPONS[this.cur].length * p.s * 0.55);
   }
 
-  update(dt: number, o: { speed: number; grounded: boolean; sliding: boolean; dx: number; dy: number; reload: number; vy: number; charge: number; visible: boolean }) {
+  update(dt: number, o: { speed: number; grounded: boolean; sliding: boolean; dx: number; dy: number; reload: number; vy: number; charge: number; visible: boolean; guard?: number }) {
     this.root.visible = o.visible;
     const p = POSE[this.cur];
     const g = this.guns.get(this.cur);
@@ -221,6 +221,13 @@ export class ViewModel {
         g.rotation.x += 0.75 - cut * (0.75 + 0.55 * this.swingBig) + o.charge * 0.9;
         g.rotation.y += 0.3 + 1.25 * s;
         g.rotation.z += -0.25 - 0.9 * s;
+        // A raised blade lies across the view.
+        const up = o.guard ?? 0;
+        g.position.x -= 0.2 * up;
+        g.position.y += 0.13 * up;
+        g.rotation.x += 0.35 * up;
+        g.rotation.y += 1.15 * up;
+        g.rotation.z += 0.5 * up;
       }
       this.flash.position.set(g.position.x - 0.005, g.position.y + 0.055 + this.kick * 0.1, g.position.z - WEAPONS[this.cur].length * p.s * 0.52);
     }

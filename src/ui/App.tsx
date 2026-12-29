@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Game } from "@/game/game";
 import { pc } from "@/lib/platform";
+import { Battle } from "./arena/Battle";
 import { End } from "./End";
 import { Hud } from "./Hud";
 import { Lobby } from "./Lobby";
@@ -30,10 +31,16 @@ export function App() {
     if (process.env.NODE_ENV !== "production") Object.assign(window, { vastro: g.debug() });
     setGame(g);
     g.boot().then(() => {
-      const code = new URLSearchParams(window.location.search).get("room");
-      if (!code) return;
+      const query = new URLSearchParams(window.location.search);
+      const code = query.get("room");
+      const battle = query.get("battle");
+      if (!code && !battle) return;
       window.history.replaceState(null, "", window.location.pathname);
-      void g.joinRoom(code);
+      if (code) void g.joinRoom(code);
+      else if (battle) {
+        g.arena.openMenu();
+        void g.arena.join(battle);
+      }
     }).catch((e: unknown) => {
       console.error(e);
       setFailed(pc ? "Не удалось загрузить игру. Перезапусти её." : "Не удалось загрузить игру. Проверь соединение и обнови страницу.");
@@ -52,6 +59,7 @@ export function App() {
 
 function Screens({ game }: { game: Game }) {
   const s = useSyncExternalStore(game.store.subscribe, game.store.get, game.store.get);
+  const battle = useSyncExternalStore(game.arena.store.subscribe, game.arena.store.get, game.arena.store.get);
   const click = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("button")) game.audio.play("ui_click");
   };
@@ -68,7 +76,8 @@ function Screens({ game }: { game: Game }) {
           <p>{s.loadingText}</p>
         </div>
       )}
-      {s.screen === "menu" && <Menu game={game} s={s} />}
+      {s.screen === "menu" && battle.screen !== "off" && <Battle game={game} s={s} a={battle} />}
+      {s.screen === "menu" && battle.screen === "off" && <Menu game={game} s={s} />}
       {s.screen === "lobby" && <Lobby game={game} s={s} />}
       {s.screen === "game" && <Hud game={game} s={s} />}
       {s.screen === "game" && <Modals game={game} s={s} />}
