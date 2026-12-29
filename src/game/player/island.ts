@@ -55,7 +55,7 @@ export class IslandView {
 
   load() {
     this.clear();
-    const kind = this.g.world.level.rule;
+    const kind = this.g.world.rule;
     if (kind === "tide") {
       this.water = new Water(this.g.world);
       this.root.add(this.water.mesh);
@@ -94,7 +94,7 @@ export class IslandView {
     this.power = { ...p };
     if (was === p.on) return;
     const { g } = this;
-    const kind = g.world.level.rule;
+    const kind = g.world.rule;
     const info = g.world.biome.power;
     if (kind === "geysers") return;
     if (p.on === 1) {
@@ -217,11 +217,12 @@ export class IslandView {
     this.beat -= dt;
     const beat = this.beat <= 0;
     if (beat) this.beat = 0.08;
-    const kind = this.g.world.level.rule;
+    const kind = this.g.world.rule;
     switch (kind) {
       case "tide": this.tide(dt); break;
       case "geysers": this.geysers(beat, dt); break;
       case "gaze": this.gaze(dt); break;
+      case null: break;
       default: assertNever(kind);
     }
     this.errand(dt, beat);
@@ -533,8 +534,8 @@ export class IslandView {
 
   powerUi(): PowerUi | null {
     const { on, t } = this.power;
-    const kind = this.g.world.level.rule;
-    if (kind === "geysers" || on === 0) return null;
+    const kind = this.g.world.rule;
+    if (kind === "geysers" || kind === null || on === 0) return null;
     const info = this.g.world.biome.power;
     const k = clamp01(t / (on === 1 ? 5 : kind === "tide" ? 20 : 6.5));
     if (kind === "tide") return { name: info.name, text: on === 1 ? info.warn : this.wet ? "Ты в воде: заклинания готовятся вдвое быстрее" : info.act, k, tone: on === 1 ? "warn" : "act" };

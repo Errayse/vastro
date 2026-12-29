@@ -15,7 +15,7 @@ export type SignalItem =
   | { t: "bye" };
 
 /** Both sides must speak the same version: an unknown one is refused with a clear message. */
-export const NET_VERSION = 5;
+export const NET_VERSION = 7;
 
 export interface SignalMessage {
   id: number;

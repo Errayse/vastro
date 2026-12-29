@@ -112,7 +112,7 @@ export class HostSession implements Session {
       this.slots.set(peer, slot);
       this.net?.send(peer, JSON.stringify({ k: "welcome", slot } satisfies HostMsg), true);
     }
-    const p: LobbyPlayer = { slot, name: m.name.slice(0, 18) || "Фонарщик", color: m.color & 7, level: m.level, weapons: m.weapons, cls: m.cls };
+    const p: LobbyPlayer = { slot, name: m.name.slice(0, 18) || "Фонарщик", color: m.color & 7, level: m.level, weapons: m.weapons, cls: m.cls, skin: m.skin };
     const fresh = !this.lobby.has(slot);
     this.lobby.set(slot, p);
     this.pushLobby();
@@ -171,7 +171,7 @@ export class HostSession implements Session {
     this.sim = new HostSim(this.emit, this.difficulty);
     for (const p of this.lobby.values()) this.sim.addPlayer(p);
     this.pushLobby();
-    this.sim.start(randomSeed());
+    this.sim.start(randomSeed(), true);
   }
   toLobby() {
     this.sim = null;

@@ -50,16 +50,16 @@ export class Island {
 
   constructor(private readonly sim: HostSim, private readonly stage: number) {
     // The first tide and the first gaze come once people have looked around.
-    this.power = { on: 0, t: sim.world.level.rule === "tide" ? 48 : 40 };
+    this.power = { on: 0, t: sim.world.rule === "tide" ? 48 : 40 };
     this.starT = range(sim.rng, 55, 95);
   }
 
   get tide() {
-    return this.sim.world.level.rule === "tide" ? tideLevel(this.sim.world, this.power) : -99;
+    return this.sim.world.rule === "tide" ? tideLevel(this.sim.world, this.power) : -99;
   }
 
   tick(dt: number) {
-    const kind = this.sim.world.level.rule;
+    const kind = this.sim.world.rule;
     switch (kind) {
       case "tide":
       case "gaze": {
@@ -74,6 +74,8 @@ export class Island {
       }
       case "geysers":
         this.geysers();
+        break;
+      case null:
         break;
       default:
         assertNever(kind);

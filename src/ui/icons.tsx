@@ -57,5 +57,7 @@ export function Icon({ name, className }: { name: string; className?: string }) 
 }
 /** Sparks: the run currency. */
 export const Spark = () => <svg viewBox="0 0 16 16" className="spark" aria-hidden="true"><path fill="currentColor" d="M8 0c.7 4.600 3.400 7.300 8 8-4.600.700-7.300 3.400-8 8-.7-4.600-3.400-7.300-8-8 4.600-.7 7.300-3.400 8-8Z" /></svg>;
+/** Brass parts: the currency of the bench. */
+export const Part = () => <svg viewBox="0 0 16 16" className="part" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M6.8 0h2.4l.4 2 1.400.6L12.700 1.400l1.900 1.900L13.400 5l.6 1.400 2 .4v2.400l-2 .4-.6 1.400 1.200 1.700-1.900 1.900L11 13.400l-1.400.6-.4 2H6.800l-.4-2-1.400-.6-1.700 1.200-1.900-1.900L2.600 11 2 9.600l-2-.4V6.800l2-.4L2.600 5 1.400 3.300l1.900-1.900L5 2.600 6.400 2ZM8 5.200a2.800 2.800 0 1 0 0 5.600 2.800 2.800 0 0 0 0-5.600Z" /></svg>;
 /** Embers: the permanent currency. */
 export const Ember = () => <svg viewBox="0 0 16 16" className="ember" aria-hidden="true"><path fill="currentColor" d="M8 .5 14.5 6 12 14.5H4L1.5 6 8 .5Z" /><path fill="#fff3d6" d="M8 4.5 11 7l-1.200 4.5H6.200L5 7l3-2.5Z" /></svg>;

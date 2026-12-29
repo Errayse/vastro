@@ -21,6 +21,8 @@ export interface ClassDef {
   traits: readonly string[];
   /** Free for this class from the first run; the weapons also hit harder in its hands. */
   kit: Kit;
+  /** Everything else made for these hands: bought, but with the same bonus. The last one is a blade. */
+  arms: readonly [WeaponId, WeaponId, WeaponId];
   passive: { name: string; desc: string };
   skill: { name: string; desc: string; cd: number; icon: string };
   apply: (s: Stats) => void;
@@ -31,6 +33,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     id: "gunner", name: "Запальщик", tag: "Стрелок", color: 0xff8a3c, icon: "bullet", gauge: [3, 3, 5, 2],
     desc: "Не отпускает курок. Чем дольше бьёт, тем быстрее стреляет.",
     kit: { w: ["revolver", "smg"], s: ["fire", "chain"] },
+    arms: ["salute", "spinner", "match"],
     traits: ["+10% к урону", "+15% к магазину"],
     passive: { name: "Разогретый ствол", desc: "Каждое попадание копит жар, до 12. Единица жара: +2% к темпу стрельбы" },
     skill: { name: "Огненный шквал", desc: "5 секунд бесконечных патронов, +40% к темпу, пули поджигают", cd: 22, icon: "gunner" },
@@ -40,6 +43,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     id: "runner", name: "Скороход", tag: "Налётчик", color: 0x5fe3d0, icon: "dash", gauge: [2, 5, 4, 2],
     desc: "Лёгкий и дерзкий. Скорость превращает в урон.",
     kit: { w: ["needle", "disc"], s: ["chain", "frost"] },
+    arms: ["hopper", "swift", "twins"],
     traits: ["+12% к бегу", "+1 прыжок в воздухе", "Высокий прыжок", "−20 здоровья"],
     passive: { name: "Попутный ветер", desc: "Чем быстрее движешься, тем больнее стреляешь, до +35%" },
     skill: { name: "Сквозной разряд", desc: "Молнией пролетаешь вперёд сквозь врагов. Каждый задетый ускоряет перезарядку", cd: 9, icon: "runner" },
@@ -49,6 +53,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     id: "stoker", name: "Кочегар", tag: "Таран", color: 0xffc860, icon: "shield", gauge: [5, 2, 4, 2],
     desc: "Тяжёлый, как паровой котёл. Входит в толпу и остаётся там.",
     kit: { w: ["shotgun", "flame"], s: ["fire", "dome"] },
+    arms: ["cannon", "mine", "hammer"],
     traits: ["+50 здоровья", "+40 щита", "Урон по тебе −10%", "Тяжёлый шаг"],
     passive: { name: "Паровой таран", desc: "Рывок сбивает врагов и наносит им урон" },
     skill: { name: "Обвал", desc: "Прыжок и удар о землю. Каждый задетый враг пополняет щит", cd: 13, icon: "stoker" },
@@ -58,6 +63,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     id: "stargazer", name: "Звездочёт", tag: "Заклинатель", color: 0xb39bff, icon: "star", gauge: [2, 3, 3, 5],
     desc: "Читает небо, как расписание. Заклинания у него вместо пуль.",
     kit: { w: ["bow", "rail"], s: ["well", "swarm"] },
+    arms: ["thread", "pleiad", "scythe"],
     traits: ["+30% к силе заклинаний", "Заклинания готовы на 15% быстрее", "Плавное падение", "−15 здоровья"],
     passive: { name: "Заряд звезды", desc: "После заклинания 6 выстрелов несут его стихию и бьют на 40% сильнее" },
     skill: { name: "Созвездие", desc: "До семи врагов впереди получают по падающей звезде", cd: 17, icon: "stargazer" },

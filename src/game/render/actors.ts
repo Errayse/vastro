@@ -3,9 +3,12 @@ import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js
 import { clamp01, damp, lerp, wrapAngle, type V3 } from "../core/util";
 import type { ClassId } from "../data/classes";
 import { ENEMIES, ENEMY_IDS, type EnemyId } from "../data/enemies";
+import { SKINS, type GunGear, type SkinId } from "../data/gear";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
 import { model, staticMesh } from "./assets";
+import { disposeGun, dressGun, skinStyle } from "./dress";
+
 import { shared, stylize } from "./materials";
 
 const SKINNED: readonly EnemyId[] = ["brute", "ringer", "duelist"];
@@ -37,7 +40,7 @@ interface Swarm {
   move: THREE.InstancedBufferAttribute;
   n: number;
 }
-interface Rig {
+export interface Rig {
   root: THREE.Group;
   mixer: THREE.AnimationMixer;
   actions: Map<string, THREE.AnimationAction>;
@@ -45,7 +48,7 @@ interface Rig {
   uFx: { value: THREE.Vector4 };
 }
 
-function makeRig(name: string, glow: number, scale: number, shadow: boolean, tint = 0xffffff): Rig {
+export function makeRig(name: string, glow: number, scale: number, shadow: boolean, tint = 0xffffff, skin?: SkinId): Rig {
   const src = model(name);
   const root = new THREE.Group();
   const inner = cloneSkinned(src.scene);
@@ -55,7 +58,7 @@ function makeRig(name: string, glow: number, scale: number, shadow: boolean, tin
   inner.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const base = o.material as THREE.MeshStandardMaterial;
-    o.material = stylize(new THREE.MeshStandardMaterial({ map: base.map, roughness: 0.7, color: tint }), { glow, rim: 0.7, fx: { uFx } });
+    o.material = stylize(new THREE.MeshStandardMaterial({ map: base.map, roughness: 0.7, color: tint }), { glow, rim: 0.7, fx: { uFx }, ...skinStyle(skin) });
     o.castShadow = shadow;
     o.frustumCulled = false;
   });
@@ -64,7 +67,7 @@ function makeRig(name: string, glow: number, scale: number, shadow: boolean, tin
   return { root, mixer, actions, current: "", uFx };
 }
 
-function play(r: Rig, clip: string, opts: { once?: boolean; speed?: number; fade?: number; restart?: boolean } = {}) {
+export function play(r: Rig, clip: string, opts: { once?: boolean; speed?: number; fade?: number; restart?: boolean } = {}) {
   const a = r.actions.get(clip);
   if (!a) return;
   a.timeScale = opts.speed ?? 1;
@@ -107,7 +110,7 @@ export class Enemies {
     this.group.add(this.veils);
     for (const id of ENEMY_IDS) {
       if (SKINNED.includes(id)) continue;
-      const { geometry, map } = staticMesh(id);
+      const { geometry, map } = id === "dummy" ? staticMesh("camp_dummy") : staticMesh(id);
       geometry.computeBoundingBox();
       const size = new THREE.Vector3();
       geometry.boundingBox?.getSize(size);
@@ -353,6 +356,11 @@ export class Enemies {
       case "anchor":
         roll = Math.sin(t * 0.8) * 0.04 + v.flash * 0.05;
         break;
+      case "dummy":
+        // It rocks back on its spring when hit.
+        pitch = -v.flash * 0.22;
+        roll = Math.sin(v.stateT * 24) * v.flash * 0.05;
+        break;
       case "duelist":
       case "brute":
       case "ringer":
@@ -421,10 +429,12 @@ export class Enemies {
   }
 }
 
-export function weaponMesh(id: WeaponId, view: boolean): THREE.Mesh {
+export function weaponMesh(id: WeaponId, view: boolean, finish?: SkinId, gear?: GunGear): THREE.Mesh {
   const { geometry, map } = staticMesh(WEAPONS[id].model);
-  const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1 }), { glow: view ? 1.3 : 1, rim: view ? 0.22 : 0.4 });
-  return new THREE.Mesh(geometry, mat);
+  const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1 }), { glow: view ? 1.3 : 1, rim: view ? 0.22 : 0.4, ...skinStyle(finish) });
+  const gun = new THREE.Mesh(geometry, mat);
+  dressGun(gun, id, gear);
+  return gun;
 }
 
 interface Avatar {
@@ -434,6 +444,8 @@ interface Avatar {
   lamp: THREE.PointLight;
   snap: PlayerSnap;
   fireT: number;
+  /** Place in `SKINS`. */
+  skin: number;
 }
 
 /** Other players: the body of their class with a lantern glow in the player colour. */
@@ -444,13 +456,14 @@ export class Avatars {
     scene.add(this.group);
   }
 
-  ensure(slot: number, color: number, snap: PlayerSnap, cls: ClassId): Avatar {
+  ensure(slot: number, color: number, snap: PlayerSnap, cls: ClassId, skin = 0): Avatar {
     const old = this.list.get(slot);
-    if (old) return old;
-    const rig = makeRig(`c_${cls}`, 1.7, 1, this.shadow);
+    if (old && old.skin === skin) return old;
+    this.remove(slot);
+    const rig = makeRig(`c_${cls}`, 1.7, 1, this.shadow, undefined, SKINS[skin]?.id);
     const lamp = lanterns(rig, color);
     rig.root.rotation.order = "YXZ";
-    const a: Avatar = { rig, guns: new Map(), hand: handOf(rig), lamp, snap, fireT: 0 };
+    const a: Avatar = { rig, guns: new Map(), hand: handOf(rig), lamp, snap, fireT: 0, skin };
     this.group.add(rig.root);
     this.list.set(slot, a);
     return a;
@@ -465,8 +478,8 @@ export class Avatars {
     this.group.add(m);
   }
 
-  set(slot: number, color: number, s: PlayerSnap, cls: ClassId) {
-    const a = this.ensure(slot, color, s, cls);
+  set(slot: number, color: number, s: PlayerSnap, cls: ClassId, skin?: number) {
+    const a = this.ensure(slot, color, s, cls, skin);
     a.snap = s;
     if (s.flags & PF.fire) a.fireT = 0.35;
   }
@@ -545,11 +558,11 @@ function handOf(rig: Rig): THREE.Object3D | null {
 }
 
 /** Lobby and menu figures: the class body with its gun lowered in the right hand. */
-export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon: WeaponId) {
-  const rig = makeRig(`c_${cls}`, 1.7, 1, shadow);
+export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon: WeaponId, look: { skin?: SkinId; finish?: SkinId; gear?: GunGear } = {}) {
+  const rig = makeRig(`c_${cls}`, 1.7, 1, shadow, undefined, look.skin);
   const lamp = lanterns(rig, color);
   const hand = handOf(rig);
-  const gun = weaponMesh(weapon, false);
+  const gun = weaponMesh(weapon, false, look.finish, look.gear);
   gun.castShadow = shadow;
   return {
     root: rig.root, lamp, gun,
@@ -566,8 +579,7 @@ export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon:
     },
     /** The body's geometry and every texture belong to the loaded model and stay. */
     dispose: () => {
-      gun.geometry.dispose();
-      (gun.material as THREE.Material).dispose();
+      disposeGun(gun);
       rig.mixer.stopAllAction();
       rig.root.traverse((o) => {
         if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();

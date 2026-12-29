@@ -5,6 +5,7 @@ import type { SpellId } from "./data/spells";
 import type { Letter } from "./data/story";
 import type { Element, WeaponId } from "./data/weapons";
 import type { PowerUi } from "./player/island";
+import type { Reading } from "./player/meter";
 import type { Spoken } from "./story";
 import type { LobbyPlayer, Phase, RunResult } from "./sim/protocol";
 import type { CrewState } from "../lib/platform";
@@ -12,7 +13,8 @@ import type { HostPlace } from "../net/crew";
 import type { LinkState, RoomInfo } from "../net/types";
 
 export type Screen = "boot" | "menu" | "lobby" | "game" | "end";
-export type Modal = "none" | "perks" | "trophy" | "letter" | "shop" | "pause";
+export type Modal = "none" | "perks" | "trophy" | "letter" | "shop" | "camp" | "pause";
+export type CampTab = "bench" | "rack" | "mirror";
 
 export interface Toast {
   id: number;
@@ -21,7 +23,7 @@ export interface Toast {
   tone: "info" | "good" | "bad" | "gold";
 }
 export interface ShopItem {
-  kind: "perk" | "heal" | "reroll";
+  kind: "perk" | "spare" | "reroll";
   perk?: PerkDef;
   price: number;
   sold: boolean;
@@ -49,6 +51,9 @@ export interface HudUi {
   dashFill: number;
   hook: number;
   sparks: number;
+  parts: number;
+  /** The damage counter of the range. */
+  meter: Reading | null;
   level: number;
   xp: number;
   time: number;
@@ -78,6 +83,7 @@ export interface UiState {
   cards: { list: PerkDef[]; floor: Rarity; title: string; style: boolean; rerolls: number; left: number } | null;
   trophy: { list: Trophy[]; left: number } | null;
   letter: Letter | null;
+  camp: CampTab;
   /** What is being said right now. */
   line: Spoken | null;
   shop: { items: ShopItem[]; sparks: number } | null;
@@ -97,14 +103,14 @@ export interface UiState {
   locked: boolean;
   /** The big map covers the screen. */
   map: boolean;
-  end: (RunResult & { embers: number; xp: number; levelUp: number; names: { slot: number; name: string; color: number; kills: number }[] }) | null;
+  end: (RunResult & { embers: number; xp: number; parts: number; levelUp: number; names: { slot: number; name: string; color: number; kills: number }[] }) | null;
   profileRev: number;
 }
 
 export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
-    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, line: null, shop: null,
+    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", hud: null, toasts: [], banner: null, cards: null, trophy: null, letter: null, camp: "bench", line: null, shop: null,
     build: [], lobby: null, rooms: null, nearby: null, crew: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;

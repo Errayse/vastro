@@ -49,12 +49,107 @@ export interface Stats {
   glide: number;
   /** Above zero: slides keep their speed and steer. */
   skate: number;
+  /** Guns alone, blades alone: multiplied with `dmg`. */
+  gun: number;
+  melee: number;
+  /** Blade speed and length multipliers. */
+  swing: number;
+  reach: number;
+  /** Share of health a blade returns per enemy hit. */
+  leech: number;
+  /** Shield that blades raise, multiplier. */
+  guard: number;
+  /** Multiplier of incoming damage, outside the armor cap. */
+  taken: number;
+  /** Damage of hits that are not critical. */
+  noncrit: number;
+  shieldMul: number;
+  shieldRate: number;
+  regenMul: number;
+  /** Share of the bonus spell power that also goes to weapons. */
+  attune: number;
+  /** Bonus damage per 10 health above the usual 120. */
+  weight: number;
 }
+/** No sum of armor lets less than this share of damage through. */
+export const ARMOR_CAP = 0.6;
 export const baseStats = (): Stats => ({
   dmg: 1, fireRate: 1, reload: 1, mag: 1, crit: 0, critMul: 2, maxHp: 120, hpMul: 1, regen: 0, armor: 0, shield: 0,
   speed: 1, jumps: 2, dashes: 2, dashCd: 1, hookCd: 1, spell: 1, spellCd: 1, lifesteal: 0, aoe: 1, xp: 1, luck: 0,
   burn: 0, frost: 0, shock: 0, multishot: 0, jump: 1, grav: 1, dashPow: 1, skill: 1, skillCd: 1, glide: 0, skate: 0,
+  gun: 1, melee: 1, swing: 1, reach: 1, leech: 0, guard: 1, taken: 1, noncrit: 1, shieldMul: 1, shieldRate: 1, regenMul: 1, attune: 0, weight: 0,
 });
+
+/** Last step after every source has had its say: totals that depend on other totals, and the limits. */
+export function settle(s: Stats): Stats {
+  s.maxHp = Math.max(20, Math.round(s.maxHp * s.hpMul));
+  s.shield = Math.max(0, Math.round(s.shield * s.shieldMul));
+  s.armor = Math.min(ARMOR_CAP, s.armor);
+  s.dashes = Math.max(1, s.dashes);
+  s.speed = Math.max(0.6, s.speed);
+  s.dmg *= 1 + s.attune * Math.max(0, s.spell - 1) + Math.min(1.2, s.weight * Math.max(0, (s.maxHp - 120) / 10));
+  return s;
+}
+
+const pc = (v: number) => `${v > 0 ? "+" : "−"}${String(Math.round(Math.abs(v) * 1000) / 10).replace(".", ",")}%`;
+const num = (v: number) => `${v > 0 ? "+" : "−"}${String(Math.round(Math.abs(v) * 10) / 10).replace(".", ",")}`;
+interface Mod {
+  say: (v: number) => string;
+  apply: (s: Stats, v: number) => void;
+}
+const add = (key: keyof Stats, say: Mod["say"]): Mod => ({ say, apply: (s, v) => { s[key] += v; } });
+const more = (key: keyof Stats, say: Mod["say"]): Mod => ({ say, apply: (s, v) => { s[key] *= 1 + v; } });
+/** Waiting times: 0.1 means a tenth shorter. */
+const less = (key: keyof Stats, what: string): Mod => ({ say: (v) => `${pc(-v)} ${what}`, apply: (s, v) => { s[key] *= 1 - v; } });
+
+/** The words of the tree: what a node can change and how it is written on it. */
+const MOD_LIST = {
+  dmg: add("dmg", (v) => `${pc(v)} к урону оружия`),
+  gun: add("gun", (v) => `${pc(v)} к урону стрельбы`),
+  melee: add("melee", (v) => `${pc(v)} к ближнему урону`),
+  spell: add("spell", (v) => `${pc(v)} к силе заклинаний`),
+  rate: add("fireRate", (v) => `${pc(v)} к темпу стрельбы`),
+  swing: add("swing", (v) => `${pc(v)} к темпу ударов`),
+  reach: add("reach", (v) => `${pc(v)} к длине удара`),
+  crit: add("crit", (v) => `${pc(v)} к шансу крита`),
+  critMul: add("critMul", (v) => `${pc(v)} к силе крита`),
+  noncrit: more("noncrit", (v) => `${pc(v)} к урону без крита`),
+  multi: add("multishot", (v) => `${pc(v)} к шансу выстрелить дважды`),
+  mag: add("mag", (v) => `${pc(v)} к магазину`),
+  reload: add("reload", (v) => `${pc(v)} к скорости перезарядки`),
+  elem: { say: (v) => `${pc(v)} к шансу огня, льда и тока на пулях`, apply: (s, v) => { s.burn += v; s.frost += v; s.shock += v; } },
+  hp: add("maxHp", (v) => `${num(v)} к здоровью`),
+  hpPct: more("hpMul", (v) => `${pc(v)} ко всему здоровью`),
+  regen: add("regen", (v) => `${num(v)} здоровья в секунду`),
+  regenMul: more("regenMul", (v) => (v <= -1 ? "Здоровье не растёт само" : `${pc(v)} к восстановлению здоровья`)),
+  leech: add("leech", (v) => `Ближний удар возвращает ${pc(v).slice(1)} здоровья за врага`),
+  armor: add("armor", (v) => `${pc(-v)} урона по тебе`),
+  taken: more("taken", (v) => `${pc(v)} ко всему урону по тебе`),
+  shield: add("shield", (v) => `${num(v)} к щиту`),
+  shieldMul: more("shieldMul", (v) => (v <= -1 ? "Своего щита нет" : `${pc(v)} ко всему щиту`)),
+  shieldRate: add("shieldRate", (v) => `${pc(v)} к скорости роста щита`),
+  guard: add("guard", (v) => `${pc(v)} к щиту от ближних ударов`),
+  speed: add("speed", (v) => `${pc(v)} к скорости бега`),
+  jump: add("jump", (v) => `${pc(v)} к силе прыжка`),
+  jumps: add("jumps", (v) => `${num(v)} прыжок в воздухе`),
+  dashes: add("dashes", (v) => `${num(v)} рывок`),
+  dashCd: less("dashCd", "к ожиданию рывка"),
+  hookCd: less("hookCd", "к ожиданию гарпуна"),
+  spellCd: less("spellCd", "к перезарядке заклинаний"),
+  skill: add("skill", (v) => `${pc(v)} к силе умения`),
+  skillCd: less("skillCd", "к перезарядке умения"),
+  aoe: add("aoe", (v) => `${pc(v)} к радиусу взрывов`),
+  attune: add("attune", (v) => `${pc(v).slice(1)} прибавки к заклинаниям усиливают и оружие`),
+  weight: add("weight", (v) => `${pc(v)} к урону за каждые 10 здоровья сверх 120, до +120%`),
+  more: { say: (v) => `${pc(v)} ко всему урону, и оружия, и заклинаний`, apply: (s, v) => { s.gun *= 1 + v; s.melee *= 1 + v; s.spell *= 1 + v; } },
+  moreDmg: { say: (v) => `${pc(v)} ко всему урону оружия`, apply: (s, v) => { s.gun *= 1 + v; s.melee *= 1 + v; } },
+  moreGun: more("gun", (v) => `${pc(v)} ко всему урону стрельбы`),
+  moreMelee: more("melee", (v) => `${pc(v)} ко всему ближнему урону`),
+  moreSpell: more("spell", (v) => `${pc(v)} ко всей силе заклинаний`),
+} satisfies Record<string, Mod>;
+export type ModKey = keyof typeof MOD_LIST;
+export type Mods = Partial<Record<ModKey, number>>;
+export const MODS: Record<ModKey, Mod> = MOD_LIST;
 
 export interface PerkDef {
   id: string;
