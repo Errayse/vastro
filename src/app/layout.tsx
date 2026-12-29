@@ -1,9 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Golos_Text, Yeseva_One } from "next/font/google";
+import { Golos_Text, PT_Serif } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-const display = Yeseva_One({ weight: "400", subsets: ["cyrillic", "latin"], variable: "--font-display" });
+const display = PT_Serif({ weight: "400", subsets: ["cyrillic", "latin"], variable: "--font-display" });
 const text = Golos_Text({ weight: ["400", "500", "600", "700"], subsets: ["cyrillic", "latin"], variable: "--font-text" });
 
 export const metadata: Metadata = {

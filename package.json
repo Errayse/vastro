@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@fontsource/golos-text": "5.3.1",
-    "@fontsource/yeseva-one": "5.3.1",
+    "@fontsource/pt-serif": "5.3.1",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",

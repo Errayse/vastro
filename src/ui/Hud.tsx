@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { formatTime } from "@/game/core/util";
+import { clamp01, formatTime } from "@/game/core/util";
 import { label, type Bind } from "@/game/data/binds";
 import { CLASS_IDS, CLASSES, isClass } from "@/game/data/classes";
 import { BOSS_TITLES, ENEMIES } from "@/game/data/enemies";
@@ -90,6 +90,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
               <b>{Math.ceil(h.hp)}</b>
               <div className={h.hp / h.maxHp < 0.3 ? "bar low" : "bar"}>
                 <i style={{ transform: `scaleX(${Math.max(0, h.hp / h.maxHp)})` }} />
+                <s className="head" style={{ left: `${clamp01(h.hp / h.maxHp) * 100}%` }} />
                 {(h.maxShield > 0 || h.shield > 0) && <u className={h.shield > h.maxShield + 1 ? "over" : ""} style={{ transform: `scaleX(${Math.min(1, h.shield / Math.max(h.maxShield, 1))})` }} />}
               </div>
             </div></div>

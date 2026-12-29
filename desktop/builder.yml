@@ -23,8 +23,8 @@ files:
 extraFiles:
   - from: node_modules/@fontsource/golos-text/LICENSE
     to: licenses/golos-text.txt
-  - from: node_modules/@fontsource/yeseva-one/LICENSE
-    to: licenses/yeseva-one.txt
+  - from: node_modules/@fontsource/pt-serif/LICENSE
+    to: licenses/pt-serif.txt
 npmRebuild: false
 compression: maximum
 electronLanguages:
