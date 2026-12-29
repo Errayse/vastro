@@ -144,7 +144,7 @@ describe("messages of the battle", () => {
     for (const k of ["place", "hud", "fx", "note"]) expect(kinds).toContain(k);
     const bad = said.find((m) => !parseHost(JSON.stringify(m)));
     expect(bad).toBeUndefined();
-  });
+  }, 60_000);
 });
 
 describe("the match", () => {

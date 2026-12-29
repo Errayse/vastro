@@ -41,7 +41,7 @@ import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
 import { Phials } from "./render/props";
-import { wait } from "./render/wings";
+import { leave, wait } from "./render/wings";
 import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
 import { View } from "./render/view";
 import { ViewModel } from "./render/viewmodel";
@@ -328,12 +328,14 @@ export class Game {
     if (this.disposed) return;
     this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
     this.island.prepare();
-    this.view.scene.add(wait(this.phials.make()));
+    this.phial = wait(this.phials.make());
+    this.view.scene.add(this.phial);
     this.loadWorld(new World(20261, 0, HOME[0]));
     this.showMenuScene();
     this.store.set({ loading: 1, screen: "menu" });
     this.audio.setMusic("menu");
     this.lastT = performance.now();
+    document.addEventListener("visibilitychange", this.onHide);
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -367,8 +369,11 @@ export class Game {
       shaders: Math.max(0, is.shaders - was.shaders), textures: Math.max(0, is.textures - was.textures), shapes: Math.max(0, is.shapes - was.shapes),
     }, load || this.loaded);
     this.loaded = false;
-    if (document.hidden) stalls.skip();
   };
+  /** Frames stop while the window is hidden, so the pause around it is not the game's. */
+  private readonly onHide = () => this.stalls.skip();
+  /** The sample that keeps the shaders of a phial ready. */
+  private phial: THREE.Object3D | null = null;
   /** Milliseconds of the current frame that went to the simulation and to drawing. */
   private readonly spent = { host: 0, draw: 0 };
   /** A place was built in this frame. */
@@ -3004,6 +3009,7 @@ export class Game {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.worker?.terminate();
+    document.removeEventListener("visibilitychange", this.onHide);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("beforeunload", this.onUnload);
     window.removeEventListener("pointerup", this.onGesture, true);
@@ -3021,6 +3027,10 @@ export class Game {
     this.avatars.dispose();
     this.clearKeepers();
     this.fx.dispose(this.view.scene);
+    if (this.phial) {
+      leave(this.phial);
+      this.phial.removeFromParent();
+    }
     this.phials.dispose();
     this.env?.dispose(this.view.scene);
     this.vm.dispose();
