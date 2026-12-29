@@ -1,0 +1,6 @@
+.godot/
+build/
+*.translation
+.mono/
+bin/
+obj/

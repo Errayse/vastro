@@ -1,0 +1,2798 @@
+{
+ "placed": [
+  "fireflies",
+  "pearls",
+  "valves",
+  "forge",
+  "anchors",
+  "duel",
+  "race",
+  "bells",
+  "hunt"
+ ],
+ "solid": {
+  "tree_a": {
+   "r": 0.55,
+   "h": 6
+  },
+  "tree_b": {
+   "r": 0.5,
+   "h": 5.5
+  },
+  "tree_c": {
+   "r": 0.45,
+   "h": 6
+  },
+  "mushroom": {
+   "r": 0.9,
+   "h": 3.4
+  },
+  "rock_a": {
+   "r": 1.7,
+   "h": 2.5
+  },
+  "rock_b": {
+   "r": 1.4,
+   "h": 5
+  },
+  "pillar": {
+   "r": 0.8,
+   "h": 4.6
+  },
+  "crystal": {
+   "r": 1,
+   "h": 2.3
+  },
+  "lamp": {
+   "r": 0.2,
+   "h": 4
+  },
+  "gear": {
+   "r": 1.8,
+   "h": 4
+  },
+  "statue": {
+   "r": 1.25,
+   "h": 4
+  },
+  "beacon": {
+   "r": 1.45,
+   "h": 9
+  },
+  "boat": {
+   "r": 1.7,
+   "h": 2.4
+  },
+  "shellbig": {
+   "r": 0.95,
+   "h": 3
+  },
+  "boiler": {
+   "r": 1.5,
+   "h": 4.4
+  },
+  "clock": {
+   "r": 1,
+   "h": 6.2
+  },
+  "face": {
+   "r": 2.1,
+   "h": 3.4
+  },
+  "hand": {
+   "r": 1.1,
+   "h": 4
+  },
+  "valve": {
+   "r": 0.45,
+   "h": 1.4
+  },
+  "forge": {
+   "r": 0.8,
+   "h": 1.4
+  },
+  "mailbox": {
+   "r": 0.3,
+   "h": 1.4
+  },
+  "stash": {
+   "r": 0.5,
+   "h": 0.8
+  },
+  "chest": {
+   "r": 0.7,
+   "h": 0.9
+  },
+  "altar": {
+   "r": 0.9,
+   "h": 1.1
+  },
+  "well": {
+   "r": 0.95,
+   "h": 0.7
+  },
+  "shrine": {
+   "r": 0.9,
+   "h": 1.1
+  },
+  "font": {
+   "r": 0.95,
+   "h": 0.7
+  },
+  "cache": {
+   "r": 0.7,
+   "h": 0.9
+  }
+ },
+ "weapons": {
+  "revolver": {
+   "id": "revolver",
+   "name": "Искромёт",
+   "tag": "Револьвер",
+   "desc": "Тяжёлый и честный. Попадания в маску бьют вдвойне больнее.",
+   "kind": "hitscan",
+   "auto": false,
+   "dmg": 36,
+   "rpm": 340,
+   "mag": 8,
+   "reload": 1.05,
+   "spread": 0.003,
+   "pellets": 1,
+   "range": 120,
+   "falloff": 45,
+   "crit": 0.08,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 1,
+   "color": 16757852,
+   "cost": 120,
+   "model": "w_revolver",
+   "length": 0.42
+  },
+  "smg": {
+   "id": "smg",
+   "name": "Шмель",
+   "tag": "Пистолет-пулемёт",
+   "desc": "Латунный улей. Жужжит, пока барабан не опустеет.",
+   "kind": "hitscan",
+   "auto": true,
+   "dmg": 12,
+   "rpm": 880,
+   "mag": 44,
+   "reload": 1.35,
+   "spread": 0.018,
+   "pellets": 1,
+   "range": 80,
+   "falloff": 26,
+   "crit": 0.05,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.28,
+   "color": 16765773,
+   "cost": 140,
+   "model": "w_smg",
+   "length": 0.6
+  },
+  "shotgun": {
+   "id": "shotgun",
+   "name": "Гром-труба",
+   "tag": "Дробовик",
+   "desc": "Три раструба и один очень громкий аргумент.",
+   "kind": "hitscan",
+   "auto": true,
+   "dmg": 11,
+   "rpm": 105,
+   "mag": 6,
+   "reload": 1.5,
+   "spread": 0.062,
+   "pellets": 11,
+   "range": 42,
+   "falloff": 11,
+   "crit": 0.05,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 2.1,
+   "color": 16751196,
+   "cost": 160,
+   "model": "w_shotgun",
+   "length": 0.75
+  },
+  "rail": {
+   "id": "rail",
+   "name": "Меридиан",
+   "tag": "Рельсовый луч",
+   "desc": "Удерживай, чтобы зарядить. Прошивает всех на линии.",
+   "kind": "hitscan",
+   "auto": true,
+   "dmg": 175,
+   "rpm": 90,
+   "mag": 5,
+   "reload": 1.55,
+   "spread": 0,
+   "pellets": 1,
+   "range": 200,
+   "falloff": 200,
+   "crit": 0.15,
+   "pierce": 99,
+   "aoe": 0,
+   "charge": 0.42,
+   "kick": 2.4,
+   "color": 8319231,
+   "cost": 320,
+   "model": "w_rail",
+   "length": 1.15
+  },
+  "launcher": {
+   "id": "launcher",
+   "name": "Топка",
+   "tag": "Гранатомёт",
+   "desc": "Топка на ремне. Угли рвутся при касании.",
+   "kind": "grenade",
+   "auto": true,
+   "dmg": 105,
+   "rpm": 115,
+   "mag": 5,
+   "reload": 1.8,
+   "spread": 0.005,
+   "pellets": 1,
+   "range": 120,
+   "falloff": 120,
+   "crit": 0.05,
+   "pierce": 0,
+   "aoe": 5.2,
+   "charge": 0,
+   "kick": 1.7,
+   "color": 16742958,
+   "cost": 480,
+   "model": "w_launcher",
+   "length": 0.8
+  },
+  "tesla": {
+   "id": "tesla",
+   "name": "Камертон",
+   "tag": "Грозовое ружьё",
+   "desc": "Молния сама находит цель и прыгает по соседям.",
+   "kind": "arc",
+   "auto": true,
+   "dmg": 15,
+   "rpm": 520,
+   "mag": 56,
+   "reload": 1.6,
+   "spread": 0.2,
+   "pellets": 1,
+   "range": 26,
+   "falloff": 26,
+   "crit": 0.05,
+   "pierce": 3,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.22,
+   "color": 12618751,
+   "cost": 650,
+   "model": "w_tesla",
+   "length": 0.8
+  },
+  "bow": {
+   "id": "bow",
+   "name": "Комета",
+   "tag": "Самострел",
+   "desc": "Тяни дольше: полная тетива прошивает троих и взрывается хвостом.",
+   "kind": "arrow",
+   "auto": true,
+   "dmg": 118,
+   "rpm": 150,
+   "mag": 9,
+   "reload": 1.2,
+   "spread": 0,
+   "pellets": 1,
+   "range": 160,
+   "falloff": 160,
+   "crit": 0.12,
+   "pierce": 2,
+   "aoe": 3.4,
+   "charge": 0.55,
+   "kick": 1.1,
+   "color": 10481919,
+   "cost": 260,
+   "model": "w_bow",
+   "length": 0.95
+  },
+  "flame": {
+   "id": "flame",
+   "name": "Дыхание",
+   "tag": "Огнемёт",
+   "desc": "Поток живого огня. Поджигает всех перед тобой, но только вблизи.",
+   "kind": "cone",
+   "auto": true,
+   "dmg": 8,
+   "rpm": 640,
+   "mag": 90,
+   "reload": 1.7,
+   "spread": 0.3,
+   "pellets": 1,
+   "range": 12.5,
+   "falloff": 7,
+   "crit": 0.03,
+   "pierce": 99,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.08,
+   "color": 16742958,
+   "cost": 380,
+   "model": "w_flame",
+   "length": 0.75
+  },
+  "disc": {
+   "id": "disc",
+   "name": "Затменье",
+   "tag": "Дискомёт",
+   "desc": "Диск скачет от стены к стене и сам сворачивает к следующему врагу.",
+   "kind": "disc",
+   "auto": true,
+   "dmg": 62,
+   "rpm": 165,
+   "mag": 7,
+   "reload": 1.35,
+   "spread": 0.004,
+   "pellets": 1,
+   "range": 120,
+   "falloff": 120,
+   "crit": 0.1,
+   "pierce": 4,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.9,
+   "color": 16747224,
+   "cost": 440,
+   "model": "w_disc",
+   "length": 0.75
+  },
+  "needle": {
+   "id": "needle",
+   "name": "Швея",
+   "tag": "Иглострел",
+   "desc": "Иглы летят за целью и копятся в ней. Восьмая взрывает все сразу.",
+   "kind": "needle",
+   "auto": true,
+   "dmg": 9,
+   "rpm": 620,
+   "mag": 40,
+   "reload": 1.45,
+   "spread": 0.035,
+   "pellets": 1,
+   "range": 70,
+   "falloff": 70,
+   "crit": 0.06,
+   "pierce": 0,
+   "aoe": 2.8,
+   "charge": 0,
+   "kick": 0.24,
+   "color": 11901951,
+   "cost": 580,
+   "model": "w_needle",
+   "length": 0.65
+  },
+  "salute": {
+   "id": "salute",
+   "name": "Салют",
+   "tag": "Залповая винтовка",
+   "desc": "Три выстрела на одно нажатие. Третий рвётся цветным огнём.",
+   "kind": "hitscan",
+   "auto": true,
+   "dmg": 26,
+   "rpm": 128,
+   "mag": 27,
+   "reload": 1.45,
+   "spread": 0.006,
+   "pellets": 1,
+   "burst": 3,
+   "range": 130,
+   "falloff": 50,
+   "crit": 0.1,
+   "pierce": 0,
+   "aoe": 2.4,
+   "charge": 0,
+   "kick": 0.6,
+   "color": 16751178,
+   "cost": 220,
+   "model": "w_salute",
+   "length": 0.75
+  },
+  "spinner": {
+   "id": "spinner",
+   "name": "Карусель",
+   "tag": "Картечница",
+   "desc": "Раскручивается, пока держишь огонь. Отпустишь, и разгон придётся начать заново.",
+   "kind": "hitscan",
+   "auto": true,
+   "dmg": 12,
+   "rpm": 1150,
+   "mag": 130,
+   "reload": 2.7,
+   "spread": 0.028,
+   "pellets": 1,
+   "spin": 1.5,
+   "range": 85,
+   "falloff": 24,
+   "crit": 0.04,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.24,
+   "color": 16765773,
+   "cost": 520,
+   "model": "w_spinner",
+   "length": 0.95
+  },
+  "match": {
+   "id": "match",
+   "name": "Спичка",
+   "tag": "Сабля",
+   "desc": "Третий удар подряд чиркает и взрывается огнём.",
+   "kind": "melee",
+   "auto": true,
+   "dmg": 58,
+   "rpm": 150,
+   "mag": 1,
+   "reload": 0,
+   "spread": 0.95,
+   "pellets": 1,
+   "range": 3.6,
+   "falloff": 9,
+   "crit": 0.08,
+   "pierce": 5,
+   "aoe": 3.4,
+   "charge": 0,
+   "kick": 0.5,
+   "color": 16742972,
+   "cost": 180,
+   "model": "w_match",
+   "length": 0.95
+  },
+  "hopper": {
+   "id": "hopper",
+   "name": "Кузнечик",
+   "tag": "Прыгучий карабин",
+   "desc": "Пуля трижды скачет от стен к врагам и с каждым прыжком злее. Бить можно из-за угла.",
+   "kind": "hitscan",
+   "auto": true,
+   "dmg": 27,
+   "rpm": 290,
+   "mag": 16,
+   "reload": 1.25,
+   "spread": 0.005,
+   "pellets": 1,
+   "bounce": 3,
+   "range": 90,
+   "falloff": 60,
+   "crit": 0.08,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.7,
+   "color": 6284240,
+   "cost": 260,
+   "model": "w_hopper",
+   "length": 0.7
+  },
+  "swift": {
+   "id": "swift",
+   "name": "Стриж",
+   "tag": "Возвратный клинок",
+   "desc": "Клинок режет всех по пути туда и обратно. Поймал: патрон вернулся.",
+   "kind": "swift",
+   "auto": true,
+   "dmg": 52,
+   "rpm": 150,
+   "mag": 4,
+   "reload": 1.5,
+   "spread": 0,
+   "pellets": 1,
+   "range": 26,
+   "falloff": 26,
+   "crit": 0.1,
+   "pierce": 99,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.8,
+   "color": 8188124,
+   "cost": 420,
+   "model": "w_swift",
+   "length": 0.7
+  },
+  "twins": {
+   "id": "twins",
+   "name": "Ножницы",
+   "tag": "Парные клинки",
+   "desc": "Быстрые и короткие. Удар сразу после рывка вдвое сильнее.",
+   "kind": "melee",
+   "auto": true,
+   "dmg": 31,
+   "rpm": 290,
+   "mag": 1,
+   "reload": 0,
+   "spread": 0.75,
+   "pellets": 1,
+   "range": 3.1,
+   "falloff": 9,
+   "crit": 0.18,
+   "pierce": 2,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.25,
+   "color": 6284240,
+   "cost": 180,
+   "model": "w_twins",
+   "length": 0.6
+  },
+  "cannon": {
+   "id": "cannon",
+   "name": "Паровоз",
+   "tag": "Ручная пушка",
+   "desc": "Чугунное ядро катится сквозь толпу и взрывается о стену.",
+   "kind": "ball",
+   "auto": true,
+   "dmg": 98,
+   "rpm": 78,
+   "mag": 4,
+   "reload": 1.9,
+   "spread": 0.004,
+   "pellets": 1,
+   "range": 90,
+   "falloff": 90,
+   "crit": 0.05,
+   "pierce": 99,
+   "aoe": 4.2,
+   "charge": 0,
+   "kick": 2.3,
+   "color": 16757852,
+   "cost": 460,
+   "model": "w_cannon",
+   "length": 0.8
+  },
+  "mine": {
+   "id": "mine",
+   "name": "Закладка",
+   "tag": "Миномёт",
+   "desc": "Угольки липнут куда попало и ждут врага. Перезарядка взрывает все сразу.",
+   "kind": "mine",
+   "auto": true,
+   "dmg": 135,
+   "rpm": 125,
+   "mag": 6,
+   "reload": 1.7,
+   "spread": 0.004,
+   "pellets": 1,
+   "range": 60,
+   "falloff": 60,
+   "crit": 0.05,
+   "pierce": 0,
+   "aoe": 4.8,
+   "charge": 0,
+   "kick": 1.1,
+   "color": 16742958,
+   "cost": 400,
+   "model": "w_mine",
+   "length": 0.65
+  },
+  "hammer": {
+   "id": "hammer",
+   "name": "Паровой молот",
+   "tag": "Кувалда",
+   "desc": "Держи, чтобы набрать пар, и отпусти. Полный удар раскидывает всех вокруг.",
+   "kind": "melee",
+   "auto": true,
+   "dmg": 150,
+   "rpm": 95,
+   "mag": 1,
+   "reload": 0,
+   "spread": 1.15,
+   "pellets": 1,
+   "range": 4,
+   "falloff": 9,
+   "crit": 0.05,
+   "pierce": 8,
+   "aoe": 4.6,
+   "charge": 0.6,
+   "kick": 1.6,
+   "color": 16762976,
+   "cost": 200,
+   "model": "w_hammer",
+   "length": 1.1
+  },
+  "thread": {
+   "id": "thread",
+   "name": "Веретено",
+   "tag": "Лучевая винтовка",
+   "desc": "Луч разгорается, пока держишь его на одном враге. До двух с половиной раз.",
+   "kind": "beam",
+   "auto": true,
+   "dmg": 8,
+   "rpm": 800,
+   "mag": 90,
+   "reload": 1.6,
+   "spread": 0,
+   "pellets": 1,
+   "range": 60,
+   "falloff": 60,
+   "crit": 0.05,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.05,
+   "color": 12159999,
+   "cost": 360,
+   "model": "w_thread",
+   "length": 1
+  },
+  "pleiad": {
+   "id": "pleiad",
+   "name": "Плеяда",
+   "tag": "Звёздный жезл",
+   "desc": "Три звезды сами ищут цель и набирают силу в полёте. Стреляй издалека.",
+   "kind": "star",
+   "auto": true,
+   "dmg": 21,
+   "rpm": 135,
+   "mag": 12,
+   "reload": 1.5,
+   "spread": 0.16,
+   "pellets": 3,
+   "range": 90,
+   "falloff": 90,
+   "crit": 0.08,
+   "pierce": 0,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.7,
+   "color": 16771488,
+   "cost": 440,
+   "model": "w_pleiad",
+   "length": 0.95
+  },
+  "scythe": {
+   "id": "scythe",
+   "name": "Месяц",
+   "tag": "Коса",
+   "desc": "Широкий взмах. Каждый задетый враг приближает заклинания на четверть секунды.",
+   "kind": "melee",
+   "auto": true,
+   "dmg": 72,
+   "rpm": 112,
+   "mag": 1,
+   "reload": 0,
+   "spread": 1.4,
+   "pellets": 1,
+   "range": 4.4,
+   "falloff": 9,
+   "crit": 0.06,
+   "pierce": 10,
+   "aoe": 0,
+   "charge": 0,
+   "kick": 0.8,
+   "color": 12159999,
+   "cost": 200,
+   "model": "w_scythe",
+   "length": 1.2
+  }
+ },
+ "enemies": {
+  "shade": {
+   "id": "shade",
+   "name": "Шорох",
+   "hp": 46,
+   "speed": 9.2,
+   "dmg": 11,
+   "r": 0.6,
+   "h": 1.1,
+   "weak": {
+    "y": 0.8,
+    "z": 0.45,
+    "r": 0.3
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 5,
+   "sparks": 1,
+   "cost": 1,
+   "minThreat": 0,
+   "color": 5760767
+  },
+  "wick": {
+   "id": "wick",
+   "name": "Фитилеед",
+   "hp": 32,
+   "speed": 10.5,
+   "dmg": 28,
+   "r": 0.6,
+   "h": 1.2,
+   "weak": {
+    "y": 1.1,
+    "z": 0.1,
+    "r": 0.32
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 6,
+   "sparks": 1,
+   "cost": 1.6,
+   "minThreat": 1.2,
+   "color": 16736174
+  },
+  "moth": {
+   "id": "moth",
+   "name": "Моль",
+   "hp": 38,
+   "speed": 8.5,
+   "dmg": 10,
+   "r": 0.75,
+   "h": 0.9,
+   "weak": {
+    "y": 0.1,
+    "z": 0.35,
+    "r": 0.32
+   },
+   "flying": true,
+   "boss": false,
+   "xp": 6,
+   "sparks": 1,
+   "cost": 1.5,
+   "minThreat": 0.5,
+   "color": 16740320
+  },
+  "mourner": {
+   "id": "mourner",
+   "name": "Плакальщик",
+   "hp": 95,
+   "speed": 4.6,
+   "dmg": 15,
+   "r": 0.7,
+   "h": 2.3,
+   "weak": {
+    "y": 1.95,
+    "z": 0.15,
+    "r": 0.34
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 12,
+   "sparks": 2,
+   "cost": 3,
+   "minThreat": 0.9,
+   "color": 7330047
+  },
+  "brute": {
+   "id": "brute",
+   "name": "Глыба",
+   "hp": 480,
+   "speed": 5.4,
+   "dmg": 34,
+   "r": 1.25,
+   "h": 3.3,
+   "weak": {
+    "y": 2.3,
+    "z": 0.8,
+    "r": 0.6
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 34,
+   "sparks": 6,
+   "cost": 9,
+   "minThreat": 1.8,
+   "color": 5828863
+  },
+  "crab": {
+   "id": "crab",
+   "name": "Панцирник",
+   "hp": 210,
+   "speed": 5.2,
+   "dmg": 24,
+   "r": 1,
+   "h": 1.6,
+   "weak": {
+    "y": 0.95,
+    "z": -0.85,
+    "r": 0.55
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 17,
+   "sparks": 3,
+   "cost": 4,
+   "minThreat": 1,
+   "color": 6291408
+  },
+  "jelly": {
+   "id": "jelly",
+   "name": "Гроздь",
+   "hp": 78,
+   "speed": 4.4,
+   "dmg": 14,
+   "r": 0.7,
+   "h": 2,
+   "weak": {
+    "y": 0.05,
+    "z": 0,
+    "r": 0.3
+   },
+   "flying": true,
+   "boss": false,
+   "xp": 11,
+   "sparks": 2,
+   "cost": 2.4,
+   "minThreat": 1.12,
+   "color": 10158048
+  },
+  "cog": {
+   "id": "cog",
+   "name": "Катун",
+   "hp": 120,
+   "speed": 6.4,
+   "dmg": 18,
+   "r": 0.9,
+   "h": 1.9,
+   "weak": {
+    "y": 0.95,
+    "z": 0,
+    "r": 0.34
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 13,
+   "sparks": 2,
+   "cost": 3,
+   "minThreat": 1.4,
+   "color": 16761962
+  },
+  "gunner": {
+   "id": "gunner",
+   "name": "Дальнозор",
+   "hp": 92,
+   "speed": 6,
+   "dmg": 30,
+   "r": 0.65,
+   "h": 2.5,
+   "weak": {
+    "y": 2.1,
+    "z": 0.2,
+    "r": 0.36
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 15,
+   "sparks": 3,
+   "cost": 3.6,
+   "minThreat": 1.9,
+   "color": 16742986
+  },
+  "doll": {
+   "id": "doll",
+   "name": "Замершая",
+   "hp": 120,
+   "speed": 13.5,
+   "dmg": 24,
+   "r": 0.6,
+   "h": 1.8,
+   "weak": {
+    "y": 1.5,
+    "z": 0.1,
+    "r": 0.3
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 13,
+   "sparks": 2,
+   "cost": 2.8,
+   "minThreat": 0,
+   "color": 15788287
+  },
+  "weaver": {
+   "id": "weaver",
+   "name": "Пряха",
+   "hp": 170,
+   "speed": 8,
+   "dmg": 20,
+   "r": 0.95,
+   "h": 1.9,
+   "weak": {
+    "y": 0,
+    "z": 0.3,
+    "r": 0.42
+   },
+   "flying": true,
+   "boss": false,
+   "xp": 22,
+   "sparks": 4,
+   "cost": 5,
+   "minThreat": 3.4,
+   "color": 13214463
+  },
+  "anchor": {
+   "id": "anchor",
+   "name": "Якорь",
+   "hp": 260,
+   "speed": 0,
+   "dmg": 0,
+   "r": 0.8,
+   "h": 3,
+   "weak": {
+    "y": 2.2,
+    "z": 0,
+    "r": 0.6
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 14,
+   "sparks": 4,
+   "cost": 0,
+   "minThreat": 0,
+   "color": 16756796
+  },
+  "duelist": {
+   "id": "duelist",
+   "name": "Гость в круге",
+   "hp": 760,
+   "speed": 8.6,
+   "dmg": 26,
+   "r": 0.55,
+   "h": 1.85,
+   "weak": {
+    "y": 1.6,
+    "z": 0.05,
+    "r": 0.28
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 70,
+   "sparks": 20,
+   "cost": 0,
+   "minThreat": 0,
+   "color": 11569407
+  },
+  "dummy": {
+   "id": "dummy",
+   "name": "Мишень",
+   "hp": 1000,
+   "speed": 0,
+   "dmg": 0,
+   "r": 0.5,
+   "h": 1.75,
+   "weak": {
+    "y": 1.95,
+    "z": 0.05,
+    "r": 0.27
+   },
+   "flying": false,
+   "boss": false,
+   "xp": 0,
+   "sparks": 0,
+   "cost": 0,
+   "minThreat": 0,
+   "color": 16767370
+  },
+  "mothqueen": {
+   "id": "mothqueen",
+   "name": "Мать Моли",
+   "hp": 3700,
+   "speed": 13,
+   "dmg": 28,
+   "r": 2.6,
+   "h": 4,
+   "weak": {
+    "y": 0.6,
+    "z": 2.6,
+    "r": 1.1
+   },
+   "flying": true,
+   "boss": true,
+   "xp": 260,
+   "sparks": 60,
+   "cost": 0,
+   "minThreat": 0,
+   "color": 16740320
+  },
+  "ringer": {
+   "id": "ringer",
+   "name": "Звонарь",
+   "hp": 9200,
+   "speed": 6.2,
+   "dmg": 38,
+   "r": 2.2,
+   "h": 9,
+   "weak": {
+    "y": 7.6,
+    "z": 0.5,
+    "r": 1.35
+   },
+   "flying": false,
+   "boss": true,
+   "xp": 340,
+   "sparks": 80,
+   "cost": 0,
+   "minThreat": 0,
+   "color": 16743120
+  },
+  "eclipse": {
+   "id": "eclipse",
+   "name": "Затмение",
+   "hp": 17500,
+   "speed": 7,
+   "dmg": 34,
+   "r": 4,
+   "h": 8,
+   "weak": {
+    "y": 0,
+    "z": 3.2,
+    "r": 1.7
+   },
+   "flying": true,
+   "boss": true,
+   "xp": 500,
+   "sparks": 120,
+   "cost": 0,
+   "minThreat": 0,
+   "color": 16756796
+  }
+ },
+ "levels": [
+  {
+   "id": "gardens",
+   "chapter": 0,
+   "name": "Сады Отлива",
+   "land": "hills",
+   "rule": "tide",
+   "secrets": 1,
+   "lore": "Когда звезда погасла, море ушло. Сады остались ждать прилива и научились светиться сами.",
+   "enemies": {
+    "shade": 5,
+    "moth": 2.2,
+    "crab": 1.7,
+    "jelly": 1.9
+   },
+   "events": [
+    "fireflies",
+    "pearls"
+   ],
+   "look": {
+    "name": "Сады Отлива",
+    "subtitle": "Остров первый",
+    "lore": "Когда звезда погасла, море ушло. Сады остались ждать прилива и научились светиться сами.",
+    "skyTop": 793151,
+    "skyMid": 1922675,
+    "skyLow": 6535083,
+    "aurora": 5570504,
+    "fog": 3109504,
+    "fogDensity": 0.005690173783285774,
+    "grassA": 1927772,
+    "grassB": 7651186,
+    "dirt": 10521712,
+    "rock": 5002868,
+    "rockHi": 11118516,
+    "tip": 13957024,
+    "hemiSky": 8832220,
+    "hemiGround": 2773072,
+    "moon": 16766636,
+    "moonIntensity": 3,
+    "vein": 5222044,
+    "bloom": 16752338,
+    "drift": {
+     "kind": "petal",
+     "color": 16759004,
+     "color2": 12580326
+    },
+    "tint": {
+     "low": 1590890,
+     "high": 16770756
+    },
+    "trees": [
+     "tree_a",
+     "tree_a",
+     "mushroom"
+    ],
+    "props": [
+     "rock_a",
+     "rock_a",
+     "rock_b",
+     "pillar",
+     "statue",
+     "lamp",
+     "arch"
+    ],
+    "mote": 10158048,
+    "landmarks": [
+     "boat",
+     "shellbig"
+    ],
+    "land": {
+     "amp": 19,
+     "step": 4.8,
+     "freq": 0.0115,
+     "bump": 1.6,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.5,
+     "y": 0.35,
+     "size": 1,
+     "density": 420
+    },
+    "power": {
+     "name": "Прилив",
+     "warn": "Море возвращается",
+     "act": "Вода замедляет, но заклинания в ней готовы вдвое быстрее"
+    },
+    "ambience": "amb_tide",
+    "calls": [
+     "isle_drip",
+     "isle_drip",
+     "isle_bird",
+     "isle_leaves"
+    ]
+   }
+  },
+  {
+   "id": "shoals",
+   "chapter": 0,
+   "name": "Россыпь",
+   "land": "archipelago",
+   "size": "large",
+   "rule": "tide",
+   "secrets": 2,
+   "lore": "Большой остров однажды выдохнул и распался. Куски до сих пор держатся за руки.",
+   "enemies": {
+    "shade": 4,
+    "moth": 3,
+    "jelly": 2.6,
+    "crab": 1
+   },
+   "events": [
+    "pearls",
+    "valves"
+   ],
+   "look": {
+    "name": "Россыпь",
+    "subtitle": "Остров первый",
+    "lore": "Большой остров однажды выдохнул и распался. Куски до сих пор держатся за руки.",
+    "skyTop": 793151,
+    "skyMid": 1922675,
+    "skyLow": 6535083,
+    "aurora": 5570504,
+    "fog": 3109504,
+    "fogDensity": 0.005026273316822582,
+    "grassA": 1927772,
+    "grassB": 7651186,
+    "dirt": 10521712,
+    "rock": 5002868,
+    "rockHi": 11118516,
+    "tip": 13957024,
+    "hemiSky": 8832220,
+    "hemiGround": 2773072,
+    "moon": 16766636,
+    "moonIntensity": 3,
+    "vein": 5222044,
+    "bloom": 16752338,
+    "drift": {
+     "kind": "petal",
+     "color": 16759004,
+     "color2": 12580326
+    },
+    "tint": {
+     "low": 1590890,
+     "high": 16770756
+    },
+    "trees": [
+     "tree_a",
+     "tree_a",
+     "mushroom"
+    ],
+    "props": [
+     "rock_a",
+     "rock_a",
+     "rock_b",
+     "pillar",
+     "statue",
+     "lamp",
+     "arch"
+    ],
+    "mote": 10158048,
+    "landmarks": [
+     "boat",
+     "shellbig"
+    ],
+    "land": {
+     "amp": 19,
+     "step": 4.8,
+     "freq": 0.0115,
+     "bump": 1.6,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.5,
+     "y": 0.35,
+     "size": 1,
+     "density": 420
+    },
+    "power": {
+     "name": "Прилив",
+     "warn": "Море возвращается",
+     "act": "Вода замедляет, но заклинания в ней готовы вдвое быстрее"
+    },
+    "ambience": "amb_tide",
+    "calls": [
+     "isle_drip",
+     "isle_drip",
+     "isle_bird",
+     "isle_leaves"
+    ]
+   }
+  },
+  {
+   "id": "drowned-wood",
+   "chapter": 0,
+   "name": "Топкий лес",
+   "land": "forest",
+   "rule": "tide",
+   "mood": "mist",
+   "paths": "many",
+   "secrets": 1,
+   "lore": "Деревья здесь пьют море и помнят каждого, кто заблудился.",
+   "enemies": {
+    "shade": 5,
+    "moth": 1.4,
+    "crab": 1.6,
+    "jelly": 1.6,
+    "wick": 0.8
+   },
+   "events": [
+    "fireflies",
+    "forge"
+   ],
+   "look": {
+    "name": "Топкий лес",
+    "subtitle": "Остров первый",
+    "lore": "Деревья здесь пьют море и помнят каждого, кто заблудился.",
+    "skyTop": 793151,
+    "skyMid": 2581882,
+    "skyLow": 5151642,
+    "aurora": 5570504,
+    "fog": 4163469,
+    "fogDensity": 0.008250751985764372,
+    "grassA": 1927772,
+    "grassB": 7651186,
+    "dirt": 10521712,
+    "rock": 5002868,
+    "rockHi": 11118516,
+    "tip": 13957024,
+    "hemiSky": 8832220,
+    "hemiGround": 2773072,
+    "moon": 16766636,
+    "moonIntensity": 2.4000000000000004,
+    "vein": 5222044,
+    "bloom": 16752338,
+    "drift": {
+     "kind": "petal",
+     "color": 16759004,
+     "color2": 12580326
+    },
+    "tint": {
+     "low": 1590890,
+     "high": 16770756
+    },
+    "trees": [
+     "tree_a",
+     "tree_a",
+     "mushroom"
+    ],
+    "props": [
+     "rock_a",
+     "rock_a",
+     "rock_b",
+     "pillar",
+     "statue",
+     "lamp",
+     "arch"
+    ],
+    "mote": 10158048,
+    "landmarks": [
+     "boat",
+     "shellbig"
+    ],
+    "land": {
+     "amp": 19,
+     "step": 4.8,
+     "freq": 0.0115,
+     "bump": 1.6,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.5,
+     "y": 0.35,
+     "size": 1,
+     "density": 588
+    },
+    "power": {
+     "name": "Прилив",
+     "warn": "Море возвращается",
+     "act": "Вода замедляет, но заклинания в ней готовы вдвое быстрее"
+    },
+    "ambience": "amb_tide",
+    "calls": [
+     "isle_drip",
+     "isle_drip",
+     "isle_bird",
+     "isle_leaves"
+    ]
+   }
+  },
+  {
+   "id": "lagoon",
+   "chapter": 0,
+   "name": "Пустая лагуна",
+   "land": "ring",
+   "size": "large",
+   "rule": "geysers",
+   "secrets": 2,
+   "lore": "Посреди лагуны не осталось воды. Не осталось и дна.",
+   "enemies": {
+    "shade": 4.4,
+    "moth": 2.6,
+    "crab": 1.6,
+    "jelly": 2
+   },
+   "events": [
+    "pearls",
+    "anchors"
+   ],
+   "look": {
+    "name": "Пустая лагуна",
+    "subtitle": "Остров первый",
+    "lore": "Посреди лагуны не осталось воды. Не осталось и дна.",
+    "skyTop": 793151,
+    "skyMid": 1922675,
+    "skyLow": 6535083,
+    "aurora": 5570504,
+    "fog": 3109504,
+    "fogDensity": 0.005026273316822582,
+    "grassA": 1927772,
+    "grassB": 7651186,
+    "dirt": 10521712,
+    "rock": 5002868,
+    "rockHi": 11118516,
+    "tip": 13957024,
+    "hemiSky": 8832220,
+    "hemiGround": 2773072,
+    "moon": 16766636,
+    "moonIntensity": 3,
+    "vein": 5222044,
+    "bloom": 16752338,
+    "drift": {
+     "kind": "petal",
+     "color": 16759004,
+     "color2": 12580326
+    },
+    "tint": {
+     "low": 1590890,
+     "high": 16770756
+    },
+    "trees": [
+     "tree_a",
+     "tree_a",
+     "mushroom"
+    ],
+    "props": [
+     "rock_a",
+     "rock_a",
+     "rock_b",
+     "pillar",
+     "statue",
+     "lamp",
+     "arch"
+    ],
+    "mote": 10158048,
+    "landmarks": [
+     "boat",
+     "shellbig"
+    ],
+    "land": {
+     "amp": 19,
+     "step": 4.8,
+     "freq": 0.0115,
+     "bump": 1.6,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.5,
+     "y": 0.35,
+     "size": 1,
+     "density": 420
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_tide",
+    "calls": [
+     "isle_drip",
+     "isle_drip",
+     "isle_bird",
+     "isle_leaves"
+    ]
+   }
+  },
+  {
+   "id": "tide-rifts",
+   "chapter": 0,
+   "name": "Приливные разломы",
+   "land": "canyon",
+   "rule": "tide",
+   "mood": "dusk",
+   "relief": "low",
+   "secrets": 1,
+   "lore": "Море прорезало здесь улицы и каждый день приходит проверить, все ли дома.",
+   "enemies": {
+    "shade": 4.6,
+    "crab": 2.4,
+    "jelly": 1.8,
+    "moth": 1.4
+   },
+   "events": [
+    "fireflies",
+    "valves"
+   ],
+   "look": {
+    "name": "Приливные разломы",
+    "subtitle": "Остров первый",
+    "lore": "Море прорезало здесь улицы и каждый день приходит проверить, все ли дома.",
+    "skyTop": 793151,
+    "skyMid": 6246511,
+    "skyLow": 11644038,
+    "aurora": 5570504,
+    "fog": 6056055,
+    "fogDensity": 0.005690173783285774,
+    "grassA": 1927772,
+    "grassB": 7651186,
+    "dirt": 10521712,
+    "rock": 5002868,
+    "rockHi": 11118516,
+    "tip": 13957024,
+    "hemiSky": 11584455,
+    "hemiGround": 2773072,
+    "moon": 16764830,
+    "moonIntensity": 3,
+    "vein": 5222044,
+    "bloom": 16752338,
+    "drift": {
+     "kind": "petal",
+     "color": 16759004,
+     "color2": 12580326
+    },
+    "tint": {
+     "low": 1590890,
+     "high": 16770756
+    },
+    "trees": [
+     "tree_a",
+     "tree_a",
+     "mushroom"
+    ],
+    "props": [
+     "rock_a",
+     "rock_a",
+     "rock_b",
+     "pillar",
+     "statue",
+     "lamp",
+     "arch"
+    ],
+    "mote": 10158048,
+    "landmarks": [
+     "boat",
+     "shellbig"
+    ],
+    "land": {
+     "amp": 19,
+     "step": 4.8,
+     "freq": 0.0115,
+     "bump": 1.6,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.5,
+     "y": 0.35,
+     "size": 1,
+     "density": 420
+    },
+    "power": {
+     "name": "Прилив",
+     "warn": "Море возвращается",
+     "act": "Вода замедляет, но заклинания в ней готовы вдвое быстрее"
+    },
+    "ambience": "amb_tide",
+    "calls": [
+     "isle_drip",
+     "isle_drip",
+     "isle_bird",
+     "isle_leaves"
+    ]
+   }
+  },
+  {
+   "id": "sunken-vaults",
+   "chapter": 0,
+   "name": "Затонувшие своды",
+   "land": "cave",
+   "rule": "tide",
+   "secrets": 1,
+   "lore": "Море ушло не всё. Часть спряталась под садами и ждёт, пока о ней забудут.",
+   "enemies": {
+    "shade": 4.6,
+    "crab": 2.4,
+    "jelly": 2,
+    "moth": 1.4
+   },
+   "events": [
+    "pearls",
+    "fireflies"
+   ],
+   "look": {
+    "name": "Затонувшие своды",
+    "subtitle": "Остров первый",
+    "lore": "Море ушло не всё. Часть спряталась под садами и ждёт, пока о ней забудут.",
+    "skyTop": 859174,
+    "skyMid": 859174,
+    "skyLow": 2310983,
+    "aurora": 5570504,
+    "fog": 859174,
+    "fogDensity": 0.012036906080027599,
+    "grassA": 1927772,
+    "grassB": 7651186,
+    "dirt": 10521712,
+    "rock": 5002868,
+    "rockHi": 11118516,
+    "tip": 13957024,
+    "hemiSky": 5799322,
+    "hemiGround": 2375240,
+    "moon": 16766636,
+    "moonIntensity": 0.25,
+    "vein": 5222044,
+    "bloom": 16752338,
+    "drift": {
+     "kind": "petal",
+     "color": 16759004,
+     "color2": 12580326
+    },
+    "tint": {
+     "low": 1590890,
+     "high": 16770756
+    },
+    "trees": [
+     "mushroom"
+    ],
+    "props": [
+     "rock_a",
+     "rock_a",
+     "rock_b",
+     "pillar",
+     "statue",
+     "lamp",
+     "arch"
+    ],
+    "mote": 10158048,
+    "landmarks": [
+     "boat",
+     "shellbig"
+    ],
+    "land": {
+     "amp": 19,
+     "step": 4.8,
+     "freq": 0.0115,
+     "bump": 1.6,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.15,
+     "y": 0.12,
+     "size": 1,
+     "density": 420
+    },
+    "power": {
+     "name": "Прилив",
+     "warn": "Море возвращается",
+     "act": "Вода замедляет, но заклинания в ней готовы вдвое быстрее"
+    },
+    "ambience": "amb_tide",
+    "calls": [
+     "isle_drip",
+     "isle_drip",
+     "isle_bird",
+     "isle_leaves"
+    ]
+   }
+  },
+  {
+   "id": "terraces",
+   "chapter": 1,
+   "name": "Янтарные террасы",
+   "land": "hills",
+   "size": "large",
+   "rule": "geysers",
+   "secrets": 1,
+   "lore": "Здесь варили свет в медных котлах. Котлы остыли, а механизмы всё ещё видят сны о полудне.",
+   "enemies": {
+    "shade": 2.6,
+    "wick": 2.4,
+    "cog": 2.4,
+    "gunner": 1.5,
+    "brute": 1.3
+   },
+   "events": [
+    "valves",
+    "forge"
+   ],
+   "look": {
+    "name": "Янтарные террасы",
+    "subtitle": "Остров второй",
+    "lore": "Здесь варили свет в медных котлах. Котлы остыли, а механизмы всё ещё видят сны о полудне.",
+    "skyTop": 2364741,
+    "skyMid": 9058915,
+    "skyLow": 16754021,
+    "aurora": 16751210,
+    "fog": 10114400,
+    "fogDensity": 0.005284030922813485,
+    "grassA": 8215092,
+    "grassB": 14267486,
+    "dirt": 10125172,
+    "rock": 5128030,
+    "rockHi": 11111570,
+    "tip": 16773300,
+    "hemiSky": 11115228,
+    "hemiGround": 5518412,
+    "moon": 16768176,
+    "moonIntensity": 3.2,
+    "vein": 4169870,
+    "bloom": 16773304,
+    "drift": {
+     "kind": "leaf",
+     "color": 15900732,
+     "color2": 13124910
+    },
+    "tint": {
+     "low": 3811944,
+     "high": 16768160
+    },
+    "trees": [
+     "tree_b",
+     "tree_b"
+    ],
+    "props": [
+     "gear",
+     "rock_b",
+     "rock_a",
+     "gear",
+     "pillar",
+     "lamp",
+     "arch"
+    ],
+    "mote": 16764794,
+    "landmarks": [
+     "boiler",
+     "clock"
+    ],
+    "land": {
+     "amp": 31,
+     "step": 7.4,
+     "freq": 0.0125,
+     "bump": 1.7,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 1.4,
+     "y": 1.7,
+     "size": 0.72,
+     "density": 620
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_gears",
+    "calls": [
+     "amber_creak",
+     "amber_creak",
+     "amber_steam",
+     "amber_bell"
+    ]
+   }
+  },
+  {
+   "id": "copper-canyon",
+   "chapter": 1,
+   "name": "Медные ущелья",
+   "land": "canyon",
+   "rule": "geysers",
+   "relief": "high",
+   "paths": "many",
+   "secrets": 2,
+   "lore": "Медь выбирали жила за жилой, пока от горы не остались одни коридоры.",
+   "enemies": {
+    "shade": 2.6,
+    "wick": 2.6,
+    "cog": 3,
+    "gunner": 1,
+    "brute": 1.4
+   },
+   "events": [
+    "valves",
+    "duel"
+   ],
+   "look": {
+    "name": "Медные ущелья",
+    "subtitle": "Остров второй",
+    "lore": "Медь выбирали жила за жилой, пока от горы не остались одни коридоры.",
+    "skyTop": 2364741,
+    "skyMid": 9058915,
+    "skyLow": 16754021,
+    "aurora": 16751210,
+    "fog": 10114400,
+    "fogDensity": 0.00598197756704402,
+    "grassA": 8215092,
+    "grassB": 14267486,
+    "dirt": 10125172,
+    "rock": 5128030,
+    "rockHi": 11111570,
+    "tip": 16773300,
+    "hemiSky": 11115228,
+    "hemiGround": 5518412,
+    "moon": 16768176,
+    "moonIntensity": 3.2,
+    "vein": 4169870,
+    "bloom": 16773304,
+    "drift": {
+     "kind": "leaf",
+     "color": 15900732,
+     "color2": 13124910
+    },
+    "tint": {
+     "low": 3811944,
+     "high": 16768160
+    },
+    "trees": [
+     "tree_b",
+     "tree_b"
+    ],
+    "props": [
+     "gear",
+     "rock_b",
+     "rock_a",
+     "gear",
+     "pillar",
+     "lamp",
+     "arch"
+    ],
+    "mote": 16764794,
+    "landmarks": [
+     "boiler",
+     "clock"
+    ],
+    "land": {
+     "amp": 31,
+     "step": 7.4,
+     "freq": 0.0125,
+     "bump": 1.7,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 1.4,
+     "y": 1.7,
+     "size": 0.72,
+     "density": 620
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_gears",
+    "calls": [
+     "amber_creak",
+     "amber_creak",
+     "amber_steam",
+     "amber_bell"
+    ]
+   }
+  },
+  {
+   "id": "furnace-peak",
+   "chapter": 1,
+   "name": "Гора Полдень",
+   "land": "mountains",
+   "size": "large",
+   "rule": "geysers",
+   "secrets": 1,
+   "lore": "На вершине когда-то держали полдень. К нему ведут две дороги, и обе вверх.",
+   "enemies": {
+    "shade": 2.8,
+    "wick": 2,
+    "cog": 1.8,
+    "gunner": 2.2,
+    "brute": 1.2
+   },
+   "events": [
+    "forge",
+    "pearls"
+   ],
+   "look": {
+    "name": "Гора Полдень",
+    "subtitle": "Остров второй",
+    "lore": "На вершине когда-то держали полдень. К нему ведут две дороги, и обе вверх.",
+    "skyTop": 2364741,
+    "skyMid": 9058915,
+    "skyLow": 16754021,
+    "aurora": 16751210,
+    "fog": 10114400,
+    "fogDensity": 0.005284030922813485,
+    "grassA": 8215092,
+    "grassB": 14267486,
+    "dirt": 10125172,
+    "rock": 5128030,
+    "rockHi": 11111570,
+    "tip": 16773300,
+    "hemiSky": 11115228,
+    "hemiGround": 5518412,
+    "moon": 16768176,
+    "moonIntensity": 3.2,
+    "vein": 4169870,
+    "bloom": 16773304,
+    "drift": {
+     "kind": "leaf",
+     "color": 15900732,
+     "color2": 13124910
+    },
+    "tint": {
+     "low": 3811944,
+     "high": 16768160
+    },
+    "trees": [
+     "tree_b",
+     "tree_b"
+    ],
+    "props": [
+     "gear",
+     "rock_b",
+     "rock_a",
+     "gear",
+     "pillar",
+     "lamp",
+     "arch"
+    ],
+    "mote": 16764794,
+    "landmarks": [
+     "boiler",
+     "clock"
+    ],
+    "land": {
+     "amp": 31,
+     "step": 7.4,
+     "freq": 0.0125,
+     "bump": 1.7,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 1.4,
+     "y": 1.7,
+     "size": 0.72,
+     "density": 620
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_gears",
+    "calls": [
+     "amber_creak",
+     "amber_creak",
+     "amber_steam",
+     "amber_bell"
+    ]
+   }
+  },
+  {
+   "id": "rust-grove",
+   "chapter": 1,
+   "name": "Ржавая роща",
+   "land": "forest",
+   "rule": "geysers",
+   "mood": "dusk",
+   "secrets": 1,
+   "lore": "Садовник сажал шестерни вперемешку с клёнами. Принялось и то, и другое.",
+   "enemies": {
+    "shade": 2.8,
+    "wick": 3,
+    "cog": 1.8,
+    "brute": 1.4,
+    "mourner": 1
+   },
+   "events": [
+    "fireflies",
+    "forge"
+   ],
+   "look": {
+    "name": "Ржавая роща",
+    "subtitle": "Остров второй",
+    "lore": "Садовник сажал шестерни вперемешку с клёнами. Принялось и то, и другое.",
+    "skyTop": 2364741,
+    "skyMid": 10174566,
+    "skyLow": 16753507,
+    "aurora": 16751210,
+    "fog": 10245732,
+    "fogDensity": 0.00598197756704402,
+    "grassA": 8215092,
+    "grassB": 14267486,
+    "dirt": 10125172,
+    "rock": 5128030,
+    "rockHi": 11111570,
+    "tip": 16773300,
+    "hemiSky": 13084615,
+    "hemiGround": 5518412,
+    "moon": 16765600,
+    "moonIntensity": 3.2,
+    "vein": 4169870,
+    "bloom": 16773304,
+    "drift": {
+     "kind": "leaf",
+     "color": 15900732,
+     "color2": 13124910
+    },
+    "tint": {
+     "low": 3811944,
+     "high": 16768160
+    },
+    "trees": [
+     "tree_b",
+     "tree_b"
+    ],
+    "props": [
+     "gear",
+     "rock_b",
+     "rock_a",
+     "gear",
+     "pillar",
+     "lamp",
+     "arch"
+    ],
+    "mote": 16764794,
+    "landmarks": [
+     "boiler",
+     "clock"
+    ],
+    "land": {
+     "amp": 31,
+     "step": 7.4,
+     "freq": 0.0125,
+     "bump": 1.7,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 1.4,
+     "y": 1.7,
+     "size": 0.72,
+     "density": 620
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_gears",
+    "calls": [
+     "amber_creak",
+     "amber_creak",
+     "amber_steam",
+     "amber_bell"
+    ]
+   }
+  },
+  {
+   "id": "broken-works",
+   "chapter": 1,
+   "name": "Разбитый цех",
+   "land": "archipelago",
+   "size": "huge",
+   "rule": "geysers",
+   "mood": "mist",
+   "secrets": 2,
+   "lore": "Котёл рванул в конце смены. Цех разлетелся, но работу никто не отменял.",
+   "enemies": {
+    "shade": 2.8,
+    "moth": 2,
+    "wick": 2,
+    "cog": 1.4,
+    "gunner": 2
+   },
+   "events": [
+    "valves",
+    "pearls"
+   ],
+   "look": {
+    "name": "Разбитый цех",
+    "subtitle": "Остров второй",
+    "lore": "Котёл рванул в конце смены. Цех разлетелся, но работу никто не отменял.",
+    "skyTop": 2364741,
+    "skyMid": 9652577,
+    "skyLow": 14124387,
+    "aurora": 16751210,
+    "fog": 12086625,
+    "fogDensity": 0.007045327159727147,
+    "grassA": 8215092,
+    "grassB": 14267486,
+    "dirt": 10125172,
+    "rock": 5128030,
+    "rockHi": 11111570,
+    "tip": 16773300,
+    "hemiSky": 11115228,
+    "hemiGround": 5518412,
+    "moon": 16768176,
+    "moonIntensity": 2.5600000000000005,
+    "vein": 4169870,
+    "bloom": 16773304,
+    "drift": {
+     "kind": "leaf",
+     "color": 15900732,
+     "color2": 13124910
+    },
+    "tint": {
+     "low": 3811944,
+     "high": 16768160
+    },
+    "trees": [
+     "tree_b",
+     "tree_b"
+    ],
+    "props": [
+     "gear",
+     "rock_b",
+     "rock_a",
+     "gear",
+     "pillar",
+     "lamp",
+     "arch"
+    ],
+    "mote": 16764794,
+    "landmarks": [
+     "boiler",
+     "clock"
+    ],
+    "land": {
+     "amp": 31,
+     "step": 7.4,
+     "freq": 0.0125,
+     "bump": 1.7,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 1.4,
+     "y": 1.7,
+     "size": 0.72,
+     "density": 868
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_gears",
+    "calls": [
+     "amber_creak",
+     "amber_creak",
+     "amber_steam",
+     "amber_bell"
+    ]
+   }
+  },
+  {
+   "id": "boiler-deeps",
+   "chapter": 1,
+   "name": "Нижняя котельная",
+   "land": "cave",
+   "rule": "geysers",
+   "paths": "many",
+   "secrets": 1,
+   "lore": "Под террасами до сих пор топят. Кто и для кого, в журнале не записано.",
+   "enemies": {
+    "shade": 2.8,
+    "wick": 2.6,
+    "cog": 2.6,
+    "gunner": 1,
+    "brute": 1.4
+   },
+   "events": [
+    "valves",
+    "forge"
+   ],
+   "look": {
+    "name": "Нижняя котельная",
+    "subtitle": "Остров второй",
+    "lore": "Под террасами до сих пор топят. Кто и для кого, в журнале не записано.",
+    "skyTop": 2299423,
+    "skyMid": 2299423,
+    "skyLow": 5913137,
+    "aurora": 16751210,
+    "fog": 2299423,
+    "fogDensity": 0.012036906080027599,
+    "grassA": 8215092,
+    "grassB": 14267486,
+    "dirt": 10125172,
+    "rock": 5128030,
+    "rockHi": 11111570,
+    "tip": 16773300,
+    "hemiSky": 7038618,
+    "hemiGround": 4205637,
+    "moon": 16768176,
+    "moonIntensity": 0.25,
+    "vein": 4169870,
+    "bloom": 16773304,
+    "drift": {
+     "kind": "leaf",
+     "color": 15900732,
+     "color2": 13124910
+    },
+    "tint": {
+     "low": 3811944,
+     "high": 16768160
+    },
+    "trees": [
+     "pillar",
+     "gear"
+    ],
+    "props": [
+     "gear",
+     "rock_b",
+     "rock_a",
+     "gear",
+     "pillar",
+     "lamp",
+     "arch"
+    ],
+    "mote": 16764794,
+    "landmarks": [
+     "boiler",
+     "clock"
+    ],
+    "land": {
+     "amp": 31,
+     "step": 7.4,
+     "freq": 0.0125,
+     "bump": 1.7,
+     "craters": 0
+    },
+    "gravity": 1,
+    "air": {
+     "x": 0.15,
+     "y": 0.12,
+     "size": 0.72,
+     "density": 620
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_gears",
+    "calls": [
+     "amber_creak",
+     "amber_creak",
+     "amber_steam",
+     "amber_bell"
+    ]
+   }
+  },
+  {
+   "id": "porcelain",
+   "chapter": 2,
+   "name": "Фарфоровая пустошь",
+   "land": "hills",
+   "size": "huge",
+   "rule": "gaze",
+   "secrets": 1,
+   "lore": "Тут упал самый большой осколок. Всё живое побелело и застыло, глядя на небо.",
+   "enemies": {
+    "doll": 3.4,
+    "shade": 2,
+    "mourner": 2,
+    "moth": 1.2,
+    "weaver": 1.4,
+    "brute": 0.7
+   },
+   "events": [
+    "anchors",
+    "duel"
+   ],
+   "look": {
+    "name": "Фарфоровая пустошь",
+    "subtitle": "Остров последний",
+    "lore": "Тут упал самый большой осколок. Всё живое побелело и застыло, глядя на небо.",
+    "skyTop": 723756,
+    "skyMid": 3947148,
+    "skyLow": 12033000,
+    "aurora": 9403391,
+    "fog": 5920160,
+    "fogDensity": 0.004444066753402321,
+    "grassA": 7501992,
+    "grassB": 13881318,
+    "dirt": 12169926,
+    "rock": 5659270,
+    "rockHi": 14209764,
+    "tip": 16777215,
+    "hemiSky": 11187440,
+    "hemiGround": 4472938,
+    "moon": 16768200,
+    "moonIntensity": 2.8,
+    "vein": 14726236,
+    "bloom": 10475775,
+    "drift": {
+     "kind": "flake",
+     "color": 16777215,
+     "color2": 13616895
+    },
+    "tint": {
+     "low": 2763896,
+     "high": 16771804
+    },
+    "trees": [
+     "tree_c",
+     "tree_c",
+     "crystal"
+    ],
+    "props": [
+     "crystal",
+     "rock_b",
+     "statue",
+     "pillar",
+     "arch",
+     "crystal",
+     "lamp"
+    ],
+    "mote": 13680895,
+    "landmarks": [
+     "face",
+     "hand"
+    ],
+    "land": {
+     "amp": 23,
+     "step": 0,
+     "freq": 0.0145,
+     "bump": 2.6,
+     "craters": 9
+    },
+    "gravity": 0.74,
+    "air": {
+     "x": 0.9,
+     "y": -1.1,
+     "size": 0.62,
+     "density": 760
+    },
+    "power": {
+     "name": "Взгляд",
+     "warn": "Затмение открывает глаз",
+     "act": "Спрячься за камень так, чтобы не видеть звезду"
+    },
+    "ambience": "amb_void",
+    "calls": [
+     "waste_crack",
+     "waste_crack",
+     "waste_sigh",
+     "waste_glass"
+    ]
+   }
+  },
+  {
+   "id": "white-peak",
+   "chapter": 2,
+   "name": "Белый пик",
+   "land": "mountains",
+   "size": "huge",
+   "rule": "gaze",
+   "relief": "high",
+   "secrets": 1,
+   "lore": "Они лезли поближе к звезде, чтобы согреться. Так и остались на склоне.",
+   "enemies": {
+    "doll": 3,
+    "shade": 2.4,
+    "mourner": 2,
+    "weaver": 1.4,
+    "brute": 1
+   },
+   "events": [
+    "anchors",
+    "forge"
+   ],
+   "look": {
+    "name": "Белый пик",
+    "subtitle": "Остров последний",
+    "lore": "Они лезли поближе к звезде, чтобы согреться. Так и остались на склоне.",
+    "skyTop": 723756,
+    "skyMid": 3947148,
+    "skyLow": 12033000,
+    "aurora": 9403391,
+    "fog": 5920160,
+    "fogDensity": 0.004444066753402321,
+    "grassA": 7501992,
+    "grassB": 13881318,
+    "dirt": 12169926,
+    "rock": 5659270,
+    "rockHi": 14209764,
+    "tip": 16777215,
+    "hemiSky": 11187440,
+    "hemiGround": 4472938,
+    "moon": 16768200,
+    "moonIntensity": 2.8,
+    "vein": 14726236,
+    "bloom": 10475775,
+    "drift": {
+     "kind": "flake",
+     "color": 16777215,
+     "color2": 13616895
+    },
+    "tint": {
+     "low": 2763896,
+     "high": 16771804
+    },
+    "trees": [
+     "tree_c",
+     "tree_c",
+     "crystal"
+    ],
+    "props": [
+     "crystal",
+     "rock_b",
+     "statue",
+     "pillar",
+     "arch",
+     "crystal",
+     "lamp"
+    ],
+    "mote": 13680895,
+    "landmarks": [
+     "face",
+     "hand"
+    ],
+    "land": {
+     "amp": 23,
+     "step": 0,
+     "freq": 0.0145,
+     "bump": 2.6,
+     "craters": 9
+    },
+    "gravity": 0.74,
+    "air": {
+     "x": 0.9,
+     "y": -1.1,
+     "size": 0.62,
+     "density": 760
+    },
+    "power": {
+     "name": "Взгляд",
+     "warn": "Затмение открывает глаз",
+     "act": "Спрячься за камень так, чтобы не видеть звезду"
+    },
+    "ambience": "amb_void",
+    "calls": [
+     "waste_crack",
+     "waste_crack",
+     "waste_sigh",
+     "waste_glass"
+    ]
+   }
+  },
+  {
+   "id": "crater-crown",
+   "chapter": 2,
+   "name": "Венец",
+   "land": "ring",
+   "size": "large",
+   "rule": "geysers",
+   "mood": "night",
+   "secrets": 2,
+   "lore": "Осколок пробил остров насквозь. Середину он почему-то вернул.",
+   "enemies": {
+    "doll": 2.8,
+    "shade": 2.4,
+    "mourner": 1.8,
+    "moth": 1.8,
+    "weaver": 1.6
+   },
+   "events": [
+    "duel",
+    "pearls"
+   ],
+   "look": {
+    "name": "Венец",
+    "subtitle": "Остров последний",
+    "lore": "Осколок пробил остров насквозь. Середину он почему-то вернул.",
+    "skyTop": 394777,
+    "skyMid": 2171737,
+    "skyLow": 6972322,
+    "aurora": 9403391,
+    "fog": 3356269,
+    "fogDensity": 0.004832955112329406,
+    "grassA": 7501992,
+    "grassB": 13881318,
+    "dirt": 12169926,
+    "rock": 5659270,
+    "rockHi": 14209764,
+    "tip": 16777215,
+    "hemiSky": 11187440,
+    "hemiGround": 3421015,
+    "moon": 16768200,
+    "moonIntensity": 2.38,
+    "vein": 14726236,
+    "bloom": 10475775,
+    "drift": {
+     "kind": "flake",
+     "color": 16777215,
+     "color2": 13616895
+    },
+    "tint": {
+     "low": 2763896,
+     "high": 16771804
+    },
+    "trees": [
+     "tree_c",
+     "tree_c",
+     "crystal"
+    ],
+    "props": [
+     "crystal",
+     "rock_b",
+     "statue",
+     "pillar",
+     "arch",
+     "crystal",
+     "lamp"
+    ],
+    "mote": 13680895,
+    "landmarks": [
+     "face",
+     "hand"
+    ],
+    "land": {
+     "amp": 23,
+     "step": 0,
+     "freq": 0.0145,
+     "bump": 2.6,
+     "craters": 9
+    },
+    "gravity": 0.74,
+    "air": {
+     "x": 0.9,
+     "y": -1.1,
+     "size": 0.713,
+     "density": 1140
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_void",
+    "calls": [
+     "waste_crack",
+     "waste_crack",
+     "waste_sigh",
+     "waste_glass"
+    ]
+   }
+  },
+  {
+   "id": "glass-wood",
+   "chapter": 2,
+   "name": "Стеклянный лес",
+   "land": "forest",
+   "size": "large",
+   "rule": "gaze",
+   "trees": "many",
+   "secrets": 1,
+   "lore": "Ветра здесь нет, а лес звенит. Кто-то ходит между стволами.",
+   "enemies": {
+    "doll": 4,
+    "shade": 2,
+    "mourner": 1.6,
+    "weaver": 1.8
+   },
+   "events": [
+    "anchors",
+    "fireflies"
+   ],
+   "look": {
+    "name": "Стеклянный лес",
+    "subtitle": "Остров последний",
+    "lore": "Ветра здесь нет, а лес звенит. Кто-то ходит между стволами.",
+    "skyTop": 723756,
+    "skyMid": 3947148,
+    "skyLow": 12033000,
+    "aurora": 9403391,
+    "fog": 5920160,
+    "fogDensity": 0.004832955112329406,
+    "grassA": 7501992,
+    "grassB": 13881318,
+    "dirt": 12169926,
+    "rock": 5659270,
+    "rockHi": 14209764,
+    "tip": 16777215,
+    "hemiSky": 11187440,
+    "hemiGround": 4472938,
+    "moon": 16768200,
+    "moonIntensity": 2.8,
+    "vein": 14726236,
+    "bloom": 10475775,
+    "drift": {
+     "kind": "flake",
+     "color": 16777215,
+     "color2": 13616895
+    },
+    "tint": {
+     "low": 2763896,
+     "high": 16771804
+    },
+    "trees": [
+     "tree_c",
+     "tree_c",
+     "crystal"
+    ],
+    "props": [
+     "crystal",
+     "rock_b",
+     "statue",
+     "pillar",
+     "arch",
+     "crystal",
+     "lamp"
+    ],
+    "mote": 13680895,
+    "landmarks": [
+     "face",
+     "hand"
+    ],
+    "land": {
+     "amp": 23,
+     "step": 0,
+     "freq": 0.0145,
+     "bump": 2.6,
+     "craters": 9
+    },
+    "gravity": 0.74,
+    "air": {
+     "x": 0.9,
+     "y": -1.1,
+     "size": 0.62,
+     "density": 760
+    },
+    "power": {
+     "name": "Взгляд",
+     "warn": "Затмение открывает глаз",
+     "act": "Спрячься за камень так, чтобы не видеть звезду"
+    },
+    "ambience": "amb_void",
+    "calls": [
+     "waste_crack",
+     "waste_crack",
+     "waste_sigh",
+     "waste_glass"
+    ]
+   }
+  },
+  {
+   "id": "cracked-plain",
+   "chapter": 2,
+   "name": "Треснувшее блюдце",
+   "land": "canyon",
+   "size": "large",
+   "rule": "gaze",
+   "mood": "dusk",
+   "secrets": 2,
+   "lore": "По фарфору пошли трещины. В самых глубоких можно спрятаться от неба.",
+   "enemies": {
+    "doll": 3.2,
+    "shade": 2,
+    "mourner": 2.2,
+    "brute": 1.2,
+    "weaver": 1
+   },
+   "events": [
+    "duel",
+    "valves"
+   ],
+   "look": {
+    "name": "Треснувшее блюдце",
+    "subtitle": "Остров последний",
+    "lore": "По фарфору пошли трещины. В самых глубоких можно спрятаться от неба.",
+    "skyTop": 723756,
+    "skyMid": 7356541,
+    "skyLow": 14392996,
+    "aurora": 9403391,
+    "fog": 7755402,
+    "fogDensity": 0.004832955112329406,
+    "grassA": 7501992,
+    "grassB": 13881318,
+    "dirt": 12169926,
+    "rock": 5659270,
+    "rockHi": 14209764,
+    "tip": 16777215,
+    "hemiSky": 13154516,
+    "hemiGround": 4472938,
+    "moon": 16765612,
+    "moonIntensity": 2.8,
+    "vein": 14726236,
+    "bloom": 10475775,
+    "drift": {
+     "kind": "flake",
+     "color": 16777215,
+     "color2": 13616895
+    },
+    "tint": {
+     "low": 2763896,
+     "high": 16771804
+    },
+    "trees": [
+     "tree_c",
+     "tree_c",
+     "crystal"
+    ],
+    "props": [
+     "crystal",
+     "rock_b",
+     "statue",
+     "pillar",
+     "arch",
+     "crystal",
+     "lamp"
+    ],
+    "mote": 13680895,
+    "landmarks": [
+     "face",
+     "hand"
+    ],
+    "land": {
+     "amp": 23,
+     "step": 0,
+     "freq": 0.0145,
+     "bump": 2.6,
+     "craters": 9
+    },
+    "gravity": 0.74,
+    "air": {
+     "x": 0.9,
+     "y": -1.1,
+     "size": 0.62,
+     "density": 760
+    },
+    "power": {
+     "name": "Взгляд",
+     "warn": "Затмение открывает глаз",
+     "act": "Спрячься за камень так, чтобы не видеть звезду"
+    },
+    "ambience": "amb_void",
+    "calls": [
+     "waste_crack",
+     "waste_crack",
+     "waste_sigh",
+     "waste_glass"
+    ]
+   }
+  },
+  {
+   "id": "shard-hollow",
+   "chapter": 2,
+   "name": "Нутро осколка",
+   "land": "cave",
+   "size": "large",
+   "rule": "geysers",
+   "secrets": 2,
+   "lore": "Осколок пробил землю и остался внутри. Здесь темно, потому что весь свет он держит при себе.",
+   "enemies": {
+    "doll": 3,
+    "shade": 2.6,
+    "mourner": 2,
+    "weaver": 1.4,
+    "brute": 1
+   },
+   "events": [
+    "bells",
+    "duel"
+   ],
+   "look": {
+    "name": "Нутро осколка",
+    "subtitle": "Остров последний",
+    "lore": "Осколок пробил землю и остался внутри. Здесь темно, потому что весь свет он держит при себе.",
+    "skyTop": 1447468,
+    "skyMid": 1447468,
+    "skyLow": 4077403,
+    "aurora": 9403391,
+    "fog": 1447468,
+    "fogDensity": 0.010632501247124695,
+    "grassA": 7501992,
+    "grassB": 13881318,
+    "dirt": 12169926,
+    "rock": 5659270,
+    "rockHi": 14209764,
+    "tip": 16777215,
+    "hemiSky": 7107749,
+    "hemiGround": 3486553,
+    "moon": 16768200,
+    "moonIntensity": 0.25,
+    "vein": 14726236,
+    "bloom": 10475775,
+    "drift": {
+     "kind": "flake",
+     "color": 16777215,
+     "color2": 13616895
+    },
+    "tint": {
+     "low": 2763896,
+     "high": 16771804
+    },
+    "trees": [
+     "crystal"
+    ],
+    "props": [
+     "crystal",
+     "rock_b",
+     "statue",
+     "pillar",
+     "arch",
+     "crystal",
+     "lamp"
+    ],
+    "mote": 13680895,
+    "landmarks": [
+     "face",
+     "hand"
+    ],
+    "land": {
+     "amp": 23,
+     "step": 0,
+     "freq": 0.0145,
+     "bump": 2.6,
+     "craters": 9
+    },
+    "gravity": 0.74,
+    "air": {
+     "x": 0.15,
+     "y": 0.12,
+     "size": 0.62,
+     "density": 760
+    },
+    "power": {
+     "name": "Гейзеры",
+     "warn": "Котлы дышат",
+     "act": "Встань на решётку, и пар подбросит тебя"
+    },
+    "ambience": "amb_void",
+    "calls": [
+     "waste_crack",
+     "waste_crack",
+     "waste_sigh",
+     "waste_glass"
+    ]
+   }
+  }
+ ]
+}
