@@ -1755,6 +1755,80 @@ def blade_hit():
     return verb_mono(drive(x * .8, 2.0), .14, .3, 7000, 128, tail=.14)
 
 
+# ---------------------------------------------------------------- voices of the islands: heard now and then around the player
+@sfx(.5)
+def isle_drip():
+    a = sum((np.pad(sweep(f * .72, f, secs(.16), .02) * exp_env(secs(.16), .035), (secs(t), secs(.6 - t))) * v) for f, t, v in ((1180, 0, 1), (1560, .13, .6), (980, .34, .4)))
+    return verb_mono(a, .55, 1.8, 5200, 2101, tail=1.8)
+
+
+@sfx(.5)
+def isle_bird():
+    """A night bird that sings like a glass whistle."""
+    parts = []
+    for i, (f0, f1, d, t) in enumerate(((1750, 2150, .16, 0), (2150, 2050, .1, .2), (2050, 2680, .26, .34), (2300, 1720, .34, .72))):
+        n = secs(d)
+        f = geom(f0, f1, n) * (1 + .012 * np.sin(TAU * 23 * tt(n)))
+        parts.append(((sine(f, n) + .16 * sine(f * 2.01, n)) * np.hanning(n) ** .7 * (.8 if i % 2 else 1), t))
+    return verb_mono(mix(*parts), .5, 2.2, 6500, 2102, tail=2.0)
+
+
+@sfx(.5)
+def isle_leaves():
+    n = secs(2.4)
+    grain = np.clip(svf_bp(white(n, 2103), curve([(0, 1800), (.45, 3600), (1, 1500)], n), .8), -1, 1)
+    gust = curve([(0, 0), (.4, 1), (.65, .55), (1, 0)], n) * (.6 + .4 * np.abs(lp(white(n, 2104), 9) * 30).clip(0, 1))
+    return verb_mono(grain * gust, .3, 1.2, 6000, 2104, tail=.8)
+
+
+@sfx(.5)
+def amber_creak():
+    """Old wood and a brass hinge that give way to the wind."""
+    n = secs(1.1)
+    rate = curve([(0, 34), (.4, 62), (.7, 48), (1, 22)], n)
+    slip = (np.diff(np.floor(np.cumsum(rate) / SR), prepend=0) > 0) * (.6 + .4 * rng(2105).random(n))
+    body = sum(svf_bp(slip * 30, f, 14) * g for f, g in ((310, 1), (545, .7), (910, .5), (1480, .25)))
+    return verb_mono(body * curve([(0, .2), (.3, 1), (.8, .7), (1, 0)], n), .45, 1.6, 4200, 2106, tail=1.4)
+
+
+@sfx(.5)
+def amber_steam():
+    n = secs(1.7)
+    x = svf_bp(white(n, 2107), curve([(0, 5200), (.15, 3300), (1, 1300)], n), .7) * curve([(0, 0), (.03, 1), (.3, .5), (1, 0)], n)
+    whistle = sine(geom(1240, 880, n), n) * curve([(0, 0), (.1, .1), (.35, .05), (1, 0)], n)
+    return verb_mono(x + whistle, .35, 1.5, 5000, 2108, tail=1.2)
+
+
+@sfx(.5)
+def amber_bell():
+    """A clock tower somewhere below strikes twice."""
+    f = 174.6
+    one = modal([f, f * 2.02, f * 2.41, f * 3.01, f * 4.18, f * 5.43], [1, .7, .6, .35, .22, .12], [1.5, 1.0, .8, .6, .35, .2], 3.0, 2109)
+    return lp(verb_mono(mix(one, (one * .6, 1.25)), .6, 3.2, 3000, 2110, tail=2.4), 2600)
+
+
+@sfx(.5)
+def waste_crack():
+    x = mix(click(1, 3100, .002, 2111), (shatter(.7, 16, 1900, 6800, 2112, .16) * .55, .05), (modal([1420, 2380, 3910], [.6, .4, .25], [.12, .08, .05], .5, 2113), .01), (click(.5, 2500, .002, 2114), .42))
+    return verb_mono(x, .6, 2.8, 6000, 2115, tail=2.4)
+
+
+@sfx(.5)
+def waste_sigh():
+    """Something very large breathes out under the glaze."""
+    n = secs(3.4)
+    env = np.hanning(n) ** 1.3
+    air = svf_bp(white(n, 2116), curve([(0, 320), (.4, 760), (1, 240)], n), 3.5)
+    low = sum(sine(geom(f * 1.03, f * .94, n), n) * g for f, g in ((98, .4), (147.6, .25), (208, .14)))
+    return verb_mono((air + low) * env, .6, 3.5, 2600, 2117, tail=2.6)
+
+
+@sfx(.5)
+def waste_glass():
+    parts = [(modal([f, f * 2.76, f * 5.4], [1, .3, .1], [1.1, .5, .2], 2.2, 2118 + i) * v, t) for i, (f, t, v) in enumerate(((1174.7, 0, .8), (1108.7, .55, .6), (830.6, 1.3, .7)))]
+    return verb_mono(mix(*parts), .65, 3.4, 5200, 2122, tail=2.6)
+
+
 def finish(name):
     """High-pass, trim to the onset, fade the tail at -56 dB and normalise."""
     x = np.asarray(SFX[name](), float)

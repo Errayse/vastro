@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { V3 } from "../core/util";
 import { CLASSES } from "../data/classes";
 import { finishFor, skinFor } from "../data/gear";
@@ -10,7 +11,7 @@ import { makeKeeper, makeRig, play, weaponMesh, type Keeper, type Rig } from "..
 import { disposeGun } from "../render/dress";
 import { SHAPE } from "../render/fx";
 import type { Marker } from "../render/overlay";
-import { furniture, lettering, plain, type Furniture } from "../render/props";
+import { bulbCap, bulbGlass, dais, furniture, lettering, plain, pole, signpost, type Furniture } from "../render/props";
 import type { Camp, Spot, SpotKind } from "../world/camp";
 
 const REACH = 3.2;
@@ -104,22 +105,22 @@ export class CampView {
     if (this.has("mirror")) {
       const mirror = this.spot("mirror");
       put("mirror", mirror, 0, -0.85, 1.05);
-      const step = plain(new THREE.CylinderGeometry(0.92, 1, 0.14, 28), 0x6a4630);
+      const step = dais(0.96);
       step.position.set(mirror.x, mirror.y + 0.05, mirror.z);
+      step.rotation.y = mirror.yaw;
       step.receiveShadow = shadow;
       this.add(step);
     }
 
     for (const m of camp.marks) {
-      const post = plain(new THREE.CylinderGeometry(0.05, 0.06, 1.3, 7).translate(0, 0.65, 0), 0x3b2a2a);
+      const post = signpost();
       post.position.set(m.x, m.y, m.z);
-      const board = plain(new THREE.BoxGeometry(1.25, 0.6, 0.07), 0x5a3a2a);
-      board.position.set(m.x, m.y + 1.4, m.z);
-      board.rotation.y = m.yaw;
+      post.rotation.y = m.yaw;
+      post.castShadow = post.receiveShadow = shadow;
       const text = lettering(`${m.metres} м`, 1.2, 0.56);
       text.position.set(m.x + Math.sin(m.yaw) * 0.045, m.y + 1.4, m.z + Math.cos(m.yaw) * 0.045);
       text.rotation.y = m.yaw;
-      this.add(post, board, text);
+      this.add(post, text);
     }
     this.lights(camp);
 
@@ -177,30 +178,37 @@ export class CampView {
   /** A string of bulbs around the clearing: every conversation lights one more. */
   private lights(camp: Camp) {
     const n = camp.poles.length;
-    const wire: THREE.Vector3[] = [];
+    const wire: THREE.BufferGeometry[] = [];
     const spots: THREE.Vector3[] = [];
     for (let i = 0; i < n; i++) {
       const [a, b] = [camp.poles[i], camp.poles[(i + 1) % n]];
-      const post = plain(new THREE.CylinderGeometry(0.05, 0.08, 3.9, 7).translate(0, -1.95, 0), 0x3b2a2a);
+      const post = pole(3.9, i);
       post.position.set(a.x, a.y, a.z);
       this.add(post);
       for (let k = 0; k <= 14; k++) {
         const f = k / 14;
         const at = (q: number) => new THREE.Vector3(a.x + (b.x - a.x) * q, a.y + (b.y - a.y) * q - Math.sin(q * Math.PI) * 0.85, a.z + (b.z - a.z) * q);
-        if (k < 14) wire.push(at(f), at((k + 1) / 14));
+        if (k === 0) wire.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, j) => at(j / 8))), 20, 0.013, 5));
         if (k < BULBS) spots.push(at((k + 0.5) / BULBS));
       }
     }
-    const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(wire), new THREE.LineBasicMaterial({ color: 0x1a1620 }));
-    this.root.add(line);
-    this.bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.085, 9, 7), new THREE.MeshBasicMaterial(), spots.length);
+    const line = plain(mergeGeometries(wire), 0x241d26);
+    for (const w of wire) w.dispose();
+    this.add(line);
+    this.bulbs = new THREE.InstancedMesh(bulbGlass(), new THREE.MeshBasicMaterial(), spots.length);
+    const caps = new THREE.InstancedMesh(bulbCap(), new THREE.MeshStandardMaterial({ color: 0xb8894c, metalness: 0.8, roughness: 0.35 }), spots.length);
     const m = new THREE.Matrix4();
-    spots.forEach((p, i) => this.bulbs?.setMatrixAt(i, m.makeTranslation(p.x, p.y - 0.1, p.z)));
-    this.root.add(this.bulbs);
+    spots.forEach((p, i) => {
+      m.makeTranslation(p.x, p.y, p.z);
+      this.bulbs?.setMatrixAt(i, m);
+      caps.setMatrixAt(i, m);
+    });
+    this.root.add(this.bulbs, caps);
     const { bulbs } = this;
     this.own.push({ dispose: () => {
-      line.geometry.dispose();
-      line.material.dispose();
+      caps.geometry.dispose();
+      (caps.material as THREE.Material).dispose();
+      caps.dispose();
       bulbs.geometry.dispose();
       (bulbs.material as THREE.Material).dispose();
       bulbs.dispose();
@@ -278,7 +286,7 @@ export class CampView {
     if (this.fireT > 0.06 && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < 60) {
       this.fireT = 0;
       const at = { x: fire.x + (Math.random() - 0.5) * 0.4, y: fire.y + 0.4, z: fire.z + (Math.random() - 0.5) * 0.4 };
-      fx.burst(at, { n: 1, color: 0xffd070, color2: 0xff5a1e, speed: 0.25, up: 1.5, size: 0.5, grow: -0.3, life: 0.6, drag: 1, shape: SHAPE.puff });
+      fx.burst(at, { n: 1, color: 0xffd070, color2: 0xff5a1e, speed: 0.25, up: 1.5, size: 0.5, grow: -0.3, life: 0.6, drag: 1, shape: SHAPE.fire });
       if (Math.random() < 0.35) fx.burst(at, { n: 1, color: 0xffe0a0, color2: 0xff7a2e, speed: 0.7, up: 2.2, size: 0.07, life: 1.8, gravity: -1 });
     }
     if (this.vera) {

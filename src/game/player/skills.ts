@@ -322,7 +322,7 @@ export class Skills {
         break;
       case "stoker":
         body.leap(look);
-        fx.burst(body.p, { n: 16, color: 0xcfd6ea, color2: 0x8a90ac, speed: 5, size: 0.9, grow: 3, life: 0.9, drag: 3, add: 0, shape: SHAPE.puff });
+        fx.burst(body.p, { n: 16, color: 0xcfc6bb, color2: 0xa79f98, speed: 5, size: 0.9, grow: 3, life: 0.9, drag: 3, add: 0, shape: SHAPE.puff });
         break;
       case "stargazer": {
         const list = this.sky(look);
@@ -518,7 +518,7 @@ export class Skills {
         fx.burst(mid, { n: 5, color: 0xffffff, color2: 0x5fe3d0, speed: 4, size: 0.24, life: 0.5, drag: 3, spread: 0.8 });
       } else if (body.dashT > 0) {
         fx.burst(mid, { n: 4, color: 0xe8fff8, color2: build.ghost ? 0x8ff0e0 : 0xffc878, speed: 1.5, size: build.ghost ? 0.7 : 0.34, life: 0.4, drag: 4, spread: 0.7, shape: build.ghost ? SHAPE.puff : SHAPE.glow });
-      } else if (body.pound) fx.burst(mid, { n: 3, color: 0xfff0c0, color2: 0xff9a4a, speed: 1, size: 0.4, life: 0.35, drag: 2, spread: 0.7, shape: SHAPE.puff });
+      } else if (body.pound) fx.burst(mid, { n: 3, color: 0xfff0c0, color2: 0xff9a4a, speed: 1, size: 0.4, life: 0.35, drag: 2, spread: 0.7, shape: SHAPE.fire });
     }
     if (body.gliding && Math.random() < dt * 26) {
       const side = Math.random() < 0.5 ? -1 : 1;
@@ -531,7 +531,7 @@ export class Skills {
       if (Math.random() < dt * 45) {
         fx.burst({ ...p, y: p.y + 0.08 }, { n: 1, color: 0xffffff, color2: color, speed: 3, up: 1.6, size: 0.12, life: 0.45, gravity: 9, streak: 1, dir: { x: body.v.x * 0.3, y: 0, z: body.v.z * 0.3 } });
       }
-      if (Math.random() < dt * 16) fx.burst(p, { n: 1, color: 0x8a90ac, speed: 0.8, up: 0.5, size: 0.4, grow: 1.6, life: 0.7, add: 0, shape: SHAPE.puff });
+      if (Math.random() < dt * 16) fx.burst(p, { n: 1, color: 0xa79f98, speed: 0.8, up: 0.5, size: 0.4, grow: 1.6, life: 0.7, add: 0, shape: SHAPE.puff });
       this.iceT -= dt;
       if (build.skater && this.iceT <= 0) {
         this.iceT = 0.22;
@@ -539,7 +539,7 @@ export class Skills {
         if (this.g.combat?.nearest({ ...p, y: p.y + 0.8 }, 3, new Set())) this.g.boom({ ...p, y: p.y + 0.6 }, 2.8, 16 * spell * spellScale(this.g.stage), "frost", 2, false);
       }
     } else if (body.grounded && body.speed > 7 && Math.random() < dt * 7) {
-      fx.burst({ x: p.x, y: world.height(p.x, p.z) + 0.1, z: p.z }, { n: 1, color: 0x767c9a, speed: 0.6, up: 0.6, size: 0.26, grow: 1.1, life: 0.55, add: 0, shape: SHAPE.puff });
+      fx.burst({ x: p.x, y: world.height(p.x, p.z) + 0.1, z: p.z }, { n: 1, color: 0x9a928c, speed: 0.6, up: 0.6, size: 0.26, grow: 1.1, life: 0.55, add: 0, shape: SHAPE.puff });
     }
   }
 

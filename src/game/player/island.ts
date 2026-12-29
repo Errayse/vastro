@@ -5,7 +5,8 @@ import { QUEST_INFO, type Quest } from "../data/story";
 import type { Game } from "../game";
 import { staticMesh } from "../render/assets";
 import { SHAPE } from "../render/fx";
-import { stylize } from "../render/materials";
+import { shared, stylize } from "../render/materials";
+import { surfaces } from "../render/surface";
 import { Eye, Water } from "../render/water";
 import type { Cue, HudState, QuestState } from "../sim/protocol";
 import { GAZE, tideLevel, type Power } from "../world/power";
@@ -153,7 +154,7 @@ export class IslandView {
       case "crash":
         audio.play("cog_bounce", { at: p, rate: 0.75 });
         spark(0xffe0a0, 22);
-        fx.burst(p, { n: 9, color: 0xaab4cc, speed: 5, size: 0.8, grow: 2, life: 0.7, drag: 3, add: 0, shape: SHAPE.puff });
+        fx.burst(p, { n: 9, color: 0xb8aea4, speed: 5, size: 0.8, grow: 2, life: 0.7, drag: 3, add: 0, shape: SHAPE.puff });
         this.g.shakeAt(p, 0.5);
         break;
       case "scream": audio.play("doll_scream", { at: p, vary: 0.12 }); break;
@@ -359,9 +360,18 @@ export class IslandView {
 
   private ringAt(p: readonly number[], r: number, color: number) {
     const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: new THREE.Color(color) } },
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: new THREE.Color(color) }, uTime: shared.uTime, uMist: surfaces.uMist, uLong: { value: Math.round(r * 0.7) } },
       vertexShader: "varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: "varying vec2 vU; uniform vec3 uC; void main(){ float a = pow(1.0 - abs(vU.y * 2.0 - 1.0), 2.5) * 0.7; gl_FragColor = vec4(uC * a, a); }",
+      // A thin bright line on the ground and a curtain of light over it that frays upwards.
+      fragmentShader: `varying vec2 vU; uniform vec3 uC; uniform float uTime, uLong; uniform sampler2D uMist;
+        void main(){
+          float h = max(vU.y * 2.0 - 1.0, 0.0);
+          float n = texture2D(uMist, vec2(vU.x * uLong, vU.y * 0.16 - uTime * 0.05)).x;
+          float line = 1.0 - smoothstep(0.012, 0.05, abs(vU.y - 0.53));
+          float veil = smoothstep(h * 0.9, h * 0.9 + 0.35, n) * (1.0 - h) * (1.0 - h) * step(0.5, vU.y);
+          float a = line * 0.9 + veil * 0.5;
+          gl_FragColor = vec4(uC * a, a);
+        }`,
     });
     const g = new THREE.CylinderGeometry(r, r, 2.4, 96, 1, true);
     // The band follows the ground, so it reads on a slope too.
