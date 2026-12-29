@@ -11,6 +11,9 @@ const KEYS: Record<string, Action[]> = {
   Mouse0: ["fire"], Mouse1: ["skill"], Mouse2: ["hook"],
 };
 
+/** What an open window answers to. */
+const WINDOW: ReadonlySet<Action> = new Set<Action>(["use", "perks", "reroll"]);
+
 /** Keyboard and mouse state with edge detection; mouse deltas accumulate between frames. */
 export class Input {
   private readonly held = new Set<Action>();
@@ -40,13 +43,20 @@ export class Input {
     });
     on("keyup", (e) => this.actions(e.code)?.forEach((x) => this.held.delete(x)));
     on("mousedown", (e) => {
-      if (!this.locked) return;
+      if (!this.locked) {
+        // In an open window the left button belongs to the page; the others may still close it or deal new cards.
+        const own = e.button ? this.actions(`Mouse${e.button}`)?.filter((x) => WINDOW.has(x)) : undefined;
+        if (!own?.length) return;
+        e.preventDefault();
+        for (const x of own) this.pressed.add(x);
+        return;
+      }
       // The wheel button scrolls and the side ones leave the page.
       if (e.button) e.preventDefault();
       this.actions(`Mouse${e.button}`)?.forEach((x) => this.press(x));
     });
     on("mouseup", (e) => {
-      if (this.locked && e.button > 2) e.preventDefault();
+      if (e.button > 2 && (this.locked || this.actions(`Mouse${e.button}`))) e.preventDefault();
       this.actions(`Mouse${e.button}`)?.forEach((x) => this.held.delete(x));
     });
     on("mousemove", (e) => {
