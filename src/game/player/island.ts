@@ -7,6 +7,7 @@ import { staticMesh } from "../render/assets";
 import { SHAPE } from "../render/fx";
 import { shared, stylize } from "../render/materials";
 import { surfaces } from "../render/surface";
+import { leave, wait } from "../render/wings";
 import { Eye, Water } from "../render/water";
 import type { Cue, HudState, QuestState } from "../sim/protocol";
 import { GAZE, tideLevel, type Power } from "../world/power";
@@ -44,6 +45,7 @@ export class IslandView {
   private seen = false;
   private lookT = 0;
   private burnT = 0;
+  private samples: THREE.Mesh[] = [];
   private beat = 0;
   private ticks = 0;
   private tossed = 0;
@@ -52,6 +54,13 @@ export class IslandView {
 
   constructor(private readonly g: Game) {
     g.view.scene.add(this.root);
+  }
+
+  /** Things of errands are made and thrown away many times, so one of each stays behind for its shader. Needs the models. */
+  prepare() {
+    this.samples = [wait(this.thing("valve", 1)), wait(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true), this.ringLook(1, 0)))];
+    this.meshes = [];
+    this.g.view.scene.add(...this.samples);
   }
 
   load() {
@@ -369,8 +378,8 @@ export class IslandView {
     return m;
   }
 
-  private ringAt(p: readonly number[], r: number, color: number) {
-    const mat = new THREE.ShaderMaterial({
+  private ringLook(r: number, color: number) {
+    return new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: new THREE.Color(color) }, uTime: shared.uTime, uMist: surfaces.uMist, uLong: { value: Math.round(r * 0.7) } },
       vertexShader: "varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
       // A thin bright line on the ground and a curtain of light over it that frays upwards.
@@ -384,11 +393,13 @@ export class IslandView {
           gl_FragColor = vec4(uC * a, a);
         }`,
     });
+  }
+  private ringAt(p: readonly number[], r: number, color: number) {
     const g = new THREE.CylinderGeometry(r, r, 2.4, 96, 1, true);
     // The band follows the ground, so it reads on a slope too.
     const at = g.getAttribute("position");
     for (let i = 0; i < at.count; i++) at.setY(i, at.getY(i) + this.g.world.height(p[0] + at.getX(i), p[2] + at.getZ(i)));
-    this.circle = new THREE.Mesh(g, mat);
+    this.circle = new THREE.Mesh(g, this.ringLook(r, color));
     this.circle.position.set(p[0], 0, p[2]);
     this.circle.frustumCulled = false;
     this.root.add(this.circle);
@@ -572,6 +583,11 @@ export class IslandView {
 
   dispose() {
     this.clear();
-    this.g.view.scene.remove(this.root);
+    for (const m of this.samples) {
+      leave(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+    this.g.view.scene.remove(this.root, ...this.samples);
   }
 }

@@ -4,6 +4,7 @@ import { BOT_NAME, darkBurn, DARK_MAX, FLARE, lightOf, plainBot, tankOf, WAYS, t
 import type { Game } from "../game";
 import { Bot } from "../render/bot";
 import { SHAPE } from "../render/fx";
+import { leave, wait } from "../render/wings";
 import { shared } from "../render/materials";
 import type { Marker } from "../render/overlay";
 import { furniture, type Furniture } from "../render/props";
@@ -56,6 +57,7 @@ export class AbyssView {
   private readonly coalGeo = new THREE.DodecahedronGeometry(0.2, 0);
   private readonly coalMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff7a2a).multiplyScalar(1.7) });
   private readonly holeGeo = new THREE.CircleGeometry(2.7, 48).rotateX(-Math.PI / 2);
+  private readonly sample = wait(new THREE.Mesh(this.coalGeo, this.coalMat));
   private stacks = 0;
   private lit = true;
   private burnT = 0;
@@ -63,7 +65,7 @@ export class AbyssView {
   private warned = false;
 
   constructor(private readonly g: Game) {
-    g.view.scene.add(this.root);
+    g.view.scene.add(this.root, this.sample);
   }
 
   get here() {
@@ -401,6 +403,7 @@ export class AbyssView {
     this.coalGeo.dispose();
     this.coalMat.dispose();
     this.holeGeo.dispose();
-    this.g.view.scene.remove(this.root);
+    leave(this.sample);
+    this.g.view.scene.remove(this.root, this.sample);
   }
 }

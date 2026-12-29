@@ -7,6 +7,7 @@ import { DECAL, Decals, type DecalKind } from "./decals";
 import { shared } from "./materials";
 import { Spikes } from "./spikes";
 import { surfaces } from "./surface";
+import { leave, wait } from "./wings";
 
 const MAX = 3600;
 const BEAMS = 260;
@@ -76,6 +77,7 @@ export class Fx {
   private readonly teles: { mesh: THREE.Mesh; t: number; delay: number; last: number }[] = [];
   private readonly rings: { mesh: THREE.Mesh; p: V3; r: number; speed: number; max: number }[] = [];
   private readonly lights: { l: THREE.PointLight; t: number; dur: number; i: number }[] = [];
+  private readonly kept: THREE.Mesh[] = [];
   private readonly shellGeo = new THREE.IcosahedronGeometry(1, 4);
   private readonly ringGeo = new THREE.CylinderGeometry(1, 1, 1, 72, 1, true);
   private readonly c = new THREE.Color();
@@ -240,6 +242,20 @@ export class Fx {
       this.group.add(l);
     }
     scene.add(this.group);
+    this.keep();
+  }
+
+  /** One of every shell, danger mark and ring stays for good, or the shader would be thrown away with the last one on screen. */
+  private keep() {
+    const o = { x: 0, y: 0, z: 0 };
+    this.shell(o, 1, 1, 1, 0);
+    this.shell(o, 1, 1, 1, 0, true);
+    this.shell(o, 1, 1, 1, 0, false, true);
+    this.telegraph(o, 1, 1, 0);
+    this.strip(o, { x: 0, y: 0, z: 1 }, 1, 1, 1, 0);
+    this.pool(o, 1, 1, 0);
+    this.ring(o, 1, 1, 0);
+    for (const list of [this.shells, this.teles, this.rings]) for (const { mesh } of list.splice(0)) this.kept.push(wait(mesh));
   }
 
   burst(p: V3, o: ParticleOpts) {
@@ -736,6 +752,11 @@ export class Fx {
 
   dispose(scene: THREE.Scene) {
     this.clear();
+    for (const m of this.kept) {
+      leave(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     scene.remove(this.group);
     this.geo.dispose();
     this.bGeo.dispose();

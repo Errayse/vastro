@@ -10,6 +10,7 @@ import { model, staticMesh } from "./assets";
 import { disposeGun, dressGun, skinStyle } from "./dress";
 
 import { shared, stuffOf, stylize } from "./materials";
+import { leave, wait } from "./wings";
 
 const SKINNED: readonly EnemyId[] = ["brute", "ringer", "duelist"];
 const CAP = 64;
@@ -132,6 +133,17 @@ export class Enemies {
       this.group.add(mesh);
     }
     scene.add(this.group);
+    // One body of each kind is made in advance: building it when the foe appears would stop the picture.
+    for (const id of SKINNED) {
+      const rig = this.build(id);
+      this.group.add(rig.root);
+      this.release(id, rig);
+      wait(rig.root);
+    }
+  }
+
+  private build(type: EnemyId): Rig {
+    return type === "duelist" ? makeRig("keeper", 1.1, 1, this.shadow, 0x54459a) : makeRig(type, 1.6, 1, this.shadow);
   }
 
   apply(list: EnemySnap[]) {
@@ -173,7 +185,7 @@ export class Enemies {
   private rigFor(v: EnemyView): Rig {
     let r = this.rigs.get(v.id);
     if (r) return r;
-    r = this.pool.get(v.type)?.pop() ?? (v.type === "duelist" ? makeRig("keeper", 1.1, 1, this.shadow, 0x54459a) : makeRig(v.type, 1.6, 1, this.shadow));
+    r = this.pool.get(v.type)?.pop() ?? this.build(v.type);
     r.root.visible = true;
     r.root.rotation.set(0, 0, 0);
     this.group.add(r.root);
@@ -418,6 +430,7 @@ export class Enemies {
   dispose(scene: THREE.Scene) {
     this.clear();
     scene.remove(this.group);
+    for (const rigs of this.pool.values()) for (const r of rigs) leave(r.root);
     this.veils.geometry.dispose();
     (this.veils.material as THREE.Material).dispose();
     this.veils.dispose();
@@ -441,17 +454,22 @@ interface Avatar {
   rig: Rig;
   guns: Map<WeaponId, THREE.Mesh>;
   hand: THREE.Object3D | null;
-  lamp: THREE.PointLight;
+  lamps: Lamps;
   snap: PlayerSnap;
   fireT: number;
   /** Place in `SKINS`. */
   skin: number;
 }
 
-/** Other players: the body of their class with a lantern glow in the player colour. */
+/**
+ * Other players: the body of their class with a lantern glow in the player colour.
+ * The number of lights is a part of every shader, so when one is added or taken away the video card builds them all again.
+ * That is why the lamps outlive their owners: they only go dark when somebody falls or leaves.
+ */
 export class Avatars {
   readonly list = new Map<number, Avatar>();
   readonly group = new THREE.Group();
+  private readonly dark: Lamps[] = [];
   constructor(private readonly scene: THREE.Scene, private readonly shadow: boolean) {
     scene.add(this.group);
   }
@@ -461,9 +479,14 @@ export class Avatars {
     if (old && old.skin === skin) return old;
     this.remove(slot);
     const rig = makeRig(`c_${cls}`, 1.7, 1, this.shadow, undefined, SKINS[skin]?.id);
-    const lamp = lanterns(rig, color);
+    let lamps = this.dark.pop();
+    if (!lamps) {
+      lamps = lanterns();
+      this.group.add(...lamps);
+    }
+    lamps[0].color.set(color);
     rig.root.rotation.order = "YXZ";
-    const a: Avatar = { rig, guns: new Map(), hand: handOf(rig), lamp, snap, fireT: 0, skin };
+    const a: Avatar = { rig, guns: new Map(), hand: handOf(rig), lamps, snap, fireT: 0, skin };
     this.group.add(rig.root);
     this.list.set(slot, a);
     return a;
@@ -489,7 +512,22 @@ export class Avatars {
     if (!a) return;
     this.group.remove(a.rig.root);
     for (const g of a.guns.values()) this.group.remove(g);
+    for (const l of a.lamps) l.intensity = 0;
+    this.dark.push(a.lamps);
     this.list.delete(slot);
+  }
+
+  /** The crew of a new place is dressed before it is seen. Lamps nobody needs any more go for good. */
+  muster(crew: readonly { slot: number; color: number; cls: ClassId; skin: number; weapon: WeaponId }[]) {
+    this.clear();
+    for (const m of crew) {
+      const snap: PlayerSnap = { slot: m.slot, x: 0, y: -99, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, hp: 1, weapon: m.weapon, flags: PF.dead };
+      this.gun(this.ensure(m.slot, m.color, snap, m.cls, m.skin), m.weapon);
+    }
+    for (const lamps of this.dark.splice(0)) {
+      this.group.remove(...lamps);
+      for (const l of lamps) l.dispose();
+    }
   }
 
   muzzle(slot: number): V3 | null {
@@ -511,6 +549,8 @@ export class Avatars {
       const back = speed > 1 && Math.abs(wrapAngle(Math.atan2(s.vx, s.vz) - s.yaw)) > 1.9;
       a.rig.root.rotation.y = s.yaw;
       a.rig.root.rotation.x = s.flags & PF.slide ? -0.55 : 0;
+      for (const l of a.lamps) l.intensity = dead ? 0 : LAMP;
+      hang(a.lamps, a.rig.root);
       a.rig.uFx.value.set(s.flags & PF.busy ? 0.08 : 0, 0, 0, 0);
       const down = !!(s.flags & PF.down);
       if (down) play(a.rig, "down", { once: true });
@@ -541,14 +581,14 @@ export class Avatars {
   }
 }
 
+export type Lamps = readonly [own: THREE.PointLight, warm: THREE.PointLight];
+const LAMP = 7;
 /** A warm light in front keeps the class colours true, the player's own colour outlines the back. */
-function lanterns(rig: Rig, color: number): THREE.PointLight {
-  const lamp = new THREE.PointLight(color, 7, 7, 1.8);
-  lamp.position.set(0.5, 1.9, -1);
-  const warm = new THREE.PointLight(0xffdfb0, 7, 8, 1.6);
-  warm.position.set(-0.7, 1.9, 1.7);
-  rig.root.add(lamp, warm);
-  return lamp;
+export const lanterns = (): Lamps => [new THREE.PointLight(0xffffff, 0, 7, 1.8), new THREE.PointLight(0xffdfb0, 0, 8, 1.6)];
+/** Puts the lamps where a body stands. */
+function hang(lamps: Lamps, body: THREE.Object3D) {
+  lamps[0].position.set(0.5, 1.9, -1).applyQuaternion(body.quaternion).add(body.position);
+  lamps[1].position.set(-0.7, 1.9, 1.7).applyQuaternion(body.quaternion).add(body.position);
 }
 
 export function handOf(rig: Rig): THREE.Object3D | null {
@@ -558,17 +598,22 @@ export function handOf(rig: Rig): THREE.Object3D | null {
 }
 
 /** Lobby and menu figures: the class body with its gun lowered in the right hand. */
-export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon: WeaponId, look: { skin?: SkinId; finish?: SkinId; gear?: GunGear } = {}) {
+export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon: WeaponId, look: { skin?: SkinId; finish?: SkinId; gear?: GunGear; lamps?: Lamps } = {}) {
   const rig = makeRig(`c_${cls}`, 1.7, 1, shadow, undefined, look.skin);
-  const lamp = lanterns(rig, color);
+  // Lamps that were lent stay where they hang when the figure goes.
+  const lamps = look.lamps ?? lanterns();
+  lamps[0].color.set(color);
+  for (const l of lamps) l.intensity = LAMP;
+  const lit = () => hang(lamps, rig.root);
   const hand = handOf(rig);
   const gun = weaponMesh(weapon, false, look.finish, look.gear);
   gun.castShadow = shadow;
   return {
-    root: rig.root, lamp, gun,
+    root: rig.root, gun, lamps: look.lamps ? [] : [...lamps],
     play: (clip: string, once = false) => play(rig, clip, { once, fade: 0.3 }),
     update: (dt: number) => {
       rig.mixer.update(dt);
+      lit();
       const yaw = rig.root.rotation.y;
       gun.visible = !!hand;
       hand?.getWorldPosition(gun.position);
@@ -580,6 +625,8 @@ export function makeKeeper(color: number, shadow: boolean, cls: ClassId, weapon:
     /** The body's geometry and every texture belong to the loaded model and stay. */
     dispose: () => {
       disposeGun(gun);
+      if (look.lamps) for (const l of lamps) l.intensity = 0;
+      else for (const l of lamps) l.dispose();
       rig.mixer.stopAllAction();
       rig.root.traverse((o) => {
         if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
