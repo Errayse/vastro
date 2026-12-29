@@ -65,7 +65,9 @@ export function SettingsPanel({ game }: { game: Game }) {
               </div>
               {LOOK.map(slider)}
               {pc && <Fullscreen />}
+              <label className="check"><span>Вступление при входе</span><input type="checkbox" checked={v.intro} onChange={(e) => game.setSettings({ intro: e.target.checked })} /></label>
             </div>
+            <p className="settings-note">Вступление можно пересмотреть и в «Истории». Его видео, музыка и голос рассказчицы созданы с помощью нейросетей.</p>
             <section>
               <h3>Прицел</h3>
               <div className="sheet">

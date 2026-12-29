@@ -51,6 +51,7 @@ const MIME = {
   ".ogg": "audio/ogg",
   ".wav": "audio/wav",
   ".m4a": "audio/mp4",
+  ".webm": "video/webm",
   ".glb": "model/gltf-binary",
   ".gltf": "model/gltf+json",
   ".ktx2": "image/ktx2",

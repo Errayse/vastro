@@ -13,6 +13,7 @@ import { Difficulty } from "./Difficulty";
 import { HeroChip, HeroPicker } from "./Hero";
 import { Speech } from "./Hud";
 import { Ember, Icon } from "./icons";
+import { Logo } from "./Logo";
 import { SettingsPanel } from "./Settings";
 import { Workshop } from "./Workshop";
 
@@ -21,6 +22,9 @@ type Tab = "home" | "solo" | "crew" | "class" | "workshop" | "settings" | "story
 export function Menu({ game, s }: { game: Game; s: UiState }) {
   const [tab, setTab] = useState<Tab>("home");
   const p = game.profile;
+  // The painting stands behind the first page only; the others show the hero on the island.
+  useEffect(() => game.store.set({ title: tab === "home" }), [game, tab]);
+  useEffect(() => () => game.store.set({ title: true }), [game]);
   const back = () => setTab("home");
   const stops: { tab: Tab | "battle"; name: string; note?: string }[] = [
     { tab: "solo", name: "Выйти в рейс", note: "В одиночку, три острова" },
@@ -34,10 +38,11 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className={`menu menu-${tab}`}>
       <div className="menu-shade" />
+      {tab === "home" && <Logo />}
       <div className="menu-col">
         {tab === "home" && (
           <>
-            <header><h1 className="wordmark">Вастро</h1><p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p></header>
+            <p className="tagline">Звезда погасла. Ночной трамвай ещё ходит.</p>
             <nav className="route" aria-label="Меню">
               {stops.map((t) => <button key={t.tab} onClick={() => (t.tab === "battle" ? game.arena.openMenu() : setTab(t.tab))}><i /><b>{t.name}</b>{t.note && <small>{t.note}</small>}</button>)}
               {pc && <button onClick={() => pc?.quit()}><i /><b>Выйти из игры</b></button>}
@@ -115,6 +120,7 @@ function Story({ game, back }: { game: Game; back: () => void }) {
           <p>Люди ушли. Остались фарфоровые автоматы с тёплым фитилём внутри. Четверо из них знали мастера Горна, и каждому есть что исправить.</p>
           <p>Каждую ночь Вера выводит трамвай номер ноль. Рельсы до самого неба проложил её отец, мастер Горн, и однажды он не вернулся. На каждом острове стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
           <p>Девять маяков. Три хозяина островов. Потом рассвет, если повезёт.</p>
+          <button className="secondary" onClick={() => game.playIntro()}>Посмотреть вступление</button>
         </div>
         <h3>Письма мастера Горна: {known.length} из {LETTERS.length}</h3>
         {known.length === 0 && <p className="muted">На островах остались почтовые ящики. В них письма, которые никто не отправил.</p>}

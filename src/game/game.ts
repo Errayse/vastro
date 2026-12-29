@@ -335,11 +335,33 @@ export class Game {
     this.view.scene.add(this.phial);
     this.loadWorld(new World(20261, 0, HOME[0]));
     this.showMenuScene();
-    this.store.set({ loading: 1, screen: "menu" });
-    this.audio.setMusic("menu");
+    // A friend's invitation is not kept waiting by the film.
+    const query = new URLSearchParams(window.location.search);
+    const invited = query.has("room") || query.has("battle");
+    const intro = !invited && (!this.profile.introSeen || this.profile.settings.intro);
+    // The shaders are built here, while the loading screen is still up.
+    this.view.render(0);
+    this.store.set({ loading: 1, screen: "menu", intro });
+    if (!intro) this.audio.setMusic("menu");
     this.lastT = performance.now();
     document.addEventListener("visibilitychange", this.onHide);
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** The opening film; the menu and its music wait until it ends. */
+  playIntro() {
+    this.voice.stop();
+    this.audio.setMusic("none");
+    this.store.set({ intro: true });
+  }
+  endIntro() {
+    if (!this.store.state.intro) return;
+    if (!this.profile.introSeen) {
+      this.profile.introSeen = true;
+      saveProfile(this.profile);
+    }
+    this.store.set({ intro: false });
+    this.audio.setMusic("menu");
   }
 
   /** A worker clock keeps the host simulating while its tab is in the background. */
@@ -421,8 +443,11 @@ export class Game {
     if (this.arena.match) this.arena.match.update(dt, real);
     else if (this.playing) this.play(dt, real);
     else this.menu(real);
+    // Nothing of the island shows under the opening film or the title painting, but a new place still prepares there.
+    const { intro, title, screen } = this.store.state;
+    const covered = intro || (title && screen === "menu" && this.arena.store.state.screen === "off");
     t = performance.now();
-    if (render) this.view.render(real);
+    if (render && (this.view.cold || !covered)) this.view.render(real);
     this.spent.draw = performance.now() - t;
     this.input.endFrame();
   }
