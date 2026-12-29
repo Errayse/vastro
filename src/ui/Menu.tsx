@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
 import { LETTERS } from "@/game/data/story";
-import { DIFFICULTIES, levelFromXp, PLAYER_COLORS, xpForLevel } from "@/game/data/meta";
+import { DIFFICULTIES, freePoints, levelFromXp, PLAYER_COLORS, xpForLevel } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { pc } from "@/lib/platform";
@@ -24,7 +24,7 @@ export function Menu({ game, s }: { game: Game; s: UiState }) {
     { tab: "solo", name: "Выйти в рейс", note: "В одиночку, три острова" },
     { tab: "crew", name: "Собрать отряд", note: "До четырёх игроков" },
     { tab: "class", name: "Герой", note: CLASSES[p.cls].name },
-    { tab: "workshop", name: "Мастерская", note: "Оружие, заклинания, дерево" },
+    { tab: "workshop", name: "Мастерская", note: freePoints(p) > 0 ? `Свободных очков дерева: ${freePoints(p)}` : "Оружие, заклинания, дерево" },
     { tab: "story", name: "История", note: p.letters.length ? `Писем: ${p.letters.length} из ${LETTERS.length}` : undefined },
     { tab: "settings", name: "Настройки" },
   ];

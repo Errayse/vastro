@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CLASS_IDS, CLASSES, type ClassId } from "../src/game/data/classes";
 import { ARMOR_CAP, baseStats, settle, type Stats } from "../src/game/data/perks";
 import { applyTree, EDGES, flagsOf, follow, linesOf, MAX_POINTS, neighbours, NODES, pathTo, PLANS, pointsAt, rooted, START, treeOf } from "../src/game/data/tree";
+import { parseClientMsg } from "../src/game/sim/parse";
 import { WEAPON_IDS, WEAPONS } from "../src/game/data/weapons";
 
 const plan = (id: string) => {
@@ -31,6 +32,9 @@ describe("the web", () => {
       expect(rooted(cls, all).length).toBe(all.length - 1);
     }
     for (const n of NODES.values()) expect(linesOf(n).length, n.id).toBeGreaterThan(0);
+    // 27 nodes in each of five branches and four for each hero: nothing has overwritten a namesake.
+    expect(NODES.size).toBe(5 * 27 + 4 * 4);
+    expect(new Set(EDGES.map(String)).size).toBe(EDGES.length);
     for (const [a, b] of EDGES) expect(NODES.has(a) && NODES.has(b), `${a}-${b}`).toBe(true);
   });
 
@@ -116,6 +120,16 @@ describe("builds", () => {
 });
 
 describe("the arsenal", () => {
+  it("reaches the rest of the crew: every weapon passes the wire", () => {
+    const p = { x: 1, y: 2, z: 3 };
+    for (const w of WEAPON_IDS) {
+      for (const m of [
+        { k: "fx", fx: { f: "shot", w, a: p, b: Array.from({ length: 7 }, () => p) } },
+        { k: "fx", fx: { f: "throw", w, p, v: p } },
+        { k: "hello", name: "A", color: 1, level: 3, weapons: [w, "smg"], cls: "runner" },
+      ]) expect(parseClientMsg(JSON.stringify(m)), w).toEqual(m);
+    }
+  });
   it("gives every hero five weapons of his own, one of them a blade", () => {
     const all = CLASS_IDS.flatMap((c) => [...CLASSES[c].kit.w, ...CLASSES[c].arms]);
     expect(new Set(all).size).toBe(20);

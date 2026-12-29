@@ -185,11 +185,11 @@ const WEB: Record<Branch, Sector> = {
     r: {
       road: ["Тёплый контур", "ember", { regen: 0.5 }],
       loop: ["Накладка", "t_iron", { armor: 0.02 }],
-      n: ["body_plates", "Латунные накладки", "t_iron", { armor: 0.08, hp: 10 }],
+      n: ["body_plates", "Латунные накладки", "t_iron", { armor: 0.06, hp: 8 }],
       far: ["Заклёпки", "t_iron", { armor: 0.015, hp: 6 }],
       n2: ["body_thaw", "Чужое тепло", "ember", { regen: 0.5 }, "Убийство лечит на 3% здоровья", "thaw"],
     },
-    rim: [["Прочная форма", "bastion", { hp: 10, armor: 0.01 }], ["Прочная форма", "bastion", { hp: 10, armor: 0.01 }]],
+    rim: [["Прочная форма", "bastion", { hp: 8, armor: 0.01 }], ["Прочная форма", "bastion", { hp: 8, armor: 0.01 }]],
     ks: [
       ["ks_weight", "Вес фарфора", "t_quake", { weight: 0.045, rate: -0.15 }],
       ["ks_iron", "Чугунная статуя", "bastion", { taken: -0.25, speed: -0.12, dashes: -1 }],
@@ -237,7 +237,7 @@ const CRAFT_ART: Record<ClassId, readonly [string, string]> = {
 };
 
 /** The free node each hero stands on. The stoker starts between porcelain and fists, everybody else in the middle of a branch. */
-export const START: Record<ClassId, string> = { gunner: "fire_r1", runner: "wind_r1", stargazer: "star_r1", stoker: "body_r2" };
+export const START: Record<ClassId, string> = { gunner: "fire_core1", runner: "wind_core1", stargazer: "star_core1", stoker: "body_core2" };
 
 function weave() {
   const nodes = new Map<string, NodeDef>();
@@ -256,8 +256,8 @@ function weave() {
       nodes.set(id, { id, kind, branch: b, ...at(angle(b) + deg, r), name, art, mods, text, flag });
       return id;
     };
-    const ring = [-24, 0, 24].map((d, i) => small(`r${i}`, w.ring, d, 25));
-    link(...ring, `${BRANCH_IDS[(BRANCH_IDS.indexOf(b) + 1) % 5]}_r0`);
+    const ring = [-24, 0, 24].map((d, i) => small(`core${i}`, w.ring, d, 25));
+    link(...ring, `${BRANCH_IDS[(BRANCH_IDS.indexOf(b) + 1) % 5]}_core0`);
     const arm = (key: "l" | "m" | "r", from: string, deg: number, wide: number, out: number) => {
       const a = w[key];
       const r1 = small(`${key}1`, a.road, deg, 35);

@@ -453,8 +453,10 @@ export class Combat {
     const side = this.combo % 2 ? 1 : -1;
     vm.swing(side, heavy, Math.min(0.34, 48 / (def.rpm * this.rate())));
     const near = this.targets(eye, look, 9, 1.1).find((t) => this.g.world.clear(eye, center(t.v)));
+    let wait = 0.07;
     if (near && near.t > reach * 0.7) {
-      const pull = Math.min(17, near.t * 3.4);
+      const pull = clamp(near.t * 3.6, 12, 22);
+      wait = clamp((near.t - reach * 0.7) / (pull * 0.8), wait, 0.26);
       body.v.x = look.x * pull;
       body.v.z = look.z * pull;
       if (look.y > 0.15 || !body.grounded) body.v.y = Math.max(body.v.y, look.y * pull + 2);
@@ -471,7 +473,7 @@ export class Combat {
     // The blade lands a moment after the click, when the lunge has closed the gap.
     const sprint = def.id === "twins" && body.sinceDash < 0.6 ? 2 : 1;
     const k = mul * sprint * lerp(0.35, 1, power);
-    this.g.later(0.07, () => this.cut(def, k, heavy, reach));
+    this.g.later(wait, () => this.cut(def, k, heavy, reach));
   }
 
   private cut(def: WeaponDef, mul: number, heavy: boolean, reach: number) {

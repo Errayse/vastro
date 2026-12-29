@@ -12,7 +12,7 @@ import { Ember } from "./icons";
 
 const R: Record<NodeDef["kind"], number> = { small: 2.1, notable: 3.5, keystone: 4.5, craft: 3 };
 const KIND: Record<NodeDef["kind"], string> = { small: "Узел", notable: "Большой узел", keystone: "Краеугольный камень", craft: "Ремесло героя" };
-const HALF = 95;
+const HALF = 103;
 const plural = (n: number, one: string, few: string, many: string) => {
   const d = n % 10;
   const h = n % 100;
@@ -86,7 +86,7 @@ export function Tree({ game }: { game: Game }) {
           <circle className="web-ring" r="25" />
           {BRANCH_IDS.map((b, i) => {
             const a = ((-90 + 72 * i) * Math.PI) / 180;
-            return <text key={b} className="web-name" x={Math.cos(a) * 91} y={Math.sin(a) * 91 + 1.5} fill={BRANCHES[b].color}>{BRANCHES[b].name}</text>;
+            return <text key={b} className="web-name" x={Math.cos(a) * 98} y={Math.sin(a) * 98 + 1.5} fill={BRANCHES[b].color}>{BRANCHES[b].name}</text>;
           })}
           {EDGES.map(([a, b]) => {
             const from = NODES.get(a);
