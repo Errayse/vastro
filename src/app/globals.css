@@ -163,6 +163,8 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .seat::before { content: ""; position: absolute; inset: -0.4rem; background: radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--c, transparent) 30%, transparent), transparent 70%); }
 .seat img { position: absolute; top: -0.4rem; left: 50%; translate: -50% 0; height: 10.6rem; }
 .seat div { position: relative; display: grid; } .seat div b { font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; } .seat div span { font-size: 0.86rem; color: var(--soft); }
+.kick { position: relative; padding: 0.2rem 0.6rem; font-size: 0.86rem; color: var(--soft); background: none; border: 0; text-decoration: underline; cursor: pointer; } .kick:hover, .kick:focus-visible { color: #ff8a9c; } .seat .kick { position: absolute; top: -0.3rem; right: -0.3rem; background: rgb(14 18 42 / 0.75); }
+.mates { display: grid; gap: 0.3rem; } .mates li { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; } .mates b { overflow: hidden; text-overflow: ellipsis; }
 .seat-mine { border-image-source: var(--plate-lit); }
 .seat-free { border-image-source: var(--plate-dim); align-content: center; color: #858daa; }
 .crew { display: grid; gap: 0.6rem; } .crew li { display: flex; align-items: center; gap: 0.9rem; } .crew .face { width: 2.6rem; height: 2.6rem; } .crew li span { color: var(--soft); margin-left: auto; }
