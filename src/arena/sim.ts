@@ -170,7 +170,7 @@ export class ArenaSim {
   constructor(seed: number, seats: readonly Seat[], even: boolean, private readonly emit: Emit) {
     this.map = new ArenaMap(seed);
     const n = [0, 1].map((t) => seats.filter((s) => s.team === t).length);
-    this.weak = even ? [Math.max(0, n[1] - n[0]), Math.max(0, n[0] - n[1])] : [0, 0];
+    this.weak = even ? [Math.max(0, n[1] / n[0] - 1), Math.max(0, n[0] / n[1] - 1)] : [0, 0];
     this.lamps = this.map.lamps.map((l) => ({ owner: l.home, k: l.home === 0 ? -1 : l.home === 1 ? 1 : 0, by: null }));
     for (const team of [0, 1] as const) {
       const l = this.map.lamps[team];

@@ -36,7 +36,9 @@ export class Sky {
           float y = d.y;
           vec3 col = mix(low, mid, smoothstep(0.0, 0.26, y));
           col = mix(col, top, smoothstep(0.18, 0.75, y));
-          col = mix(fogC, col, smoothstep(-0.06, 0.12, y));
+          // The same glow toward the star as in the fog, or far land would stand out against the sky behind it.
+          float fogSun = pow(max(dot(d, uSun), 0.0), 5.0);
+          col = mix(fogC * (1.0 + fogSun * 0.9) + vec3(0.16, 0.08, 0.02) * fogSun, col, smoothstep(-0.06, 0.12, y));
           vec2 sp = d.xz / (0.35 + abs(y));
           float neb = fbm(sp * 1.6 + 3.0);
           col += mid * pow(neb, 3.0) * 1.3 * smoothstep(0.0, 0.4, y);

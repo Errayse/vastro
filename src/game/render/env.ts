@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
-import { CELL, GRID, HALF, type Islet, type World } from "../world/world";
+import { CELL, type Islet, type Prop, type World } from "../world/world";
 import { staticMesh } from "./assets";
 import { shared, stylize } from "./materials";
 import { Sky } from "./sky";
@@ -24,6 +24,7 @@ export const QUALITY: Record<"low" | "medium" | "high", Quality> = {
 const QUEST_MODEL: Record<Quest, { model: string; s: number }> = {
   fireflies: { model: "mushroom", s: 0.8 }, pearls: { model: "shellbig", s: 0.55 }, valves: { model: "valve", s: 1.2 },
   forge: { model: "forge", s: 1 }, anchors: { model: "anchor", s: 0.5 }, duel: { model: "statue", s: 0.8 },
+  race: { model: "lamp", s: 0.75 }, bells: { model: "clock", s: 0.5 }, hunt: { model: "hand", s: 0.6 }, star: { model: "crystal", s: 0.5 },
 };
 const GLOW: Record<string, number> = { lamp: 1.5, tram: 1.5, crystal: 1.5, mushroom: 1.5, boiler: 1.2, clock: 1.2, forge: 1.7, mailbox: 1.3, anchor: 1.6, vent: 1.1, boat: 1, shellbig: 1 };
 
@@ -32,6 +33,16 @@ const TERRAIN_FRAG = `
     vec4 h = fract(sin(vec4(dot(i, vec2(127.1,311.7)), dot(i+vec2(1,0), vec2(127.1,311.7)), dot(i+vec2(0,1), vec2(127.1,311.7)), dot(i+vec2(1,1), vec2(127.1,311.7)))) * 43758.5453);
     return mix(mix(h.x,h.y,f.x), mix(h.z,h.w,f.x), f.y); }`;
 
+/** Squares of ground drawn as one, in grid cells, and how coarse they get with distance: every n-th point up to so many metres. */
+const CHUNK = 32;
+const DETAIL = [[1, 85], [2, 190], [4, Infinity]] as const;
+/** Side of the squares that props and trees are gathered in, and where trees turn into simple shapes. */
+const TILE = 56;
+const WOOD_NEAR = 105;
+const GRASS = 20;
+/** Squares of grass sown in one frame while running. */
+const SOW = 2;
+
 /** Everything static on an island: ground, grass, props, sky, lights. */
 export class Environment {
   readonly group = new THREE.Group();
@@ -39,7 +50,14 @@ export class Environment {
   readonly sun: THREE.DirectionalLight;
   readonly beaconBeams: THREE.Mesh[] = [];
   readonly poiMeshes = new Map<number, THREE.Mesh>();
-  private readonly grassChunks: { mesh: THREE.InstancedMesh; x: number; z: number }[] = [];
+  /** Grass grows only around the player. A square without any is null. */
+  private readonly grass = new Map<number, { mesh: THREE.InstancedMesh | null; x: number; z: number }>();
+  private blade!: { geometry: THREE.BufferGeometry; material: THREE.Material; patch: ReturnType<typeof makeNoise> };
+  private readonly ground: { mesh: THREE.Mesh; levels: (THREE.BufferGeometry | null)[]; x: number; z: number }[] = [];
+  /** Things drawn between two distances from the player. */
+  private readonly tiles: { mesh: THREE.InstancedMesh; x: number; z: number; from: number; to: number }[] = [];
+  /** Past this nothing shows through the fog. */
+  private readonly view: number;
   private readonly pads: THREE.Mesh[] = [];
   private readonly gate: THREE.Mesh;
   private readonly disposables: { dispose(): void }[] = [];
@@ -70,6 +88,7 @@ export class Environment {
     }
     this.group.add(this.sun, this.sun.target);
 
+    this.view = Math.min(620, 2.05 / b.fogDensity);
     this.buildTerrain();
     this.buildGrass();
     this.buildProps();
@@ -77,6 +96,7 @@ export class Environment {
     this.buildPois();
     this.gate = this.buildGate();
     this.motes = this.buildMotes();
+    this.reveal(world.spawn.x, world.spawn.z, Infinity);
     scene.add(this.group);
   }
 
@@ -85,33 +105,93 @@ export class Environment {
     return d;
   }
 
+  /** One set of points for the whole island; near and far squares pick more or fewer of them. */
   private buildTerrain() {
     const w = this.world;
-    const pos = new Float32Array(GRID * GRID * 3);
-    for (let j = 0; j < GRID; j++) {
-      for (let i = 0; i < GRID; i++) {
-        const k = (j * GRID + i) * 3;
-        pos[k] = i * CELL - HALF;
-        pos[k + 1] = w.heights[j * GRID + i];
-        pos[k + 2] = j * CELL - HALF;
+    const { grid, half, heights } = w;
+    // Every border of a square exists twice: the second row hangs lower and closes the cracks between coarse and fine neighbours.
+    const lines = Math.floor((grid - 1) / CHUNK) + 1;
+    const across = grid * grid;
+    const total = across + lines * grid * 2;
+    const pos = new Float32Array(total * 3);
+    const normal = new Float32Array(total * 3);
+    const trail = new Float32Array(total);
+    const put = (k: number, i: number, j: number, drop: number) => {
+      const at = j * grid + i;
+      pos[k * 3] = i * CELL - half;
+      pos[k * 3 + 1] = heights[at] - drop;
+      pos[k * 3 + 2] = j * CELL - half;
+      const nx = heights[i > 0 ? at - 1 : at] - heights[i < grid - 1 ? at + 1 : at];
+      const nz = heights[j > 0 ? at - grid : at] - heights[j < grid - 1 ? at + grid : at];
+      const l = Math.sqrt(nx * nx + nz * nz + 4 * CELL * CELL);
+      normal[k * 3] = nx / l;
+      normal[k * 3 + 1] = (2 * CELL) / l;
+      normal[k * 3 + 2] = nz / l;
+      trail[k] = w.trail[at];
+    };
+    for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) put(j * grid + i, i, j, 0);
+    const low = (i: number, j: number, row: boolean) => across + (row ? (j / CHUNK) * grid + i : lines * grid + (i / CHUNK) * grid + j);
+    for (let n = 0; n < lines; n++) {
+      for (let i = 0; i < grid; i++) {
+        put(low(i, n * CHUNK, true), i, n * CHUNK, 5);
+        put(low(n * CHUNK, i, false), n * CHUNK, i, 5);
       }
     }
-    const g = this.track(new THREE.BufferGeometry());
-    g.setAttribute("aTrail", new THREE.BufferAttribute(w.trail, 1));
-    const idx: number[] = [];
-    for (let j = 0; j < GRID - 1; j++) {
-      for (let i = 0; i < GRID - 1; i++) {
-        const a = j * GRID + i;
-        if (Math.max(w.heights[a], w.heights[a + 1], w.heights[a + GRID], w.heights[a + GRID + 1]) < -60) continue;
-        idx.push(a, a + GRID, a + 1, a + 1, a + GRID, a + GRID + 1);
+    const points = { position: new THREE.BufferAttribute(pos, 3), normal: new THREE.BufferAttribute(normal, 3), aTrail: new THREE.BufferAttribute(trail, 1) };
+    const mat = this.groundMaterial();
+    for (let cj = 0; cj < grid - 1; cj += CHUNK) {
+      for (let ci = 0; ci < grid - 1; ci += CHUNK) {
+        const ei = Math.min(grid - 1, ci + CHUNK);
+        const ej = Math.min(grid - 1, cj + CHUNK);
+        let bottom = Infinity;
+        let top = -Infinity;
+        for (let j = cj; j <= ej; j++) {
+          for (let i = ci; i <= ei; i++) {
+            const h = heights[j * grid + i];
+            if (h < bottom) bottom = h;
+            if (h > top) top = h;
+          }
+        }
+        if (top < -60) continue;
+        const middle = new THREE.Vector3(((ci + ei) / 2) * CELL - half, (bottom + top) / 2, ((cj + ej) / 2) * CELL - half);
+        const ball = new THREE.Sphere(middle, Math.hypot((CHUNK * CELL) / Math.SQRT2, (top - bottom) / 2 + 5));
+        const levels = DETAIL.map(([step]) => {
+          const idx: number[] = [];
+          for (let j = cj; j < ej; j += step) {
+            for (let i = ci; i < ei; i += step) {
+              const i1 = Math.min(ei, i + step);
+              const j1 = Math.min(ej, j + step);
+              const q = [j * grid + i, j1 * grid + i, j * grid + i1, j1 * grid + i1];
+              if (Math.max(heights[q[0]], heights[q[1]], heights[q[2]], heights[q[3]]) < -60) continue;
+              idx.push(q[0], q[1], q[2], q[2], q[1], q[3]);
+            }
+          }
+          const hem = (a: number, b: number, c: number, d: number) => {
+            if (Math.max(heights[a], heights[b]) > -60) idx.push(a, b, c, b, d, c, a, c, b, b, c, d);
+          };
+          for (const j of [cj, ej]) if (j % CHUNK === 0) for (let i = ci; i < ei; i += step) {
+            const i1 = Math.min(ei, i + step);
+            hem(j * grid + i, j * grid + i1, low(i, j, true), low(i1, j, true));
+          }
+          for (const i of [ci, ei]) if (i % CHUNK === 0) for (let j = cj; j < ej; j += step) {
+            const j1 = Math.min(ej, j + step);
+            hem(j * grid + i, j1 * grid + i, low(i, j, false), low(i, j1, false));
+          }
+          if (!idx.length) return null;
+          const g = this.track(new THREE.BufferGeometry());
+          for (const [k, v] of Object.entries(points)) g.setAttribute(k, v);
+          g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+          g.boundingSphere = ball;
+          return g;
+        });
+        const first = levels.find((g) => g);
+        if (!first) continue;
+        const mesh = new THREE.Mesh(first, mat);
+        mesh.receiveShadow = true;
+        this.ground.push({ mesh, levels, x: middle.x, z: middle.z });
+        this.group.add(mesh);
       }
     }
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, this.groundMaterial());
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
   }
 
   private groundMaterial() {
@@ -225,41 +305,74 @@ export class Environment {
           }`);
     };
 
-    const size = 20;
-    const n = Math.ceil((HALF * 2) / size);
-    const M = new THREE.Matrix4();
-    const Q = new THREE.Quaternion();
-    const Y = new THREE.Vector3(0, 1, 0);
-    const P = new THREE.Vector3();
-    const S = new THREE.Vector3();
-    const r = makeRng(w.seed ^ 99);
-    const noise = makeNoise(w.seed ^ 5);
+    this.blade = { geometry: blade, material: m, patch: makeNoise(w.seed ^ 5) };
+  }
+
+  /** One square of grass, the same every time somebody comes back to it. */
+  private sow(cx: number, cz: number): THREE.InstancedMesh | null {
+    const w = this.world;
     const per = Math.round(1500 * this.q.grass);
-    for (let cz = 0; cz < n; cz++) {
-      for (let cx = 0; cx < n; cx++) {
-        const mats: THREE.Matrix4[] = [];
-        for (let i = 0; i < per; i++) {
-          const x = -HALF + (cx + r()) * size;
-          const z = -HALF + (cz + r()) * size;
-          const h = w.height(x, z);
-          if (h < -3) continue;
-          const nn = w.normal(x, z);
-          if (nn.y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + HALF) / CELL) * GRID + Math.round((x + HALF) / CELL)] > 0.5) continue;
-          const patch = noise.fbm(x * 0.05, z * 0.05, 2);
-          if (patch < -0.16 && r() < 0.75) continue;
-          const s = range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8);
-          Q.setFromAxisAngle(Y, r() * TAU);
-          mats.push(M.clone().compose(P.set(x, h - 0.04, z), Q, S.set(1.15, s, 1.15)));
-        }
-        if (!mats.length) continue;
-        const mesh = new THREE.InstancedMesh(blade, m, mats.length);
-        mats.forEach((mm, i) => mesh.setMatrixAt(i, mm));
-        mesh.receiveShadow = this.q.shadow > 0;
-        mesh.computeBoundingSphere();
-        this.track(mesh);
-        this.grassChunks.push({ mesh, x: -HALF + (cx + 0.5) * size, z: -HALF + (cz + 0.5) * size });
-        this.group.add(mesh);
+    const r = makeRng(w.seed ^ 99 ^ Math.imul(cx + 512, 73856093) ^ Math.imul(cz + 512, 19349663));
+    const at: number[] = [];
+    for (let i = 0; i < per; i++) {
+      const x = (cx + r()) * GRASS;
+      const z = (cz + r()) * GRASS;
+      const h = w.height(x, z);
+      if (h < -3 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
+      if (w.normal(x, z).y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)] > 0.5) continue;
+      const patch = this.blade.patch.fbm(x * 0.05, z * 0.05, 2);
+      if (patch < -0.16 && r() < 0.75) continue;
+      at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
+    }
+    if (!at.length) return null;
+    const mesh = new THREE.InstancedMesh(this.blade.geometry, this.blade.material, at.length / 5);
+    const M = new THREE.Matrix4();
+    for (let i = 0; i < at.length; i += 5) {
+      const c = Math.cos(at[i + 4]) * 1.15;
+      const s = Math.sin(at[i + 4]) * 1.15;
+      mesh.setMatrixAt(i / 5, M.set(c, 0, s, at[i], 0, at[i + 3], 0, at[i + 1], -s, 0, c, at[i + 2], 0, 0, 0, 1));
+    }
+    mesh.receiveShadow = this.q.shadow > 0;
+    mesh.computeBoundingSphere();
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  /** Shows what can be seen from a point: fine ground, trees and grass near, simple ones far away. */
+  private reveal(x: number, z: number, sow: number) {
+    for (const g of this.ground) {
+      const d = Math.hypot(g.x - x, g.z - z) - (CHUNK * CELL) / 2;
+      g.mesh.visible = d < this.view;
+      if (!g.mesh.visible) continue;
+      const geometry = g.levels[DETAIL.findIndex(([, to]) => d < to)];
+      if (geometry) g.mesh.geometry = geometry;
+      else g.mesh.visible = false;
+    }
+    for (const t of this.tiles) {
+      const d = Math.hypot(t.x - x, t.z - z);
+      t.mesh.visible = d >= t.from && d < t.to;
+    }
+    const reach = this.q.grassDist + GRASS * 0.7;
+    const n = Math.ceil(reach / GRASS);
+    const cx = Math.floor(x / GRASS);
+    const cz = Math.floor(z / GRASS);
+    const fresh: { i: number; j: number; d: number }[] = [];
+    for (let i = cx - n; i <= cx + n; i++) {
+      for (let j = cz - n; j <= cz + n; j++) {
+        const d = Math.hypot((i + 0.5) * GRASS - x, (j + 0.5) * GRASS - z);
+        if (d < reach && !this.grass.has(i * 1024 + j)) fresh.push({ i, j, d });
       }
+    }
+    for (const { i, j } of fresh.sort((a, b) => a.d - b.d).slice(0, sow)) this.grass.set(i * 1024 + j, { mesh: this.sow(i, j), x: (i + 0.5) * GRASS, z: (j + 0.5) * GRASS });
+    for (const [key, g] of this.grass) {
+      const d = Math.hypot(g.x - x, g.z - z);
+      if (g.mesh) g.mesh.visible = d < reach;
+      if (d < reach + GRASS * 2) continue;
+      if (g.mesh) {
+        this.group.remove(g.mesh);
+        g.mesh.dispose();
+      }
+      this.grass.delete(key);
     }
   }
 
@@ -271,13 +384,16 @@ export class Environment {
   }
 
   private buildProps() {
-    // Trees go in tiles: a wood behind the player's back must cost nothing.
-    const groups = new Map<string, typeof this.world.props>();
+    // Everything goes in tiles: what lies behind the player or in the fog must cost nothing.
+    const groups = new Map<string, Prop[]>();
+    const wood = (p: Prop) => p.model.startsWith("tree") || p.model === "mushroom";
     for (const p of [...this.world.props, ...this.world.vents.map((v) => ({ model: "vent", x: v.x, y: v.y, z: v.z, yaw: v.shift, s: 1.35 }))]) {
-      const key = p.model.startsWith("tree") || p.model === "mushroom" ? `${p.model}/${Math.floor(p.x / 56)}/${Math.floor(p.z / 56)}` : p.model;
-      const list = groups.get(key);
-      if (list) list.push(p);
-      else groups.set(key, [p]);
+      const tile = `/${Math.floor(p.x / TILE)}/${Math.floor(p.z / TILE)}`;
+      for (const key of p.model.startsWith("tree") ? [p.model + tile, `far:${p.model}${tile}`] : [p.model + tile]) {
+        const list = groups.get(key);
+        if (list) list.push(p);
+        else groups.set(key, [p]);
+      }
     }
     const looks = new Map<string, { geometry: THREE.BufferGeometry; material: THREE.Material }>();
     const M = new THREE.Matrix4();
@@ -285,10 +401,11 @@ export class Environment {
     const E = new THREE.Euler();
     for (const [key, list] of groups) {
       const name = key.split("/")[0];
+      const far = name.startsWith("far:");
       let look = looks.get(name);
       if (!look) {
-        const { geometry, map } = staticMesh(name);
-        look = { geometry: this.track(geometry), material: this.propMaterial(name, map) };
+        const { geometry, map } = staticMesh(far ? name.slice(4) : name);
+        look = far ? this.distant(name.slice(4), geometry, map) : { geometry: this.track(geometry), material: this.propMaterial(name, map) };
         looks.set(name, look);
       }
       const mesh = this.track(new THREE.InstancedMesh(look.geometry, look.material, list.length));
@@ -296,10 +413,53 @@ export class Environment {
         Q.setFromEuler(E.set(0, p.yaw, 0));
         mesh.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q, new THREE.Vector3(p.s, p.s, p.s)));
       });
-      mesh.castShadow = mesh.receiveShadow = this.q.shadow > 0;
+      mesh.castShadow = mesh.receiveShadow = this.q.shadow > 0 && !far;
       mesh.computeBoundingSphere();
       this.group.add(mesh);
+      const near = !far && wood(list[0]) ? WOOD_NEAR : this.view;
+      this.tiles.push({ mesh, x: (Math.floor(list[0].x / TILE) + 0.5) * TILE, z: (Math.floor(list[0].z / TILE) + 0.5) * TILE, from: far ? WOOD_NEAR : 0, to: near });
     }
+  }
+
+  /** A tree as it looks through the haze: the same one, with all points within half a step melted into one. */
+  private distant(name: string, full: THREE.BufferGeometry, map: THREE.Texture | null) {
+    full.computeBoundingBox();
+    const step = (full.boundingBox?.max.y ?? 6) / 13;
+    const pos = full.getAttribute("position");
+    const normal = full.getAttribute("normal");
+    const uv = full.getAttribute("uv") as THREE.BufferAttribute | undefined;
+    const cells = new Map<string, number>();
+    const sums: number[][] = [];
+    const cellOf = Array.from({ length: pos.count }, (_, i) => {
+      const p = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+      const key = p.map((v) => Math.round(v / step)).join();
+      let n = cells.get(key);
+      if (n === undefined) {
+        n = sums.length;
+        cells.set(key, n);
+        sums.push([0, 0, 0, 0, 0, 0, 0, uv?.getX(i) ?? 0, uv?.getY(i) ?? 0]);
+      }
+      const o = sums[n];
+      [...p, normal.getX(i), normal.getY(i), normal.getZ(i), 1].forEach((v, q) => { o[q] += v; });
+      return n;
+    });
+    const idx: number[] = [];
+    const seen = new Set<string>();
+    const count = full.index?.count ?? pos.count;
+    for (let i = 0; i < count; i += 3) {
+      const t = [0, 1, 2].map((q) => cellOf[full.index?.getX(i + q) ?? i + q]);
+      const key = [...t].sort((x, y) => x - y).join();
+      if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2] || seen.has(key)) continue;
+      seen.add(key);
+      idx.push(...t);
+    }
+    const geometry = this.track(new THREE.BufferGeometry());
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(sums.flatMap((o) => [o[0] / o[6], o[1] / o[6], o[2] / o[6]]), 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(sums.flatMap((o) => new THREE.Vector3(o[3], o[4], o[5]).normalize().toArray()), 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(sums.flatMap((o) => [o[7], o[8]]), 2));
+    geometry.setIndex(idx);
+    full.dispose();
+    return { geometry, material: this.propMaterial(name, map) };
   }
 
   private isletGeometry(o: Islet) {
@@ -476,8 +636,7 @@ export class Environment {
   update(cam: THREE.Vector3, feet: THREE.Vector3, dt: number) {
     this.sky.update(cam, dt);
     shared.uViewer.value.copy(feet);
-    const d = this.q.grassDist + 14;
-    for (const c of this.grassChunks) c.mesh.visible = Math.abs(c.x - cam.x) < d && Math.abs(c.z - cam.z) < d;
+    this.reveal(cam.x, cam.z, SOW);
     // Snap the shadow camera to texels so shadow edges do not crawl.
     const snap = 92 / Math.max(this.q.shadow, 1);
     const sx = Math.round(feet.x / snap) * snap;
@@ -492,6 +651,7 @@ export class Environment {
 
   dispose(scene: THREE.Scene) {
     scene.remove(this.group);
+    for (const g of this.grass.values()) g.mesh?.dispose();
     this.sky.dispose();
     this.sun.dispose();
     for (const d of this.disposables) d.dispose();

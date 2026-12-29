@@ -1,6 +1,6 @@
 import type { V3 } from "../core/util";
 import { QUESTS } from "../data/story";
-import { GRID } from "./lands";
+import { MAX_GRID } from "./lands";
 import type { World } from "./world";
 
 /** Everything the generator made, for a player whose machine built something else from the same seed. */
@@ -9,8 +9,10 @@ export type Dump = Pick<World, "heights" | "trail" | "colliders" | "props" | "is
 const KEYS = ["colliders", "props", "islets", "pads", "pois", "vents", "clearings", "tideY", "spawn", "arena", "tramYaw"] as const;
 /** Characters per message: the relay takes no more than 64 KB at once. */
 const PART = 24_000;
-export const MAX_PARTS = 40;
+export const MAX_PARTS = 120;
 const FINE = 256;
+/** Heights: up to 256 m either way, the tallest peaks pass 160. */
+const TALL = 128;
 
 const pack = (list: ArrayLike<number>, k: number) => {
   let s = "";
@@ -23,13 +25,15 @@ const pack = (list: ArrayLike<number>, k: number) => {
 function unpack(v: unknown, k: number): Float32Array | null {
   if (typeof v !== "string") return null;
   const s = atob(v);
-  if (s.length !== GRID * GRID * 2) return null;
-  return Float32Array.from({ length: GRID * GRID }, (_, i) => (s.charCodeAt(i * 2) + s.charCodeAt(i * 2 + 1) * 256 - 32768) / k);
+  const n = s.length / 2;
+  const side = Math.sqrt(n);
+  if (!Number.isInteger(side) || side < 9 || side > MAX_GRID) return null;
+  return Float32Array.from({ length: n }, (_, i) => (s.charCodeAt(i * 2) + s.charCodeAt(i * 2 + 1) * 256 - 32768) / k);
 }
 
 export function dumpWorld(w: World): string[] {
   const rest = Object.fromEntries(KEYS.map((k) => [k, w[k]]));
-  const raw = JSON.stringify({ ...rest, h: pack(w.heights, FINE), t: pack(w.trail, FINE) });
+  const raw = JSON.stringify({ ...rest, h: pack(w.heights, TALL), t: pack(w.trail, FINE) });
   return Array.from({ length: Math.ceil(raw.length / PART) }, (_, i) => raw.slice(i * PART, (i + 1) * PART));
 }
 
@@ -44,18 +48,18 @@ export function readDump(raw: string, models: readonly string[]): Dump | null {
     const has = (x: unknown, keys: readonly string[]) => typeof x === "object" && x !== null && keys.every((k) => num((x as Fields)[k]));
     const list = (x: unknown, max: number, ok: (o: Fields) => boolean) => Array.isArray(x) && x.length <= max && x.every((o) => typeof o === "object" && o !== null && ok(o as Fields));
     const spot = (x: unknown): x is V3 => has(x, ["x", "y", "z"]);
-    const fine = list(v.colliders, 3000, (c) => has(c, ["x", "z", "y0", "y1"]) && (c.t === "c" ? has(c, ["r"]) && (c.r as number) <= 60 : c.t === "b" && has(c, ["hx", "hz", "c", "s"]) && Math.hypot(c.hx as number, c.hz as number) <= 60))
-      && list(v.props, 1500, (p) => spot(p) && has(p, ["yaw", "s"]) && models.includes(p.model as string))
-      && list(v.islets, 60, (o) => spot(o) && has(o, ["r", "seed"]))
-      && list(v.pads, 60, (o) => spot(o) && has(o, ["vx", "vy", "vz"]))
-      && list(v.vents, 60, (o) => spot(o) && has(o, ["shift"]))
-      && list(v.clearings, 300, (o) => has(o, ["x", "z", "r"])) && (v.clearings as unknown[]).length >= 5
-      && list(v.pois, 80, (p) => spot(p) && has(p, ["id", "yaw"]) && POIS.includes(p.kind as string) && (p.quest === undefined || (QUESTS as readonly unknown[]).includes(p.quest)))
+    const fine = list(v.colliders, 12_000, (c) => has(c, ["x", "z", "y0", "y1"]) && (c.t === "c" ? has(c, ["r"]) && (c.r as number) <= 60 : c.t === "b" && has(c, ["hx", "hz", "c", "s"]) && Math.hypot(c.hx as number, c.hz as number) <= 60))
+      && list(v.props, 9000, (p) => spot(p) && has(p, ["yaw", "s"]) && models.includes(p.model as string))
+      && list(v.islets, 200, (o) => spot(o) && has(o, ["r", "seed"]))
+      && list(v.pads, 200, (o) => spot(o) && has(o, ["vx", "vy", "vz"]))
+      && list(v.vents, 200, (o) => spot(o) && has(o, ["shift"]))
+      && list(v.clearings, 900, (o) => has(o, ["x", "z", "r"])) && (v.clearings as unknown[]).length >= 5
+      && list(v.pois, 200, (p) => spot(p) && has(p, ["id", "yaw"]) && POIS.includes(p.kind as string) && (p.quest === undefined || (QUESTS as readonly unknown[]).includes(p.quest)))
       && (v.pois as Fields[]).every((p, i) => p.id === i)
       && num(v.tideY) && num(v.tramYaw) && spot(v.spawn) && spot(v.arena);
-    const heights = unpack(v.h, FINE);
+    const heights = unpack(v.h, TALL);
     const trail = unpack(v.t, FINE);
-    if (!fine || !heights || !trail) return null;
+    if (!fine || !heights || !trail || heights.length !== trail.length) return null;
     return { ...(Object.fromEntries(KEYS.map((k) => [k, v[k]])) as unknown as Omit<Dump, "heights" | "trail">), heights, trail };
   } catch {
     return null;

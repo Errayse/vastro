@@ -50,7 +50,8 @@ export interface Snapshot {
   enemies: EnemySnap[];
 }
 
-export type Phase = "beacons" | "gate" | "boss" | "depart";
+/** `camp` is the rest between islands: no foes, no clock. */
+export type Phase = "camp" | "beacons" | "gate" | "boss" | "depart";
 
 export interface LobbyPlayer {
   slot: number;
@@ -60,6 +61,8 @@ export interface LobbyPlayer {
   weapons: [WeaponId, WeaponId];
   /** Missing from players on a version without classes. */
   cls?: ClassId;
+  /** Place in `SKINS`. */
+  skin?: number;
 }
 export interface HudState {
   k: "hud";
@@ -80,7 +83,7 @@ export interface HudState {
 }
 export interface QuestState {
   q: Quest;
-  /** The place on the island where it was taken. */
+  /** The place on the island where it was taken; `STAR_ID` for a fallen star, which has none. */
   id: number;
   n: number;
   max: number;
@@ -89,6 +92,7 @@ export interface QuestState {
   /** Things to reach: position and progress from 0 to 1. */
   pts: [x: number, y: number, z: number, done: number][];
 }
+export const STAR_ID = 1_000_000;
 export interface RunResult {
   win: boolean;
   time: number;
@@ -103,12 +107,12 @@ export interface RunResult {
 export type ProjKind = "orb" | "spit" | "queen" | "eclipse" | "spark" | "rock" | "blade";
 export type ZoneKind = "fire" | "shock" | "void";
 /** Short events that only need a sound and a puff on every screen. */
-export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow";
+export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow" | "bell" | "wrong" | "lantern" | "track";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
   | { k: "lobby"; players: LobbyPlayer[]; difficulty: number; inRun: boolean; code: string }
-  | { k: "stage"; seed: number; stage: number; difficulty: number; level: number; isle: Level; sum: number }
+  | { k: "stage"; seed: number; stage: number; difficulty: number; level: number; isle: Level; sum: number; camp: boolean }
   /** The whole island in parts, for a player who built a different one. */
   | { k: "chart"; i: number; n: number; sum: number; part: string }
   | HudState
@@ -156,7 +160,7 @@ export type PlayerFx =
 export type HitTuple = [id: number, dmg: number, crit: 0 | 1, element: number];
 
 export type ClientMsg =
-  | { k: "hello"; name: string; color: number; level: number; weapons: [WeaponId, WeaponId]; cls?: ClassId }
+  | { k: "hello"; name: string; color: number; level: number; weapons: [WeaponId, WeaponId]; cls?: ClassId; skin?: number }
   | { k: "hit"; list: HitTuple[] }
   | { k: "boom"; p: V3; r: number; dmg: number; el: Element; kb: number; fx: boolean; rx: number }
   | { k: "cast"; s: SpellId; p: V3; d: V3; pow: number; r: number; rx: number }

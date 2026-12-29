@@ -1,6 +1,7 @@
 import type { AudioSys } from "./audio/audio";
 import { CLASSES, type ClassId } from "./data/classes";
 import type { Profile } from "./data/meta";
+import type { Talk } from "./data/talks";
 import { LETTERS, SCENES, type Letter, type Moment, type Quest, type Scene, type Speaker } from "./data/story";
 
 export const SPEAKERS: Record<Speaker, string> = {
@@ -11,6 +12,7 @@ export const SPEAKERS: Record<Speaker, string> = {
 const MINOR: readonly Moment[] = ["lowHp", "mateDown", "beacon", "power", "calm"];
 /** Talk that breaks off when something happens. */
 const SMALL_TALK: readonly Moment[] = ["run", "arrive", "calm", "ack", "pick", "questDone", "questFail"];
+const isSmall = (on: Turn["on"]) => on !== "talk" && SMALL_TALK.includes(on);
 export const LETTER_PRIZE = 300;
 /** Seconds between two answers of one exchange, and after its end. */
 const BREATH = 0.12;
@@ -26,12 +28,14 @@ export interface Spoken extends Said {
   prev: Said | null;
 }
 interface Turn extends Said {
-  on: Moment;
+  on: Moment | "talk";
   /** The exchange it opens; marked as heard when it starts. */
   opens?: string;
   /** Letters are on paper already, so they need no subtitles. */
   letter?: boolean;
   last: boolean;
+  /** Called when the exchange was heard to its end. */
+  then?: () => void;
 }
 
 /** The scenes that suit the moment, those for the hero's own class or pair before the common ones. */
@@ -78,7 +82,7 @@ export class Narrator {
     if (!scene) return;
     this.said.add(scene.id);
     // Whoever is speaking finishes the sentence, and the small talk after it is dropped.
-    if (!SMALL_TALK.includes(on) || on === "pick") this.queue = this.queue.filter((t) => !SMALL_TALK.includes(t.on));
+    if (!SMALL_TALK.includes(on) || on === "pick") this.queue = this.queue.filter((t) => !isSmall(t.on));
     scene.lines.forEach(([who, text], i) => {
       this.queue.push({ id: `${scene.id}_${i}`, who, text, on, opens: i ? undefined : scene.id, last: i === scene.lines.length - 1 });
     });
@@ -99,6 +103,19 @@ export class Narrator {
     if (found) this.say("letter");
     this.queue.push({ id: l.id, who: "horn", text: l.text, on: "letter", letter: true, last: true });
     if (!this.now) void this.next();
+  }
+
+  /** A conversation by the fire takes the place of whatever is being said. Nobody has to stand still for it. */
+  tell(t: Talk, then: () => void) {
+    this.stop();
+    t.lines.forEach(([who, text], i) => {
+      const last = i === t.lines.length - 1;
+      this.queue.push({ id: `${t.id}_${i}`, who: who === "me" ? this.crew()[0] : who, text, on: "talk", opens: i ? undefined : t.id, last, then: last ? then : undefined });
+    });
+    void this.next();
+  }
+  get telling() {
+    return this.now?.on === "talk";
   }
 
   stop() {
@@ -126,7 +143,7 @@ export class Narrator {
     if (!line.letter) this.show({ id: line.id, who: line.who, text: line.text, prev: line.opens ? null : this.before });
     this.before = line;
     const p = this.profile();
-    if (line.opens && !p.heard.includes(line.opens)) {
+    if (line.opens && line.on !== "talk" && !p.heard.includes(line.opens)) {
       p.heard.push(line.opens);
       this.save();
     }
@@ -134,6 +151,7 @@ export class Narrator {
     setTimeout(() => {
       if (turn !== this.turn) return;
       if (line.last) this.show(null);
+      line.then?.();
       setTimeout(() => turn === this.turn && void this.next(), (line.last ? PAUSE : BREATH) * 1000);
     }, wait * 1000);
   }

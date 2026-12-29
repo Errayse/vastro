@@ -1,9 +1,10 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
-import { AFFIXES, ENEMIES, FROZEN_DOLL, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
+import { AFFIXES, ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
 import { planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
 import { REACTIONS, SPELLS, type ReactionId } from "../data/spells";
 import { ELEMENTS, type Element, type WeaponId } from "../data/weapons";
+import { campWorld } from "../world/camp";
 import { ABYSS_Y, World, type Poi } from "../world/world";
 import { dumpWorld } from "../world/dump";
 import { Flow } from "../world/flow";
@@ -57,7 +58,8 @@ export interface Enemy extends V3 {
   sub: number;
   a: number;
   goal: V3;
-  nest: boolean;
+  /** The nest it guards, or -1. */
+  nest: number;
   dead: boolean;
   affix: Affix | null;
   /** The veil of an elite still holds. */
@@ -99,6 +101,9 @@ export const xpNeed = (level: number) => Math.round(55 * 1.19 ** (level - 1) + 2
 
 const STEP = 1 / 30;
 const ENEMY_CAP = 58;
+/** Metres from everybody at which an enemy is given up, and the reach of the search for a way to a player. */
+const LEFT = 125;
+const CHASE = 260;
 /** Fastest a leap can carry an enemy, m/s. */
 const LEAP_SPEED = 45;
 
@@ -111,12 +116,15 @@ export class HostSim {
   phase: Phase = "beacons";
   stage = 0;
   time = 0;
+  /** Seconds spent in camps: they neither count nor make the night harder. */
+  private rest = 0;
   level = 1;
   xp = 0;
   beacons = [0, 0, 0];
   active = -1;
   ended = false;
   private seed = 1;
+  private camps = false;
   rng: Rng = Math.random;
   private nextId = 1;
   private credits = 0;
@@ -134,8 +142,12 @@ export class HostSim {
   private wipeT = 0;
   private endT = -1;
   private dnQueue = new Map<number, [number, number, number, number][]>();
-  private nestId = -1;
-  private nestAwake = false;
+  private readonly nests = new Set<number>();
+  /** How hard the last seconds were for the crew, 0 to 1, and the breath of the night: it presses until they have had enough, holds, then leaves them alone. */
+  private stress = 0;
+  private breath: "build" | "peak" | "rest" = "build";
+  private breathT = 0;
+  private farT = 0;
   /** Walking distances to every player, made anew as they move. */
   private readonly flows = new Map<number, { at: number; t: number; flow: Flow }>();
 
@@ -159,19 +171,42 @@ export class HostSim {
     this.emit({ k: "leave", slot });
   }
 
-  start(seed: number) {
+  /** With `camps` the crew rests in a camp before every island. */
+  start(seed: number, camps = false) {
     this.seed = seed;
     this.rng = makeRng(seed ^ 0x5bd1e995);
-    this.loadStage(0);
+    this.camps = camps;
+    this.next(0);
+  }
+
+  private next(stage: number) {
+    if (this.camps) this.loadCamp(stage);
+    else this.loadStage(stage);
   }
 
   private stageMsg(): HostMsg {
-    return { k: "stage", seed: this.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum };
+    return { k: "stage", seed: this.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum, camp: this.world.camp !== null };
   }
 
   loadStage(stage: number, level: Level = planRun(this.seed)[stage]) {
+    this.enter(stage, new World(this.seed, stage, level), "beacons");
+  }
+
+  /** The camp before an island: its range is set up, and nothing else stirs. */
+  loadCamp(stage: number) {
+    const world = campWorld(stage);
+    this.enter(stage, world, "camp");
+    for (const t of world.camp?.targets ?? []) {
+      const e = this.spawn("dummy", t.x, t.z, false);
+      e.yaw = t.yaw;
+      e.goal = { x: t.x, y: t.swing, z: t.z };
+      e.phase = 0;
+    }
+  }
+
+  private enter(stage: number, world: World, phase: Phase) {
     this.stage = stage;
-    this.world = new World(this.seed, stage, level);
+    this.world = world;
     this.flows.clear();
     this.quests += this.island?.done ?? 0;
     this.island = new Island(this, stage);
@@ -184,21 +219,30 @@ export class HostSim {
     this.active = -1;
     this.lit = 0;
     this.boss = null;
-    this.phase = "beacons";
+    this.phase = phase;
     this.credits = 0;
     this.spawnT = 6;
-    this.nestAwake = false;
-    this.nestId = this.world.pois.find((p) => p.kind === "nest")?.id ?? -1;
+    this.nests.clear();
+    this.stress = this.breathT = 0;
+    this.breath = "build";
     for (const p of this.players.values()) p.seen = false;
     this.emit(this.stageMsg());
-    this.emit({ k: "phase", phase: "beacons" });
+    this.emit({ k: "phase", phase });
   }
 
   get diff() {
     return DIFFICULTIES[this.difficulty] ?? DIFFICULTIES[0];
   }
+  /** Time of the run without the camps. */
+  get age() {
+    return this.time - this.rest;
+  }
   get threat() {
-    return 1 + this.stage * 1.15 + (this.time / 60) * 0.13 + this.lit * 0.16;
+    return 1 + this.stage * 1.15 + this.minutes * 0.13 + this.lit * 0.16;
+  }
+  /** Minutes by the clock the night grows stronger by. Wide islands take longer, so it runs slower than the real one. */
+  private get minutes() {
+    return (this.age / 60) * 0.7;
   }
   alive() {
     return [...this.players.values()].filter((p) => p.seen && !(p.s.flags & (PF.down | PF.dead)));
@@ -207,6 +251,8 @@ export class HostSim {
   setState(slot: number, s: PlayerState) {
     const p = this.players.get(slot);
     if (!p) return;
+    const fell = s.flags & PF.down && !(p.s.flags & PF.down);
+    if (p.seen) this.stress = clamp01(this.stress + Math.max(0, p.s.hp - s.hp) * 1.1 + (fell ? 0.6 : 0));
     p.s = s;
     p.seen = true;
   }
@@ -240,7 +286,7 @@ export class HostSim {
         this.emit({ k: "revive", slot: m.slot, by: slot });
         break;
       case "ready":
-        if (this.phase === "depart") this.ready.add(slot);
+        if (this.phase === "depart" || this.phase === "camp") this.ready.add(slot);
         break;
       case "chart":
         dumpWorld(this.world).forEach((part, i, all) => this.emit({ k: "chart", i, n: all.length, sum: this.world.sum, part }, slot));
@@ -281,7 +327,7 @@ export class HostSim {
         this.emit({ k: "used", id, by: p.slot });
         break;
       case "nest":
-        if (!this.nestAwake || [...this.enemies.values()].some((e) => e.nest)) return;
+        if (!this.nests.has(id) || [...this.enemies.values()].some((e) => e.nest === id)) return;
         this.used.add(id);
         this.emit({ k: "used", id, by: p.slot });
         break;
@@ -290,7 +336,7 @@ export class HostSim {
         this.startBoss();
         break;
       case "tram":
-        if (this.phase === "depart") this.ready.add(p.slot);
+        if (this.phase === "depart" || this.phase === "camp") this.ready.add(p.slot);
         break;
       default:
         assertNever(poi.kind);
@@ -309,7 +355,7 @@ export class HostSim {
     const n = this.players.size;
     const a = this.world.arena;
     const b = this.spawn(type, a.x, a.z, false);
-    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.55 * (n - 1)) * (1 + (this.time / 60) * 0.018);
+    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.55 * (n - 1)) * (1 + this.minutes * 0.018);
     b.state = ES.spawn;
     b.t = 3.2;
     b.y = a.y + (b.def.flying ? 11 : 0);
@@ -320,13 +366,13 @@ export class HostSim {
   spawn(type: EnemyId, x: number, z: number, elite: boolean): Enemy {
     const def = ENEMIES[type];
     const n = this.players.size;
-    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + (this.time / 60) * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1);
+    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + this.minutes * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1);
     const ground = this.world.height(x, z);
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
       elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
-      phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: false, dead: false,
+      phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: -1, dead: false,
       affix: null, veil: false, thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25, mark: { x, z, t: this.time + 1 }, slip: 0,
     };
     if (elite && !def.boss) {
@@ -339,7 +385,7 @@ export class HostSim {
   }
 
   dmgOut(e: Enemy) {
-    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + (this.time / 60) * 0.013) * (e.elite ? 1.35 : 1));
+    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + this.minutes * 0.013) * (e.elite ? 1.35 : 1));
   }
 
   // ---------------------------------------------------------------- damage
@@ -348,14 +394,15 @@ export class HostSim {
     if (e.dead || (e.state === ES.spawn && e.def.boss)) return;
     // Hits found by a client already account for the veil: it saw the same one.
     if (!silent) dmg *= (e.veil || e.thread > 0 ? WARD : 1) * (e.type === "doll" && e.state === ES.idle ? FROZEN_DOLL : 1);
-    if (e.shock > 0) dmg *= 1.15;
-    if (e.frozen > 0) dmg *= 1.2;
+    if (e.shock > 0) dmg *= SHOCKED;
+    if (e.frozen > 0) dmg *= ICED;
     if (e.def.boss) {
       const full = Math.min(dmg, e.room * e.maxHp);
       e.room -= full / e.maxHp;
       dmg = full + (dmg - full) * BOSS_OVER;
     }
-    e.hp -= dmg;
+    // A target of the range takes any beating.
+    if (e.type !== "dummy") e.hp -= dmg;
     if (!silent) this.queueDn(by, e.id, dmg, crit, el);
     if (el !== "none") this.applyElement(e, el, by, dmg, rx);
     if (e.hp <= 0) this.kill(e, by, crit);
@@ -431,7 +478,7 @@ export class HostSim {
   }
 
   push(e: Enemy, dx: number, dz: number, k: number) {
-    if (e.def.boss || e.type === "anchor") return;
+    if (e.def.boss || e.type === "anchor" || e.type === "dummy") return;
     const l = Math.hypot(dx, dz) || 1;
     const m = e.type === "brute" ? 0.3 : e.type === "crab" || e.type === "duelist" ? 0.45 : 1;
     e.kx += (dx / l) * k * m;
@@ -543,7 +590,7 @@ export class HostSim {
     const kills: number[] = [];
     for (const p of this.players.values()) kills[p.slot] = p.kills;
     return {
-      k: "hud", phase: this.phase, time: this.time, threat: this.threat, level: this.level, xp: this.xp / xpNeed(this.level),
+      k: "hud", phase: this.phase, time: this.age, threat: this.threat, level: this.level, xp: this.xp / xpNeed(this.level),
       beacons: this.beacons.map((b) => Math.round(b * 1000) / 1000), active: this.active,
       boss: this.boss ? { type: this.boss.type, hp: Math.max(0, this.boss.hp / this.boss.maxHp) } : null,
       ...this.island.hud(), used: [...this.used], ready: [...this.ready], kills: Array.from(kills, (k) => k ?? 0),
@@ -566,13 +613,21 @@ export class HostSim {
 
   private tick(dt: number) {
     this.time += dt;
+    const camp = this.phase === "camp";
+    if (camp) this.rest += dt;
     this.objectives(dt);
-    this.island.tick(dt);
-    this.director(dt);
+    if (!camp) {
+      this.island.tick(dt);
+      this.director(dt);
+    }
     this.wellsTick(dt);
     for (const e of [...this.enemies.values()]) if (!e.dead) this.enemyTick(e, dt);
     this.separate();
-    this.checkWipe(dt);
+    if ((this.farT -= dt) <= 0) {
+      this.farT = 1;
+      this.forget();
+    }
+    if (this.phase !== "camp") this.checkWipe(dt);
     if (this.endT > 0) {
       this.endT -= dt;
       if (this.endT <= 0) this.finish(true);
@@ -600,7 +655,7 @@ export class HostSim {
     const kills: number[] = [];
     for (const p of this.players.values()) kills[p.slot] = p.kills;
     const result: RunResult = {
-      win, time: this.time, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses, quests: this.quests + this.island.done,
+      win, time: this.age, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses, quests: this.quests + this.island.done,
       difficulty: this.difficulty,
     };
     this.emit({ k: "end", result });
@@ -645,23 +700,26 @@ export class HostSim {
       if (inside) this.charge((dt / 38) * (1 + 0.45 * (inside - 1)));
       else this.beacons[this.active] = Math.max(0, this.beacons[this.active] - dt / 90);
     }
-    if (this.phase === "depart" && this.endT < 0) {
+    if (this.phase === "camp" || (this.phase === "depart" && this.endT < 0)) {
       // The fallen cannot walk to the tram: the others take them along.
       const people = this.alive();
-      if (people.length && people.every((p) => this.ready.has(p.slot))) this.loadStage(this.stage + 1);
+      if (people.length && people.every((p) => this.ready.has(p.slot))) {
+        if (this.phase === "camp") this.loadStage(this.stage);
+        else this.next(this.stage + 1);
+        return;
+      }
     }
-    if (!this.nestAwake && this.nestId >= 0) {
-      const n = this.world.pois[this.nestId];
-      if (this.alive().some((p) => Math.hypot(p.s.x - n.x, p.s.z - n.z) < 24)) this.wakeNest(n);
+    for (const n of this.world.pois) {
+      if (n.kind === "nest" && !this.nests.has(n.id) && this.alive().some((p) => Math.hypot(p.s.x - n.x, p.s.z - n.z) < 24)) this.wakeNest(n);
     }
   }
 
   private wakeNest(n: Poi) {
-    this.nestAwake = true;
+    this.nests.add(n.id);
     const guards = NEST_GUARDS[this.stage % NEST_GUARDS.length];
     guards.forEach((t, i) => {
       const a = (i / guards.length) * TAU;
-      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0).nest = true;
+      this.spawn(t, n.x + Math.cos(a) * 5, n.z + Math.sin(a) * 5, i === 0).nest = n.id;
     });
   }
 
@@ -670,11 +728,13 @@ export class HostSim {
     const alive = this.alive();
     if (!alive.length) return;
     const n = this.players.size;
-    const swell = 0.75 + 0.45 * Math.sin(this.time * 0.13);
-    const mood = this.phase === "boss" ? 0.32 : this.active >= 0 ? 1.25 : 0.42 * swell;
+    this.breathe(alive, dt);
+    // A trodden road belongs to people: the dark comes out there less.
+    const lit = alive.every(({ s }) => this.world.onTrail(s.x, s.z)) ? 0.7 : 1;
+    const mood = this.phase === "boss" ? 0.32 : this.active >= 0 ? 1.25 : (this.breath === "rest" ? 0.1 : this.breath === "peak" ? 0.9 : 0.6) * lit;
     this.credits += dt * (0.8 + this.threat * 0.62) * (0.65 + 0.45 * n) * mood;
     this.spawnT -= dt;
-    if (this.spawnT > 0) return;
+    if (this.spawnT > 0 || (this.breath === "rest" && this.active < 0 && this.phase !== "boss")) return;
     const cap = Math.min(ENEMY_CAP, 20 + n * 7 + this.stage * 4);
     const budget = this.credits;
     this.spawnT = this.active >= 0 ? range(this.rng, 1.8, 3.2) : range(this.rng, 4, 7);
@@ -697,6 +757,34 @@ export class HostSim {
       spent += ENEMIES[type].cost * (elite ? 2.5 : 1);
     }
     this.credits = Math.max(0, this.credits - spent);
+  }
+
+  private breathe(alive: readonly SimPlayer[], dt: number) {
+    const close = [...this.enemies.values()].filter((e) => alive.some(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) < 38)).length;
+    this.stress = clamp01(this.stress + (close ? close * 0.0035 : -0.05) * dt);
+    this.breathT += dt;
+    const turn = (to: "build" | "peak" | "rest") => {
+      this.breath = to;
+      this.breathT = 0;
+    };
+    // The light of a beacon and the master of the island set a pace of their own; both leave the crew a rest after them.
+    if (this.active >= 0 || this.phase === "boss") turn("peak");
+    else if (this.breath === "build" && (this.stress > 0.75 || this.breathT > 75)) turn("peak");
+    else if (this.breath === "peak" && this.breathT > 6) turn("rest");
+    else if (this.breath === "rest" && (close > 3 ? this.breathT > 45 : this.breathT > 26)) {
+      this.stress = 0;
+      turn("build");
+    }
+  }
+
+  /** Those left far behind go back into the dark, or the island would fill up with them. */
+  private forget() {
+    const alive = this.alive();
+    if (!alive.length || this.phase === "camp") return;
+    for (const e of [...this.enemies.values()]) {
+      if (e.def.boss || e.nest >= 0 || this.island.keeps(e)) continue;
+      if (alive.every(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) > LEFT)) this.enemies.delete(e.id);
+    }
   }
 
   /** One of this island's own, by weight, no dearer than the price when there is a choice. */
@@ -728,10 +816,10 @@ export class HostSim {
   private flowTo(slot: number): Flow | null {
     const s = this.players.get(slot)?.s;
     if (!s) return null;
-    const at = Flow.at(s.x, s.z);
+    const at = Flow.at(this.world.grid, s.x, s.z);
     let f = this.flows.get(slot);
     if (!f || (f.at !== at && this.time - f.t > 0.4)) {
-      f = { at, t: this.time, flow: new Flow(this.world.heights, s.x, s.z) };
+      f = { at, t: this.time, flow: new Flow(this.world.heights, s.x, s.z, CHASE) };
       this.flows.set(slot, f);
     }
     return f.flow;
@@ -824,7 +912,15 @@ export class HostSim {
         if (e.dead) return;
       }
     }
-    if (e.type === "anchor") {
+    if (e.type === "anchor" || e.type === "dummy") {
+      if (e.type === "dummy" && e.frozen <= 0 && e.goal.y > 0) {
+        // One of them rides its rail across the lane.
+        e.phase += dt * (e.chill > 0 ? 0.55 : 1);
+        const k = Math.sin(e.phase * 0.7) * e.goal.y;
+        e.x = e.goal.x + Math.cos(e.yaw) * k;
+        e.z = e.goal.z - Math.sin(e.yaw) * k;
+        e.y = this.world.height(e.x, e.z);
+      }
       e.frozen -= dt;
       e.t -= dt;
       if (e.state === ES.spawn && e.t <= 0) this.set(e, ES.move);
@@ -887,7 +983,7 @@ export class HostSim {
 
   /** The sea is home for some and a burden for the rest. */
   private wade(e: Enemy) {
-    if (this.world.level.rule !== "tide" || e.def.boss) return 1;
+    if (this.world.rule !== "tide" || e.def.boss) return 1;
     const level = this.island.tide;
     if (e.type === "jelly") return this.island.power.on === 2 ? 1.25 : 1;
     if (e.def.flying || e.y > level - 0.4) return 1;

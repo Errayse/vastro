@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { clamp, clamp01, type V3 } from "../core/util";
-import { CHART, toChart } from "./chart";
+import type { ChartImage } from "./chart";
 
 interface Num {
   p: V3;
@@ -35,7 +35,7 @@ export interface ChartMark {
   yaw?: number;
 }
 export interface Chart {
-  img: HTMLCanvasElement;
+  map: ChartImage;
   x: number;
   z: number;
   yaw: number;
@@ -217,7 +217,7 @@ export class Overlay {
     const cx = this.w - 1.8 * this.rem - R;
     const cy = 1.5 * this.rem + R;
     const k = R / NEAR;
-    const me = toChart(m.x, m.z);
+    const me = m.map.at(m.x, m.z);
     c.save();
     c.beginPath();
     c.arc(cx, cy, R, 0, 7);
@@ -226,10 +226,10 @@ export class Overlay {
     c.clip();
     c.translate(cx, cy);
     c.rotate(m.yaw);
-    const px = (toChart(0, 0).x - toChart(1, 0).x) || 1;
+    const px = m.map.per;
     c.scale(k / px, k / px);
     c.globalAlpha = 0.92;
-    c.drawImage(m.img, -me.x, -me.y);
+    c.drawImage(m.map.img, -me.x, -me.y);
     c.restore();
     c.globalAlpha = 1;
     c.strokeStyle = "rgba(244,236,222,.55)";
@@ -270,7 +270,7 @@ export class Overlay {
     const side = Math.min(this.w * 0.8, this.h * 1.12);
     const x0 = (this.w - side) / 2;
     const y0 = (this.h - side) / 2 + 1.8 * this.rem;
-    const s = side / CHART;
+    const s = side / m.map.side;
     c.save();
     c.globalAlpha = k;
     c.fillStyle = "rgba(8,12,26,.72)";
@@ -278,7 +278,7 @@ export class Overlay {
     c.translate(this.w / 2, this.h / 2);
     c.scale(0.96 + 0.04 * k, 0.96 + 0.04 * k);
     c.translate(-this.w / 2, -this.h / 2);
-    c.drawImage(m.img, x0, y0, side, side);
+    c.drawImage(m.map.img, x0, y0, side, side);
     c.textAlign = "center";
     c.fillStyle = "#f4ecde";
     c.font = `400 ${2 * this.rem}px ${getComputedStyle(document.documentElement).getPropertyValue("--font-display") || "Georgia"}, Georgia, serif`;
@@ -288,14 +288,14 @@ export class Overlay {
     c.fillText(m.sub, this.w / 2, 4.5 * this.rem);
     for (const f of m.foes) {
       if (!f.big) continue;
-      const p = toChart(f.x, f.z);
+      const p = m.map.at(f.x, f.z);
       c.fillStyle = "#ff5470";
       c.beginPath();
       c.arc(x0 + p.x * s, y0 + p.y * s, 4, 0, 7);
       c.fill();
     }
     for (const q of m.marks) {
-      const p = toChart(q.x, q.z);
+      const p = m.map.at(q.x, q.z);
       const x = x0 + p.x * s;
       const y = y0 + p.y * s;
       const r = 0.72 * this.rem * (q.icon === "mate" || q.icon === "goal" ? 0.6 : 1);
@@ -309,7 +309,7 @@ export class Overlay {
       c.fillStyle = "#fff6e2";
       c.fillText(q.label, x, y + r + 0.8 * this.rem);
     }
-    const p = toChart(m.x, m.z);
+    const p = m.map.at(m.x, m.z);
     this.arrow(x0 + p.x * s, y0 + p.y * s, -m.yaw, 0.85 * this.rem);
     c.restore();
   }

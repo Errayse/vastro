@@ -51,6 +51,8 @@ export class Body {
   gliding = false;
   /** Run speed bonus that changes from moment to moment. */
   haste = 1;
+  /** What the ground underfoot does to the run: a road helps, water hinders. */
+  footing = 1;
   /** Pull of the island, a share of the ordinary one. */
   gravity = 1;
   pound: Pound | null = null;
@@ -161,7 +163,7 @@ export class Body {
       wx /= wl;
       wz /= wl;
     }
-    const max = 8.8 * stats.speed * this.haste;
+    const max = 8.8 * stats.speed * this.haste * this.footing;
 
     if (input?.hit("jump")) this.buffer = 0.13;
     this.buffer -= dt;

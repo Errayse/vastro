@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GRID, HALF, type World } from "../world/world";
+import type { World } from "../world/world";
 import { shared } from "./materials";
 
 /** The sea of the first island: a sheet that knows the ground under it, so foam gathers along the shore. */
@@ -8,16 +8,16 @@ export class Water {
   private readonly ground: THREE.DataTexture;
 
   constructor(world: World) {
-    const half = new Uint16Array(GRID * GRID);
+    const half = new Uint16Array(world.heights.length);
     for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(Math.max(world.heights[i], -80));
-    this.ground = new THREE.DataTexture(half, GRID, GRID, THREE.RedFormat, THREE.HalfFloatType);
+    this.ground = new THREE.DataTexture(half, world.grid, world.grid, THREE.RedFormat, THREE.HalfFloatType);
     this.ground.magFilter = this.ground.minFilter = THREE.LinearFilter;
     this.ground.needsUpdate = true;
     const b = world.biome;
-    this.mesh = new THREE.Mesh(new THREE.CircleGeometry(620, 96).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    this.mesh = new THREE.Mesh(new THREE.CircleGeometry(Math.max(620, world.half * 1.7), 96).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       uniforms: {
-        uTime: shared.uTime, uGround: { value: this.ground }, uHalf: { value: HALF }, uSun: shared.uSunDir,
+        uTime: shared.uTime, uGround: { value: this.ground }, uHalf: { value: world.half }, uSun: shared.uSunDir,
         uDeep: { value: new THREE.Color(b.skyMid).multiplyScalar(0.55) }, uShoal: { value: new THREE.Color(b.aurora) },
         uSky: { value: new THREE.Color(b.skyLow) }, uFog: { value: new THREE.Color(b.fog) }, uDens: { value: b.fogDensity },
       },

@@ -1,10 +1,10 @@
 export type EnemyId =
   | "shade" | "moth" | "mourner" | "wick" | "brute" | "mothqueen" | "ringer" | "eclipse"
-  | "crab" | "jelly" | "cog" | "gunner" | "doll" | "weaver" | "anchor" | "duelist";
+  | "crab" | "jelly" | "cog" | "gunner" | "doll" | "weaver" | "anchor" | "duelist" | "dummy";
 /** The order is the wire format: new kinds go to the end. */
 export const ENEMY_IDS: readonly EnemyId[] = [
   "shade", "moth", "mourner", "wick", "brute", "mothqueen", "ringer", "eclipse",
-  "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor", "duelist",
+  "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor", "duelist", "dummy",
 ];
 
 export interface EnemyDef {
@@ -42,6 +42,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   weaver: { id: "weaver", name: "Пряха", hp: 170, speed: 8, dmg: 20, r: 0.95, h: 1.9, weak: { y: 0, z: 0.3, r: 0.42 }, flying: true, boss: false, xp: 22, sparks: 4, cost: 5, minThreat: 3.4, color: 0xc9a2ff },
   anchor: { id: "anchor", name: "Якорь", hp: 260, speed: 0, dmg: 0, r: 0.8, h: 3, weak: { y: 2.2, z: 0, r: 0.6 }, flying: false, boss: false, xp: 14, sparks: 4, cost: 0, minThreat: 0, color: 0xffb03c },
   duelist: { id: "duelist", name: "Гость в круге", hp: 760, speed: 8.6, dmg: 26, r: 0.55, h: 1.85, weak: { y: 1.6, z: 0.05, r: 0.28 }, flying: false, boss: false, xp: 70, sparks: 20, cost: 0, minThreat: 0, color: 0xb088ff },
+  dummy: { id: "dummy", name: "Мишень", hp: 1000, speed: 0, dmg: 0, r: 0.5, h: 1.75, weak: { y: 1.95, z: 0.05, r: 0.27 }, flying: false, boss: false, xp: 0, sparks: 0, cost: 0, minThreat: 0, color: 0xffd98a },
   mothqueen: { id: "mothqueen", name: "Мать Моли", hp: 3700, speed: 13, dmg: 28, r: 2.6, h: 4, weak: { y: 0.6, z: 2.6, r: 1.1 }, flying: true, boss: true, xp: 260, sparks: 60, cost: 0, minThreat: 0, color: 0xff6fe0 },
   ringer: { id: "ringer", name: "Звонарь", hp: 9200, speed: 6.2, dmg: 38, r: 2.2, h: 9, weak: { y: 7.6, z: 0.5, r: 1.35 }, flying: false, boss: true, xp: 340, sparks: 80, cost: 0, minThreat: 0, color: 0xff7ad0 },
   eclipse: { id: "eclipse", name: "Затмение", hp: 17500, speed: 7, dmg: 34, r: 4, h: 8, weak: { y: 0, z: 3.2, r: 1.7 }, flying: true, boss: true, xp: 500, sparks: 120, cost: 0, minThreat: 0, color: 0xffb03c },
@@ -70,3 +71,6 @@ export const PLATE = 0.12;
 /** Share of damage that gets through a veil, and through the porcelain of a doll that is being watched. */
 export const WARD = 0.4;
 export const FROZEN_DOLL = 0.5;
+/** Damage taken by those who are charged or frozen. The host applies it; the counter of the range repeats it. */
+export const SHOCKED = 1.15;
+export const ICED = 1.2;

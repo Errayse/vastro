@@ -1,9 +1,8 @@
 import { deflateSync } from "node:zlib";
 import { clamp, clamp01, lerp, smoothstep } from "../../src/game/core/util";
-import { HALF } from "../../src/game/world/lands";
 import type { World } from "../../src/game/world/world";
 
-const SIDE = 320;
+const SIDE = 480;
 const GAP = 8;
 const PER_ROW = 4;
 
@@ -37,12 +36,13 @@ const rgb = (c: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
 const MARK: Record<string, [string, number]> = { gate: ["ff5fae", 9], tram: ["ffffff", 7], beacon: ["ffc24a", 7] };
 
 /** Seen from above, one picture per layout: height by colour, light from the side, places as dots. */
-export function drawMaps(worlds: readonly World[], grid: number): Buffer {
+export function drawMaps(worlds: readonly World[]): Buffer {
   const rows = Math.ceil(worlds.length / PER_ROW);
   const W = PER_ROW * (SIDE + GAP) + GAP;
   const H = rows * (SIDE + GAP) + GAP;
   const out = new Uint8Array(W * H * 3).fill(16);
   worlds.forEach((w, n) => {
+    const { half, grid } = w;
     const ox = GAP + (n % PER_ROW) * (SIDE + GAP);
     const oy = GAP + Math.floor(n / PER_ROW) * (SIDE + GAP);
     const px = (x: number, y: number, c: readonly number[], a = 1) => {
@@ -51,16 +51,16 @@ export function drawMaps(worlds: readonly World[], grid: number): Buffer {
       for (let q = 0; q < 3; q++) out[o + q] = lerp(out[o + q], clamp(c[q], 0, 255), a);
     };
     const dot = (x: number, z: number, r: number, c: readonly number[], a = 1) => {
-      const cx = ((x + HALF) / (2 * HALF)) * SIDE;
-      const cy = ((z + HALF) / (2 * HALF)) * SIDE;
+      const cx = ((x + half) / (2 * half)) * SIDE;
+      const cy = ((z + half) / (2 * half)) * SIDE;
       for (let j = Math.floor(cy - r); j <= cy + r; j++) for (let i = Math.floor(cx - r); i <= cx + r; i++) if (Math.hypot(i - cx, j - cy) <= r) px(i, j, c, a);
     };
     const top = w.heights.reduce((a, b) => Math.max(a, b), 1);
     const [low, high, rock, dirt] = [w.biome.grassA, w.biome.grassB, w.biome.rock, w.biome.dirt].map(rgb);
     for (let j = 0; j < SIDE; j++) {
       for (let i = 0; i < SIDE; i++) {
-        const x = (i / SIDE - 0.5) * 2 * HALF;
-        const z = (j / SIDE - 0.5) * 2 * HALF;
+        const x = (i / SIDE - 0.5) * 2 * half;
+        const z = (j / SIDE - 0.5) * 2 * half;
         const h = w.height(x, z);
         if (h < -12) continue;
         const nn = w.normal(x, z);
@@ -71,7 +71,7 @@ export function drawMaps(worlds: readonly World[], grid: number): Buffer {
       }
     }
     for (const p of w.props) dot(p.x, p.z, p.model.startsWith("tree") ? 2.2 : 1.4, [12, 24, 36], 0.6);
-    for (const o of w.islets) dot(o.x, o.z, (o.r / (2 * HALF)) * SIDE, [210, 220, 255], 0.35);
+    for (const o of w.islets) dot(o.x, o.z, (o.r / (2 * half)) * SIDE, [210, 220, 255], 0.35);
     for (const p of w.pads) dot(p.x, p.z, 2.5, [120, 255, 140]);
     for (const p of w.pois) {
       const [c, r] = MARK[p.kind] ?? ["7fe9ff", 3.5];

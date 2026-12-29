@@ -2,12 +2,13 @@ import { clamp, makeNoise, makeRng, range, TAU, type Rng, type V3 } from "../cor
 import type { Biome } from "../data/biomes";
 import { levelLook } from "../data/looks";
 import { planRun, type Level } from "../data/levels";
-import type { Quest } from "../data/story";
+import { PLACED, type Quest } from "../data/story";
+import type { Camp } from "./camp";
 import type { Dump } from "./dump";
 import { Flow } from "./flow";
-import { ARENA_R, CELL, CLIMB, GRID, HALF, LAND, layGround, type Place } from "./lands";
+import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, type Place } from "./lands";
 
-export { ARENA_R, CELL, GRID, HALF };
+export { ARENA_R, CELL };
 export const ABYSS_Y = -26;
 /** Layouts tried before the level is taken as it is. */
 const ATTEMPTS = 12;
@@ -78,7 +79,7 @@ export interface RayHit {
 }
 
 /** Collision size per model at scale 1: ground radius and height of the solid part. */
-const SOLID: Record<string, { r: number; h: number } | undefined> = {
+export const SOLID: Record<string, { r: number; h: number } | undefined> = {
   tree_a: { r: 0.55, h: 6 }, tree_b: { r: 0.5, h: 5.5 }, tree_c: { r: 0.45, h: 6 }, mushroom: { r: 0.9, h: 3.4 },
   rock_a: { r: 1.7, h: 2.5 }, rock_b: { r: 1.4, h: 5 }, pillar: { r: 0.8, h: 4.6 }, crystal: { r: 1, h: 2.3 },
   lamp: { r: 0.2, h: 4 }, gear: { r: 1.8, h: 4 }, statue: { r: 1.25, h: 4 }, beacon: { r: 1.45, h: 9 },
@@ -88,18 +89,38 @@ const SOLID: Record<string, { r: number; h: number } | undefined> = {
 };
 
 /** Flat room an errand needs around its place. */
-const QUEST_ROOM: Record<Quest, number> = { fireflies: 5, pearls: 5, valves: 5, forge: 8, anchors: 5, duel: 12 };
+const QUEST_ROOM: Record<Quest, number> = { fireflies: 5, pearls: 5, valves: 5, forge: 8, anchors: 5, duel: 12, race: 5, bells: 9, hunt: 5, star: 5 };
 
 const BUCKET = 10;
 /** Pull on a body going up and coming down, as in `Body`. */
 const RISE = 24;
 const FALL = RISE * 1.18;
 
+/** Points no closer to each other than `gap`. */
+class Spread {
+  private readonly cells = new Map<number, { x: number; z: number }[]>();
+  constructor(private readonly gap: number) {}
+  add(x: number, z: number) {
+    const i = Math.floor(x / this.gap);
+    const j = Math.floor(z / this.gap);
+    for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) if (this.cells.get(a * 4096 + b)?.some((o) => Math.hypot(o.x - x, o.z - z) < this.gap)) return false;
+    const key = i * 4096 + j;
+    const cell = this.cells.get(key);
+    if (cell) cell.push({ x, z });
+    else this.cells.set(key, [{ x, z }]);
+    return true;
+  }
+}
+
 export class World {
   readonly biome: Biome;
-  heights: Float32Array = new Float32Array(GRID * GRID);
+  /** Points along one side of the height grid, metres from the middle to its edge, and how many times wider than the first islands it is. */
+  readonly grid: number;
+  readonly half: number;
+  readonly scale: number;
+  heights!: Float32Array;
   /** Trodden roads on the same grid, 0 to 1. */
-  trail: Float32Array = new Float32Array(GRID * GRID);
+  trail!: Float32Array;
   colliders: Collider[] = [];
   props: Prop[] = [];
   islets: Islet[] = [];
@@ -113,6 +134,8 @@ export class World {
   tramYaw = 0;
   /** Zones kept free of grass and trees: the arena, the tram and the beacons first. */
   clearings: { x: number; z: number; r: number }[] = [];
+  /** Set only in a camp. */
+  camp: Camp | null = null;
   /** Walking distances from the tram. */
   walk!: Flow;
   /** Layouts thrown away before this one, and what is still wrong with it. */
@@ -127,9 +150,14 @@ export class World {
 
   constructor(readonly seed: number, readonly stage: number, readonly level: Level = planRun(seed)[stage], dump?: Dump) {
     this.biome = levelLook(level);
+    this.scale = scaleOf(level);
+    this.grid = gridOf(level);
+    this.half = halfOf(this.grid);
     if (dump) {
       const { colliders, ...rest } = dump;
       Object.assign(this, rest);
+      this.grid = Math.round(Math.sqrt(this.heights.length));
+      this.half = halfOf(this.grid);
       for (const c of colliders) this.addCollider(c);
       this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
     } else {
@@ -140,6 +168,11 @@ export class World {
       }
     }
     this.sum = this.checksum();
+  }
+
+  /** The island's own power; a camp has none. */
+  get rule() {
+    return this.camp ? null : this.level.rule;
   }
 
   private build(rng: Rng) {
@@ -193,9 +226,9 @@ export class World {
     const count = (k: PoiKind) => this.pois.filter((p) => p.kind === k).length;
     for (const p of this.pois) if (!p.high && this.walk.far(p.x, p.z) === Infinity) out.push(`не дойти: ${p.kind}`);
     if (count("beacon") !== 3) out.push("маяков не три");
-    for (const [k, n] of [["quest", 2], ["nest", 1], ["mailbox", 1], ["altar", 1], ["chest", 4], ["well", 2]] as const) if (count(k) < n) out.push(`не хватило места: ${k}`);
-    if (this.level.rule === "geysers" && this.vents.length < 6) out.push("мало гейзеров");
-    if (this.pads.length < 3) out.push("мало батутов");
+    for (const [k, n] of this.wanted()) if (count(k) < n) out.push(`не хватило места: ${k}`);
+    if (this.level.rule === "geysers" && this.vents.length < this.many(6)) out.push("мало гейзеров");
+    if (this.pads.length < this.many(3)) out.push("мало батутов");
     if (this.level.rule === "gaze" && this.shelter() < 0.6) out.push("негде прятаться от взгляда");
     if (this.level.rule === "tide") {
       const land = this.heights.filter((h) => h > -4);
@@ -207,10 +240,12 @@ export class World {
 
   /** Share of the ground on foot that has something to hide behind within a short run. */
   private shelter() {
+    const { half } = this;
+    const step = 9 * this.scale;
     let all = 0;
     let safe = 0;
-    for (let x = -HALF; x < HALF; x += 9) {
-      for (let z = -HALF; z < HALF; z += 9) {
+    for (let x = -half; x < half; x += step) {
+      for (let z = -half; z < half; z += step) {
         if (this.walk.far(x, z) === Infinity) continue;
         all++;
         const y = this.height(x, z);
@@ -267,18 +302,19 @@ export class World {
   }
 
   height(x: number, z: number) {
-    const fx = clamp((x + HALF) / CELL, 0, GRID - 1.001);
-    const fz = clamp((z + HALF) / CELL, 0, GRID - 1.001);
+    const { grid, half } = this;
+    const fx = clamp((x + half) / CELL, 0, grid - 1.001);
+    const fz = clamp((z + half) / CELL, 0, grid - 1.001);
     const i = Math.floor(fx);
     const j = Math.floor(fz);
     const u = fx - i;
     const v = fz - j;
-    const k = j * GRID + i;
+    const k = j * grid + i;
     const H = this.heights;
     // Same diagonal as the render mesh, so feet never sink into a triangle.
     return u + v < 1
-      ? H[k] + (H[k + 1] - H[k]) * u + (H[k + GRID] - H[k]) * v
-      : H[k + GRID + 1] + (H[k + GRID] - H[k + GRID + 1]) * (1 - u) + (H[k + 1] - H[k + GRID + 1]) * (1 - v);
+      ? H[k] + (H[k + 1] - H[k]) * u + (H[k + grid] - H[k]) * v
+      : H[k + grid + 1] + (H[k + grid] - H[k + grid + 1]) * (1 - u) + (H[k + 1] - H[k + grid + 1]) * (1 - v);
   }
 
   normal(x: number, z: number): V3 {
@@ -324,19 +360,32 @@ export class World {
   private free(x: number, z: number, r: number, shore = 8) {
     return this.firm(x, z, shore) && !this.clearings.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + r);
   }
-  private onTrail(x: number, z: number) {
-    const i = Math.round((x + HALF) / CELL);
-    const j = Math.round((z + HALF) / CELL);
-    return (this.trail[j * GRID + i] ?? 0) > 0.25;
+  /** A number that was right for the first islands, for one of this width. */
+  private many(n: number, power = 1) {
+    return Math.max(n, Math.round(n * this.scale ** power));
+  }
+  onTrail(x: number, z: number) {
+    const i = Math.round((x + this.half) / CELL);
+    const j = Math.round((z + this.half) / CELL);
+    return (this.trail[j * this.grid + i] ?? 0) > 0.25;
+  }
+
+  /** What a level of this width must offer besides the beacons. */
+  private wanted(): [PoiKind, number][] {
+    return [["quest", Math.min(PLACED.length, this.many(2, 1.2))], ["nest", this.many(1, 1.25)], ["altar", this.many(1, 0.8)], ["mailbox", 1], ["chest", this.many(4, 0.8)], ["well", this.many(2)]];
   }
 
   private scatterPois(rng: Rng) {
-    const kinds: PoiKind[] = ["quest", "quest", "nest", "altar", "mailbox", "chest", "chest", "chest", "chest", "well", "well"];
-    const errands = [...this.level.events];
+    const kinds = this.wanted().flatMap(([k, n]) => Array.from({ length: n }, () => k));
+    // The level's own errands come first. A wide island has more of them, no two alike.
+    const others = PLACED.filter((q) => !this.level.events.includes(q));
+    const errands: Quest[] = [...this.level.events];
+    while (others.length) errands.push(...others.splice(Math.floor(rng() * others.length), 1));
     const rest = this.places.filter((p) => p.k === "spot");
     // The best of the floating rocks carry a chest each.
     const rocks = this.islets.filter((o) => o.r > 4.2 && this.walk.far(o.x, o.z) < Infinity && o.y - this.height(o.x, o.z) < 14);
-    let high = this.level.secrets ?? 1;
+    let high = this.many(this.level.secrets ?? 1, 0.8) * Math.sign(this.level.secrets ?? 1);
+    const lone = 60 * this.scale ** 0.4;
     for (const kind of kinds) {
       const quest = kind === "quest" ? errands.shift() : undefined;
       if (kind === "chest" && high > 0 && rocks.length) {
@@ -354,18 +403,18 @@ export class World {
       };
       // Places of the route come first, then any free ground. Errands lie apart from each other.
       const apart = (x: number, z: number, d: number) => !quest || !this.pois.some((p) => p.quest && Math.hypot(p.x - x, p.z - z) < d);
-      const at = rest.findIndex((p) => apart(p.x, p.z, 60));
+      const at = rest.findIndex((p) => apart(p.x, p.z, lone));
       if (at >= 0) {
         const [p] = rest.splice(at, 1);
         put(p.x, p.z);
         continue;
       }
       for (let tries = 0; tries < 900; tries++) {
-        const x = range(rng, -HALF, HALF);
-        const z = range(rng, -HALF, HALF);
+        const x = range(rng, -this.half, this.half);
+        const z = range(rng, -this.half, this.half);
         if (this.walk.far(x, z) === Infinity || this.normal(x, z).y < 0.93 || !this.free(x, z, tries < 500 ? r + 5 : r + 1, 5)) continue;
         if (kind !== "nest" && !quest && this.onTrail(x, z)) continue;
-        if (tries < 600 && !apart(x, z, 60)) continue;
+        if (tries < 600 && !apart(x, z, lone)) continue;
         put(x, z);
         break;
       }
@@ -373,9 +422,9 @@ export class World {
   }
 
   private scatterVents(rng: Rng) {
-    for (let n = 0, tries = 0; n < 16 && tries < 1500; tries++) {
-      const x = range(rng, -HALF, HALF);
-      const z = range(rng, -HALF, HALF);
+    for (let n = 0, tries = 0; n < this.many(16, 1.5) && tries < 4000; tries++) {
+      const x = range(rng, -this.half, this.half);
+      const z = range(rng, -this.half, this.half);
       const near = this.pois.some((p) => p.kind === "beacon" && Math.hypot(p.x - x, p.z - z) < 13);
       if (this.walk.far(x, z) === Infinity || !this.firm(x, z, 5) || this.normal(x, z).y < 0.96) continue;
       if (!near && !this.free(x, z, 2.5, 5)) continue;
@@ -388,9 +437,9 @@ export class World {
 
   private scatterIslets(rng: Rng) {
     const keep = this.places.filter((p) => p.k !== "spot");
-    for (let n = 0, tries = 0; n < 15 && tries < 500; tries++) {
+    for (let n = 0, tries = 0; n < this.many(15, 1.5) && tries < 2000; tries++) {
       const a = rng() * TAU;
-      const d = range(rng, 0, 112);
+      const d = Math.sqrt(rng()) * 112 * this.scale;
       const x = Math.cos(a) * d;
       const z = Math.sin(a) * d;
       const r = range(rng, 3.2, 6.4);
@@ -412,15 +461,14 @@ export class World {
   private scatterProps(rng: Rng) {
     const wood = this.level.land === "forest";
     const place = (list: readonly string[], count: number, minGap: number, s0: number, s1: number, tree = false) => {
-      const own: { x: number; z: number }[] = [];
+      const own = new Spread(minGap);
       for (let n = 0, tries = 0; n < count && tries < count * 30; tries++) {
-        const x = range(rng, -HALF, HALF);
-        const z = range(rng, -HALF, HALF);
+        const x = range(rng, -this.half, this.half);
+        const z = range(rng, -this.half, this.half);
         if (this.onTrail(x, z) || !this.free(x, z, tree ? 1.5 : 2.5, tree ? 3 : 6) || this.normal(x, z).y < 0.8) continue;
         // Trees gather in groves instead of an even sprinkle.
         if (tree && !wood && this.noise.fbm(x * 0.03 + 50, z * 0.03, 2) < -0.06) continue;
-        if (own.some((o) => Math.hypot(o.x - x, o.z - z) < minGap)) continue;
-        own.push({ x, z });
+        if (!own.add(x, z)) continue;
         const model = list[Math.floor(rng() * list.length)];
         const s = range(rng, s0, s1);
         this.props.push({ model, x, y: this.height(x, z) - 0.15 * s, z, yaw: rng() * TAU, s });
@@ -438,10 +486,10 @@ export class World {
         n++;
       }
     };
-    place(this.biome.landmarks, 11, 26, 0.95, 1.6);
+    place(this.biome.landmarks, this.many(11, 1.6), 26, 0.95, 1.6);
     const many = { few: 0.55, normal: 1, many: 1.25 }[this.level.trees ?? "normal"];
-    place(this.biome.trees, Math.round(LAND[this.level.land].trees * many), wood ? 4.6 : 5, wood ? 0.95 : 0.75, wood ? 1.7 : 1.45, true);
-    place(this.biome.props, 62, 11, 0.8, 1.7);
+    place(this.biome.trees, Math.round(LAND[this.level.land].trees * many * this.scale ** 1.9), wood ? 4.6 : 5, wood ? 0.95 : 0.75, wood ? 1.7 : 1.45, true);
+    place(this.biome.props, this.many(62, 1.7), 11, 0.8, 1.7);
     this.lightRoads();
     for (const p of this.pois) {
       if (p.kind !== "beacon" && p.kind !== "gate") continue;
@@ -465,9 +513,9 @@ export class World {
     for (const [i, j] of this.links) {
       const a = this.places[i];
       const b = this.places[j];
-      const flow = new Flow(this.heights, b.x, b.z);
+      const flow = new Flow(this.heights, b.x, b.z, Math.hypot(a.x - b.x, a.z - b.z) * 1.7 + 30);
       let p: { x: number; z: number } | null = { x: a.x, z: a.z };
-      for (let k = 0; k < 60 && p && lamps.length < 44; k++) {
+      for (let k = 0; k < 60 && p && lamps.length < this.many(44, 1.2); k++) {
         const q: { x: number; z: number } | null = flow.next(this, p.x, p.z);
         if (!q) break;
         const l = Math.hypot(q.x - p.x, q.z - p.z) || 1;
@@ -484,12 +532,12 @@ export class World {
   }
 
   private scatterPads(rng: Rng) {
-    for (let n = 0, tries = 0; n < 9 && tries < 900; tries++) {
-      const x = range(rng, -HALF, HALF);
-      const z = range(rng, -HALF, HALF);
+    for (let n = 0, tries = 0; n < this.many(9, 1.5) && tries < 4000; tries++) {
+      const x = range(rng, -this.half, this.half);
+      const z = range(rng, -this.half, this.half);
       if (this.walk.far(x, z) === Infinity || !this.free(x, z, 3, 4) || this.normal(x, z).y < 0.95) continue;
       if (this.pads.some((p) => Math.hypot(p.x - x, p.z - z) < 24)) continue;
-      const pad = this.aimPad(rng, x, z, tries < 600 ? 12 : 0);
+      const pad = this.aimPad(rng, x, z, tries < 2600 ? 12 : 0);
       if (!pad) continue;
       this.pads.push(pad);
       this.clearings.push({ x, z, r: 2 });
@@ -502,26 +550,26 @@ export class World {
     const y = this.height(x, z);
     for (let i = 0; i < 10; i++) {
       const a = rng() * TAU;
-      const d = range(rng, 22, 44);
+      const d = range(rng, 22, Math.min(70, 30 + 14 * this.scale));
       const tx = x + Math.cos(a) * d;
       const tz = z + Math.sin(a) * d;
       const up = this.height(tx, tz) - y;
       if (up < -20 || up > 32 || !this.firm(tx, tz, 4) || this.normal(tx, tz).y < 0.85) continue;
       if (this.clearings.some((c) => Math.hypot(c.x - tx, c.z - tz) < 3)) continue;
       if (gain && this.open(x, z, tx, tz)) continue;
-      const vy = Math.max(25, Math.sqrt(2 * RISE * (up + 5)));
+      const vy = Math.max(25, d * 0.58, Math.sqrt(2 * RISE * (up + 5)));
       const top = (vy * vy) / (2 * RISE);
       const time = vy / RISE + Math.sqrt((2 * (top - up)) / FALL);
       const v = d / time;
       if (v > 22) continue;
       let clear = true;
-      for (let k = 1; k < 12 && clear; k++) {
-        const t = (time * k) / 12;
+      for (let k = 1; k < 24 && clear; k++) {
+        const t = (time * k) / 24;
         const rise = vy / RISE;
         const h = y + (t < rise ? vy * t - (RISE * t * t) / 2 : top - (FALL * (t - rise) ** 2) / 2);
         const px = x + Math.cos(a) * v * t;
         const pz = z + Math.sin(a) * v * t;
-        clear = this.height(px, pz) < h + (k > 9 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
+        clear = this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
       }
       if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
     }
@@ -583,6 +631,7 @@ export class World {
   }
 
   raycast(o: V3, d: V3, max: number): RayHit | null {
+    const { half } = this;
     let best: RayHit | null = null;
     let t = 0;
     let prev = 0;
@@ -591,9 +640,9 @@ export class World {
       t = Math.min(max, t + step + t * 0.012);
       const x = o.x + d.x * t;
       const z = o.z + d.z * t;
-      if (Math.abs(x) > HALF || Math.abs(z) > HALF) {
-        if (x * d.x > 0 && Math.abs(x) > HALF) break;
-        if (z * d.z > 0 && Math.abs(z) > HALF) break;
+      if (Math.abs(x) > half || Math.abs(z) > half) {
+        if (x * d.x > 0 && Math.abs(x) > half) break;
+        if (z * d.z > 0 && Math.abs(z) > half) break;
         prev = t;
         continue;
       }
@@ -612,16 +661,31 @@ export class World {
       }
       prev = t;
     }
-    for (const c of this.colliders) {
-      const R = c.t === "c" ? c.r : Math.hypot(c.hx, c.hz);
-      const along = (c.x - o.x) * d.x + (c.z - o.z) * d.z;
-      const flat = d.x * d.x + d.z * d.z;
-      const tc = flat > 1e-6 ? clamp(along / flat, 0, max) : 0;
-      if (Math.hypot(o.x + d.x * tc - c.x, o.z + d.z * tc - c.z) > R) continue;
-      const h = c.t === "c" ? rayCylinder(o, d, c) : rayBox(o, d, c);
-      if (h && h.t < max && h.t > 0) {
-        best = h;
-        max = h.t;
+    // From square to square along the ray: whatever is far from it is never looked at.
+    let i = Math.floor(o.x / BUCKET);
+    let j = Math.floor(o.z / BUCKET);
+    const si = d.x > 0 ? 1 : -1;
+    const sj = d.z > 0 ? 1 : -1;
+    const di = Math.abs(d.x) > 1e-9 ? BUCKET / Math.abs(d.x) : Infinity;
+    const dj = Math.abs(d.z) > 1e-9 ? BUCKET / Math.abs(d.z) : Infinity;
+    let ti = di === Infinity ? Infinity : ((si > 0 ? i + 1 : i) * BUCKET - o.x) / d.x;
+    let tj = dj === Infinity ? Infinity : ((sj > 0 ? j + 1 : j) * BUCKET - o.z) / d.z;
+    for (let enter = 0; enter <= max && Math.abs(i) < 64 && Math.abs(j) < 64; ) {
+      for (const c of this.buckets.get((i + 64) * 256 + j + 64) ?? []) {
+        const h = c.t === "c" ? rayCylinder(o, d, c) : rayBox(o, d, c);
+        if (h && h.t < max && h.t > 0) {
+          best = h;
+          max = h.t;
+        }
+      }
+      if (ti < tj) {
+        enter = ti;
+        ti += di;
+        i += si;
+      } else {
+        enter = tj;
+        tj += dj;
+        j += sj;
       }
     }
     return best;

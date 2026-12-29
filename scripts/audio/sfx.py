@@ -1681,6 +1681,80 @@ CAPS = dict(downed=2.0, level_up=2.0, card_open=.8, card_pick=.9, card_legendary
             disc_bounce=.25, shot_needle=.2, needle_pop=.5)
 
 
+# ---------------------------------------------------------------- the second arsenal
+@sfx(.5)
+def shot_salute():
+    x = gunbody(3000, 320, 3800, .032, 380, 84, 1701, 2.4)
+    return verb_mono(mix(x, (noise_sweep(.16, 5200, 1500, 1.8, 1702) * exp_env(secs(.16), .05, .004) * .3, .01)), .16, .35, 7000, 121, tail=.16)
+
+
+@sfx(.36)
+def shot_spinner():
+    x = mix(click(1.0, 3600, .0009, 1711), noise(.09, 500, 4200, .014, 1712, .0002), thump(330, 96, .09, .009, .022, 1.2), modal([1650, 2740], [.14, .1], [.012, .009], .05, 1713))
+    return fade(drive(x * .8, 2.4)[:secs(.11)], 0, .04)
+
+
+@sfx(.5)
+def shot_hopper():
+    boing = sine(sweep(340, 760, secs(.2), .06), secs(.2)) * exp_env(secs(.2), .05, .003) * .4
+    return verb_mono(mix(gunbody(2800, 300, 3600, .028, 360, 90, 1721, 2.2), (boing, .012), (ping(1900, .2, .16, 1722), .02)), .16, .35, 8000, 122, tail=.16)
+
+
+@sfx(.5)
+def shot_swift():
+    n = secs(.34)
+    spin = svf_bp(white(n, 1731), sweep(5200, 1800, n, .12) * (1 + .3 * np.sin(TAU * 26 * tt(n))), 2.6) * exp_env(n, .11, .006)
+    return verb_mono(drive(mix(click(.8, 3400, .001, 1732), spin * 1.2, modal([2150, 3480, 5620], [.3, .22, .14], [.07, .05, .03], .3, 1733), thump(300, 110, .1, .01, .025, .9)) * .8, 1.6), .18, .4, 9000, 123, tail=.16)
+
+
+@sfx(.75)
+def shot_cannon():
+    steam = noise_sweep(.4, 6500, 1400, .8, 1741) * exp_env(secs(.4), .11, .03) * .35
+    return verb_mono(drive(mix(gunbody(1500, 90, 2000, .085, 190, 36, 1742, 3.0), modal([212, 347, 561], [.5, .32, .2], [.12, .09, .06], .45, 1743), (steam, .03)), 1.5), .25, .7, 3800, 124, tail=.4)
+
+
+@sfx(.55)
+def shot_mine():
+    n = secs(.22)
+    tube = svf_bp(white(n, 1751), sweep(700, 210, n, .04), 2.4) * exp_env(n, .05)
+    return verb_mono(drive(mix(click(.5, 1600, .002, 1752), thump(250, 66, .28, .025, .06, 1.3), tube), 1.9), .18, .4, 4500, 125, tail=.2)
+
+
+@sfx(.45)
+def mine_set():
+    return verb_mono(mix(latch(820, 1761, .9), (latch(1240, 1762, .6), .06), (ping(1480, .16, .2, 1763), .07)), .14, .3, 8000, 126, tail=.12)
+
+
+@sfx(.34)
+def shot_thread():
+    n = secs(.24)
+    hum = (saw(np.full(n, 220.0), n) + saw(np.full(n, 331.0), n, .3) + .6 * saw(np.full(n, 443.0), n, .6)) * .3
+    x = svf_bp(hum, sweep(2600, 1500, n, .1), 1.4) + noise(.24, 3000, 9000, .1, 1771, .01) * .12
+    return fade(drive(x * np.minimum(1, tt(n) / .02), 1.5), .004, .11)
+
+
+@sfx(.48)
+def shot_pleiad():
+    bells = mix(*[(ping(note_hz(k), .34, .34 - .05 * i, 1781 + i, .7), .03 * i) for i, k in enumerate("D7 A6 F#7".split())])
+    return verb_mono(mix(click(.5, 3600, .001, 1785), bells, whoosh(.3, [(0, 3800), (.3, 2400), (1, 900)], 1.4, 1786, .12) * .6, thump(260, 90, .12, .012, .03, .8)), .26, .7, 10000, 127, tail=.26)
+
+
+@sfx(.46)
+def shot_match():
+    return fade(mix(whoosh(.24, [(0, 900), (.4, 3600), (1, 1300)], 1.7, 1791, .4), (modal([2900, 4650], [.07, .05], [.06, .04], .2, 1792), .05)), .002, .04)
+
+
+@sfx(.55)
+def shot_scythe():
+    return fade(mix(whoosh(.4, [(0, 420), (.45, 1900), (1, 520)], 1.4, 1801, .45), whoosh(.36, [(0, 180), (.45, 520), (1, 200)], 1.0, 1802, .45) * .7), .003, .06)
+
+
+@sfx(.58)
+def blade_hit():
+    x = mix(click(1.0, 2600, .0014, 1811), noise(.12, 700, 5200, .022, 1812), thump(240, 72, .16, .014, .04, 1.3), (shatter(.18, 9, 2600, 8200, 1813, .05) * .3, .006), modal([1340, 2210, 3620], [.2, .15, .1], [.05, .035, .02], .2, 1814))
+    return verb_mono(drive(x * .8, 2.0), .14, .3, 7000, 128, tail=.14)
+
+
 def finish(name):
     """High-pass, trim to the onset, fade the tail at -56 dB and normalise."""
     x = np.asarray(SFX[name](), float)

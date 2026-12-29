@@ -246,5 +246,5 @@ export const SIGHT = 26;
 export const LAST_HOUR = 17 * 60;
 
 export const respawnTime = (level: number, time: number) => Math.min(32, 5 + level * 1.1 + time / 90);
-/** Help for a team that is short of players, per missing player. */
-export const HANDICAP = { hp: 0.33, dmg: 0.19, sparks: 0.5, xp: 0.38, respawn: 0.15, army: 0.3, capture: 0.4 } as const;
+/** Help for a team that is short of players: 1 when the enemies are twice as many, 3 when there are four on one. */
+export const HANDICAP = { hp: 0.33, dmg: 0.19, sparks: 0.5, xp: 0.38, respawn: 0.15, army: 0.24, capture: 0.4 } as const;

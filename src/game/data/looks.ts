@@ -1,4 +1,5 @@
 import { BIOMES, type Biome } from "./biomes";
+import { scaleOf } from "../world/lands";
 import { RULES, type Level, type Mood } from "./levels";
 
 const mix = (a: number, b: number, k: number) => {
@@ -25,5 +26,7 @@ const MOOD: Record<Mood, (b: Biome) => Partial<Biome>> = {
 /** The chapter's colours and models under the name, mood and rule of a level. */
 export function levelLook(l: Level): Biome {
   const b = BIOMES[l.chapter];
-  return { ...b, ...MOOD[l.mood ?? "clear"](b), name: l.name, lore: l.lore, power: BIOMES[RULES.indexOf(l.rule)].power };
+  const look = { ...b, ...MOOD[l.mood ?? "clear"](b) };
+  // Over a wide land one sees farther, or it would not look wide.
+  return { ...look, fogDensity: look.fogDensity / scaleOf(l) ** 0.4, name: l.name, lore: l.lore, power: BIOMES[RULES.indexOf(l.rule)].power };
 }
