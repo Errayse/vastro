@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { assertNever, type V3 } from "../core/util";
 import { ENEMIES } from "../data/enemies";
 import { gunDef } from "../data/gear";
-import { WEAPONS, type Element } from "../data/weapons";
+import { isFlying, type Element, type FlyingKind, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import type { EnemyView } from "../render/actors";
 import type { ProjKind } from "../sim/protocol";
@@ -10,7 +10,7 @@ import { SHAPE } from "../render/fx";
 import { center } from "./combat";
 
 export interface OwnShot {
-  kind: "nade" | "fireball" | "fly" | "arrow" | "disc" | "needle";
+  kind: "nade" | "fireball" | "fly" | FlyingKind;
   p: V3;
   v: V3;
   grav: number;
@@ -33,6 +33,10 @@ interface Live extends OwnShot {
   seen: Set<number>;
   turns: number;
   prev: V3;
+  /** Seconds in the air. */
+  age: number;
+  /** A mine that has found its place, a blade on the way home. */
+  set: boolean;
 }
 interface Foe {
   kind: ProjKind;
@@ -64,8 +68,16 @@ const OWN: Record<OwnShot["kind"], { r: number; color: number }> = {
   arrow: { r: 0.13, color: 0x9ff0ff },
   disc: { r: 0.3, color: 0xff8ad8 },
   needle: { r: 0.07, color: 0xb59bff },
+  star: { r: 0.17, color: 0xffe9a0 },
+  ball: { r: 0.42, color: 0xffb45c },
+  mine: { r: 0.22, color: 0xff7a2e },
+  swift: { r: 0.3, color: 0x7cf0dc },
 };
-const WEAPON_OF = { arrow: "bow", disc: "disc", needle: "needle" } as const;
+const WEAPON_OF: Record<FlyingKind, WeaponId> = { arrow: "bow", disc: "disc", needle: "needle", star: "pleiad", ball: "cannon", mine: "mine", swift: "swift" };
+const PAD: Partial<Record<FlyingKind, number>> = { disc: 0.34, ball: 0.5, swift: 0.6, star: 0.25 };
+const STREAK: Record<FlyingKind, number> = { arrow: 0.1, disc: 0.2, needle: 0.045, star: 0.09, ball: 0.3, mine: 0.07, swift: 0.22 };
+const MAX_MINES = 8;
+const FLY_OUT = 0.5;
 
 /** Every flying thing: own grenades and spells, teammates' copies, enemy orbs. */
 export class Shots {
@@ -100,7 +112,15 @@ export class Shots {
   }
 
   own(s: OwnShot, mine = true) {
-    this.own_.push({ ...s, p: { ...s.p }, v: { ...s.v }, mine, trail: 0, target: null, seen: new Set(), turns: 0, prev: { ...(s.from ?? s.p) } });
+    this.own_.push({ ...s, p: { ...s.p }, v: { ...s.v }, mine, trail: 0, target: null, seen: new Set(), turns: 0, prev: { ...(s.from ?? s.p) }, age: 0, set: false });
+  }
+  /** The weapon behind a shot, with what the bench has done to it. */
+  private defOf(kind: FlyingKind) {
+    return this.g.combat?.def(WEAPON_OF[kind]) ?? gunDef(WEAPON_OF[kind]);
+  }
+  /** Sets off every mine this player has laid. */
+  detonate() {
+    for (const s of this.own_) if (s.kind === "mine" && s.mine && s.age > 0.15) s.life = 0;
   }
   foe(kind: ProjKind, list: [number, number, number, number, number, number][], dmg: number, home: number) {
     for (const [x, y, z, vx, vy, vz] of list) {
@@ -137,8 +157,9 @@ export class Shots {
     for (let i = this.own_.length - 1; i >= 0; i--) {
       const s = this.own_[i];
       s.life -= dt;
-      if (s.kind === "arrow" || s.kind === "disc" || s.kind === "needle") {
-        if (!this.fly(s, WEAPON_OF[s.kind], dt)) this.own_.splice(i, 1);
+      s.age += dt;
+      if (isFlying(s.kind)) {
+        if (!this.fly(s, s.kind, dt)) this.own_.splice(i, 1);
         continue;
       }
       if (s.home) {
@@ -182,14 +203,20 @@ export class Shots {
   }
 
   /** Arrows pass through, discs turn from wall to wall and to the next enemy, needles bend toward theirs. False when it is spent. */
-  private fly(s: Live, id: (typeof WEAPON_OF)[keyof typeof WEAPON_OF], dt: number): boolean {
+  private fly(s: Live, kind: FlyingKind, dt: number): boolean {
     const { world, fx, audio, combat } = this.g;
-    const def = combat?.def(id) ?? gunDef(id);
+    const def = this.defOf(kind);
     const color = OWN[s.kind].color;
     if (s.kind === "needle") {
       if (!s.target || !this.g.enemies.views.has(s.target.id)) s.target = this.ahead(s, 26, 0.86);
       if (s.target) this.steer(s, center(s.target), 9 * dt);
     }
+    if (s.kind === "star") {
+      if (!s.target || !this.g.enemies.views.has(s.target.id)) s.target = this.ahead(s, 40, 0.3);
+      if (s.target && s.age > 0.12) this.steer(s, center(s.target), 6 * dt);
+    }
+    if (s.kind === "mine" && s.set) return this.wait(s);
+    if (s.kind === "swift" && this.homeward(s, dt)) return false;
     s.v.y -= s.grav * dt;
     let left = dt;
     for (let hop = 0; hop < 3 && left > 1e-4; hop++) {
@@ -198,7 +225,7 @@ export class Shots {
       const step = len * left;
       const wall = world.raycast(s.p, d, step);
       const max = wall?.t ?? step;
-      const foe = s.mine || s.kind === "disc" ? combat?.targets(s.p, d, max + 0.1, s.kind === "disc" ? 0.34 : 0.14).find((t) => !s.seen.has(t.v.id)) : undefined;
+      const foe = s.mine || s.kind === "disc" ? combat?.targets(s.p, d, max + 0.1, PAD[kind] ?? 0.14).find((t) => !s.seen.has(t.v.id)) : undefined;
       const t = foe?.t ?? max;
       s.p = { x: s.p.x + d.x * t, y: s.p.y + d.y * t, z: s.p.z + d.z * t };
       this.streak(s, color);
@@ -206,7 +233,7 @@ export class Shots {
         s.seen.add(foe.v.id);
         fx.impact(s.p, { x: -d.x, y: -d.y, z: -d.z }, foe.weak ? 0xffe08a : color, true);
         if (s.mine && combat) {
-          combat.strike(foe.v, def, s.dmg, foe.weak, { ...s.p }, s.el);
+          combat.strike(foe.v, def, s.kind === "star" ? s.dmg * (1 + Math.min(1, s.age / 0.9)) : s.dmg, foe.weak, { ...s.p }, s.el);
           if (s.kind === "needle") combat.pin(foe.v, def, s.dmg, { ...s.p });
         }
         if ((s.pierce ?? 0) <= 0) return this.spent(s);
@@ -221,6 +248,24 @@ export class Shots {
           audio.play("disc_bounce", { at: s.p, vol: 0.6, vary: 0.12, gap: 0.05 });
         }
       } else if (wall) {
+        if (s.kind === "mine") {
+          s.set = true;
+          s.life = s.mine ? 14 : 5;
+          s.p = { x: s.p.x + wall.nx * 0.12, y: s.p.y + wall.ny * 0.12, z: s.p.z + wall.nz * 0.12 };
+          s.prev = { ...s.p };
+          audio.play("mine_set", { at: s.p, vol: 0.5, gap: 0.05 });
+          const laid = this.own_.filter((o) => o.kind === "mine" && o.set && o.mine);
+          if (s.mine && laid.length > MAX_MINES) laid[0].life = 0;
+          return true;
+        }
+        if (s.kind === "swift") {
+          fx.impact(s.p, { x: wall.nx, y: wall.ny, z: wall.nz }, color, false);
+          audio.play("disc_bounce", { at: s.p, vol: 0.6, rate: 1.3, gap: 0.05 });
+          s.p = { x: s.p.x + wall.nx * 0.2, y: s.p.y + wall.ny * 0.2, z: s.p.z + wall.nz * 0.2 };
+          if (++s.turns > 8) return this.caught(s);
+          this.turnBack(s);
+          break;
+        }
         if (s.kind !== "disc" || ++s.turns > 6) {
           fx.impact(s.p, { x: wall.nx, y: wall.ny, z: wall.nz }, color, false);
           return this.spent(s);
@@ -240,11 +285,45 @@ export class Shots {
     return s.life > 0 || this.spent(s);
   }
 
+  /** A laid mine glows and goes off when an enemy comes close. */
+  private wait(s: Live): boolean {
+    if (Math.random() < 0.06) this.g.fx.burst(s.p, { n: 1, color: 0xffd070, color2: 0xff5a1e, speed: 0.4, up: 1.4, size: 0.16, life: 0.6 });
+    if (s.mine && s.age > 0.4 && this.g.combat?.nearest(s.p, 2.6, new Set())) s.life = 0;
+    return s.life > 0 || this.spent(s);
+  }
+
+  private turnBack(s: Live) {
+    if (!s.set) s.seen.clear();
+    s.set = true;
+    s.v = { x: -s.v.x, y: -s.v.y, z: -s.v.z };
+  }
+  /** The blade flies out, then home to the hand. True when it is over. */
+  private homeward(s: Live, dt: number): boolean {
+    if (!s.set) {
+      if (s.age > FLY_OUT) this.turnBack(s);
+      return false;
+    }
+    const b = this.g.body.p;
+    const hand = s.mine ? { x: b.x, y: b.y + 1.2, z: b.z } : (s.from ?? s.p);
+    const d = Math.hypot(hand.x - s.p.x, hand.y - s.p.y, hand.z - s.p.z);
+    if (d < 1.7) return !this.caught(s);
+    this.steer(s, hand, 14 * dt + s.age * 0.05);
+    return false;
+  }
+  private caught(s: Live): false {
+    const { combat, audio, fx } = this.g;
+    if (s.mine && combat?.caught("swift")) {
+      audio.play("reload_end", { vol: 0.5, rate: 1.5 });
+      fx.burst(s.p, { n: 5, color: 0xffffff, color2: OWN.swift.color, speed: 4, size: 0.2, life: 0.25, streak: 1 });
+    }
+    return false;
+  }
+
   private streak(s: Live, color: number) {
     const { fx } = this.g;
-    const w = { arrow: 0.1, disc: 0.2, needle: 0.045 }[s.kind as "arrow" | "disc" | "needle"];
-    fx.beam(s.prev, s.p, color, w, s.kind === "needle" ? 0.09 : 0.2);
-    if (s.kind === "disc") fx.burst(s.p, { n: 1, color: 0xffffff, color2: color, speed: 1.5, size: 0.4, life: 0.2, shape: SHAPE.glint });
+    if (!isFlying(s.kind)) return;
+    fx.beam(s.prev, s.p, color, STREAK[s.kind], s.kind === "needle" ? 0.09 : 0.2);
+    if (s.kind === "disc" || s.kind === "swift" || s.kind === "star") fx.burst(s.p, { n: 1, color: 0xffffff, color2: color, speed: 1.5, size: 0.4, life: 0.2, shape: SHAPE.glint });
     else if (s.kind === "arrow" && s.r > 0) fx.burst(s.p, { n: 2, color: 0xffffff, color2: color, speed: 2, size: 0.2, life: 0.5, gravity: 3 });
     s.prev = { ...s.p };
   }
@@ -254,7 +333,11 @@ export class Shots {
     if (s.kind === "arrow" && s.r > 0) {
       fx.explosion(s.p, s.r, OWN.arrow.color);
       audio.play("explosion", { at: s.p, vol: 0.55, rate: 1.3 });
-      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, (this.g.combat?.def("bow") ?? WEAPONS.bow).dmg * 0.55 * s.dmg, "none", 6, false);
+      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, this.defOf("arrow").dmg * 0.55 * s.dmg, "none", 6, false);
+    } else if (s.kind === "ball" || s.kind === "mine") {
+      const def = this.defOf(s.kind);
+      if (s.mine) this.g.boom(s.p, def.aoe, def.dmg * (s.kind === "ball" ? 0.8 : 1) * s.dmg, s.el === "none" ? "fire" : s.el, 12);
+      if (s.mine) this.g.shakeAt(s.p, 0.5);
     } else if (s.kind === "disc") fx.burst(s.p, { n: 9, color: 0xffffff, color2: OWN.disc.color, speed: 6, size: 0.24, life: 0.4, streak: 1 });
     return false;
   }
@@ -304,6 +387,10 @@ export class Shots {
       case "arrow":
       case "disc":
       case "needle":
+      case "star":
+      case "ball":
+      case "mine":
+      case "swift":
         break;
       case "nade":
       case "fireball":

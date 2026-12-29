@@ -41,7 +41,7 @@ function placed<T>(pair: readonly [T, T], i: 0 | 1, id: T): [T, T] {
 
 const dps = (id: WeaponId) => {
   const w = WEAPONS[id];
-  return (w.dmg * w.pellets * w.rpm) / 60 / (1 + w.charge);
+  return (w.dmg * w.pellets * (w.burst ?? 1) * w.rpm) / 60 / (1 + w.charge);
 };
 const lamps = (v: number, low: number, high: number) => Math.max(1, Math.min(5, Math.round(1 + (4 * (v - low)) / (high - low))));
 
@@ -145,7 +145,7 @@ function WeaponNote({ game, id, buy }: { game: Game; id: WeaponId; buy: Buy }) {
       <dl className="gauges">
         <div><dt>Урон</dt><dd><Lamps n={lamps(dps(id), 80, 330)} max={5} label="Урон" /></dd></div>
         <div><dt>Дальность</dt><dd><Lamps n={lamps(Math.min(w.range, 120), 10, 120)} max={5} label="Дальность" /></dd></div>
-        <div><dt>Магазин</dt><dd>{w.mag}</dd></div>
+        <div><dt>Магазин</dt><dd>{w.kind === "melee" ? "не нужен" : w.mag}</dd></div>
       </dl>
       {!ownsWeapon(p, id) && <button className="primary" disabled={p.embers < w.cost} onClick={() => buy(w.cost, () => game.updateProfile((q) => { q.weapons.push(id); }))}>Купить <Ember />{w.cost}</button>}
     </div>

@@ -92,7 +92,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
             <div className="ammo">
               <Gun id={h.weapon} />
               <div><span style={{ color: css(h.seal ? ELEMENT_COLOR[h.seal] : WEAPONS[h.weapon].color) }}>{h.seal && <Icon name="seal" className="seal" />}{WEAPONS[h.weapon].name}</span><small><kbd>X</kbd> {WEAPONS[h.other].name}</small></div>
-              <b className={h.ammo <= h.mag * 0.25 ? "low" : ""}>{h.reloading > 0 ? <i style={{ transform: `scaleX(${h.reloading})` }} /> : h.ammo}</b><em>/{h.mag}</em>
+              {h.mag > 0 && <><b className={h.ammo <= h.mag * 0.25 ? "low" : ""}>{h.reloading > 0 ? <i style={{ transform: `scaleX(${h.reloading})` }} /> : h.ammo}</b><em>/{h.mag}</em></>}
             </div>
           </div>
           <div className="hud-bottom">

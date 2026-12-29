@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FIT_BY_ID, FIT_SLOTS, skinOf, type FitSlot, type GunGear, type SkinId } from "../data/gear";
+import { FIT_BY_ID, skinOf, slotsOf, type FitSlot, type GunGear, type SkinId } from "../data/gear";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import type { StyleOptions } from "./materials";
 
@@ -71,7 +71,7 @@ export function dressGun(gun: THREE.Mesh, id: WeaponId, gear?: GunGear) {
     n++;
   }
   front.divideScalar(Math.max(1, n)).setZ(box.min.z);
-  for (const slot of FIT_SLOTS) {
+  for (const slot of slotsOf(id)) {
     const f = FIT_BY_ID.get(gear.fit[slot] as never);
     if (!f) continue;
     const m = build(slot, f.id, f.color);

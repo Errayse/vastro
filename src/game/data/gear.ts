@@ -18,6 +18,8 @@ export const FAR = 22;
 
 export type FitSlot = "barrel" | "sight" | "mag" | "core";
 export const FIT_SLOTS: readonly FitSlot[] = ["barrel", "sight", "mag", "core"];
+/** A blade has neither a barrel nor a magazine: only its core can be changed. */
+export const slotsOf = (id: WeaponId): readonly FitSlot[] => (WEAPONS[id].kind === "melee" ? ["core"] : FIT_SLOTS);
 export const FIT_NAMES: Record<FitSlot, string> = { barrel: "Ствол", sight: "Прицел", mag: "Магазин", core: "Сердечник" };
 
 export type FitId =
@@ -76,7 +78,7 @@ export function gunDef(id: WeaponId, gear?: GunGear): GunDef {
   const d: GunDef = { ...WEAPONS[id], weak: 1, far: 1, speed: 1, proc: "none", procK: 0 };
   if (!gear) return d;
   d.dmg *= 1 + TEMPER_DMG * Math.min(TEMPER_MAX, gear.lvl);
-  for (const slot of FIT_SLOTS) {
+  for (const slot of slotsOf(id)) {
     const f = FIT_BY_ID.get(gear.fit[slot] as FitId);
     if (f?.slot === slot) f.apply(d);
   }

@@ -5,7 +5,7 @@ import { NATIVE } from "../data/classes";
 import { FAR, gunDef, type GunDef } from "../data/gear";
 import { isNative, masteryLevel } from "../data/meta";
 import { SPELLS, type SpellId } from "../data/spells";
-import { ELEMENT_COLOR, ELEMENTS, type Element, type WeaponId } from "../data/weapons";
+import { ELEMENT_COLOR, ELEMENTS, isFlying, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { weakPoint, type EnemyView } from "../render/actors";
 import { DECAL } from "../render/decals";
@@ -19,6 +19,7 @@ export interface Slot {
   seal?: Element;
 }
 const SEAL_DMG = 1.25;
+const LIFE: Partial<Record<WeaponDef["kind"], number>> = { disc: 3.4, star: 3, mine: 16, swift: 4 };
 interface RayTarget {
   v: EnemyView;
   t: number;
@@ -50,6 +51,17 @@ export class Combat {
   /** How far the bow was drawn for the arrow being loosed. */
   private draw = 1;
   private burning = 0;
+  /** Shots of a burst still to leave. */
+  private burst = 0;
+  private burstT = 0;
+  /** How far the barrels have spun up, 0 to 1. */
+  private spun = 0;
+  /** Blows in a row and the time left to go on with them. */
+  private combo = 0;
+  private comboT = 0;
+  /** The enemy a beam rests on and how hot it has become, 0 to 1. */
+  private beamOn = -1;
+  private beamHeat = 0;
   private readonly tmp = new THREE.Vector3();
   private readonly defs = new Map<WeaponId, GunDef>();
 
@@ -80,7 +92,7 @@ export class Combat {
     if (at >= 0) this.cur = at;
     this.slots[this.cur] = { id, ammo: this.magOf(id), seal };
     this.g.vm.setWeapon(id);
-    this.reloadT = this.charge = 0;
+    this.reloadT = this.charge = this.burst = this.spun = 0;
     this.swapT = 0.24;
   }
   /** Lays a weapon into a slot; one that is already in the other slot trades places. */
@@ -92,14 +104,15 @@ export class Combat {
     } else this.slots[i] = { id, ammo: this.magOf(id), seal };
     this.cur = i;
     this.g.vm.setWeapon(id);
-    this.reloadT = this.charge = 0;
+    this.reloadT = this.charge = this.burst = this.spun = 0;
     this.swapT = 0.24;
   }
   loadAll() {
     for (const s of this.slots) s.ammo = this.magOf(s.id);
   }
   magOf(id: WeaponId) {
-    return Math.max(1, Math.round(this.def(id).mag * this.g.stats.mag));
+    const d = this.def(id);
+    return d.kind === "melee" ? 1 : Math.max(1, Math.round(d.mag * this.g.stats.mag));
   }
 
   update(dt: number, active: boolean) {
@@ -121,6 +134,10 @@ export class Combat {
     audio.loop("flame_loop", this.burning > 0 ? 0.75 : 0);
     const slot = this.slots[this.cur];
     const def = this.weapon;
+    this.burstT -= dt;
+    if ((this.comboT -= dt) <= 0) this.combo = 0;
+    this.spun = clamp01(this.spun + (active && input.down("fire") && this.reloadT <= 0 && slot.ammo > 0 && def.spin ? dt / def.spin : -dt * 1.6));
+    if (this.fired <= 0) this.beamHeat = Math.max(0, this.beamHeat - dt * 2);
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
@@ -132,13 +149,28 @@ export class Combat {
     }
     if (active) {
       if (input.hit("swap") || (input.hit("w1") && this.cur !== 0) || (input.hit("w2") && this.cur !== 1)) this.swap();
-      if (input.hit("reload")) this.reload();
+      if (input.hit("reload")) {
+        if (def.kind === "mine") this.g.shots.detonate();
+        this.reload();
+      }
       if (input.hit("spell1")) this.cast(0);
       if (input.hit("spell2")) this.cast(1);
       if (input.hit("fire")) this.queued = true;
       const want = def.auto ? input.down("fire") : this.queued || input.down("fire");
       const ready = this.fireT <= 0 && this.swapT <= 0 && this.reloadT <= 0;
-      if (def.kind === "arrow") {
+      if (this.burst > 0) {
+        if (slot.ammo <= 0) this.burst = 0;
+        else if (this.burstT <= 0) this.fire(def, slot, true);
+      } else if (def.kind === "melee" && def.charge > 0) {
+        if (input.down("fire") && ready) {
+          if (this.charge === 0) audio.play("rail_charge", { vol: 0.35, rate: 0.55 });
+          this.charge = Math.min(1, Math.max(0.01, this.charge) + (dt * this.rate()) / def.charge);
+        } else if (this.charge > 0) {
+          this.draw = Math.max(0.15, this.charge);
+          this.charge = 0;
+          if (ready) this.fire(def, slot);
+        }
+      } else if (def.kind === "arrow") {
         if (input.down("fire") && ready && slot.ammo > 0) {
           if (this.charge === 0) audio.play("bow_draw", { vol: 0.7, rate: clamp(this.rate() * 0.9, 0.7, 2) });
           this.charge = Math.min(1, Math.max(0.01, this.charge) + (dt * this.rate()) / def.charge);
@@ -179,13 +211,15 @@ export class Combat {
 
   private rate() {
     const { stats, build } = this.g;
-    return stats.fireRate * this.g.skills.rate() * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
+    const blade = this.weapon.kind === "melee" ? stats.swing : 1;
+    const { spin } = this.weapon;
+    return stats.fireRate * blade * (spin ? lerp(0.28, 1, this.spun) : 1) * this.g.skills.rate() * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
   }
 
   swap() {
     this.cur = 1 - this.cur;
     this.reloadT = 0;
-    this.charge = 0;
+    this.charge = this.burst = this.spun = this.combo = 0;
     this.swapT = 0.24;
     this.queued = false;
     this.g.audio.play("weapon_swap", { vol: 0.7 });
@@ -194,7 +228,7 @@ export class Combat {
 
   reload() {
     const s = this.slots[this.cur];
-    if (this.reloadT > 0 || s.ammo >= this.magOf(s.id) || this.swapT > 0) return;
+    if (this.weapon.kind === "melee" || this.reloadT > 0 || s.ammo >= this.magOf(s.id) || this.swapT > 0) return;
     this.reloadDur = this.reloadT = this.weapon.reload / this.g.stats.reload;
     this.charge = 0;
     this.g.audio.play("reload_start", { vol: 0.8 });
@@ -207,6 +241,15 @@ export class Combat {
       s.ammo = Math.min(m, s.ammo + Math.ceil(m * f));
     }
     this.reloadT = 0;
+  }
+
+  /** A thrown blade is back in the hand. */
+  caught(id: WeaponId): boolean {
+    const s = this.slots.find((q) => q.id === id);
+    if (!s || s.ammo >= this.magOf(id)) return false;
+    s.ammo++;
+    if (s === this.slots[this.cur]) this.reloadT = 0;
+    return true;
   }
 
   /** Loads the weapon in hand at once. */
@@ -239,26 +282,39 @@ export class Combat {
     return m + this.g.skills.damage();
   }
 
-  private fire(def: GunDef, slot: Slot) {
+  private fire(def: GunDef, slot: Slot, follows = false) {
     const { body, stats, build, audio, vm, fx, skills } = this.g;
-    const last = slot.ammo === 1 && !!build.last;
-    if (!skills.shot(body.look(), def.kick)) slot.ammo--;
-    this.fireT = 60 / (def.rpm * this.rate());
+    const blade = def.kind === "melee";
+    const last = !blade && slot.ammo === 1 && !!build.last;
+    if (!skills.shot(body.look(), def.kick) && !blade) slot.ammo--;
+    if (follows) this.burst--;
+    else {
+      this.fireT = 60 / (def.rpm * this.rate());
+      this.burst = (def.burst ?? 1) - 1;
+    }
+    this.burstT = 0.065;
     this.fired = 0.15;
     const mastery = 1 + 0.02 * masteryLevel(this.g.profile.mastery[def.id] ?? 0) + (isNative(this.g.profile.cls, def.id) ? NATIVE : 0);
-    const mul = stats.dmg * mastery * (last ? 5 : 1) * (slot.seal ? SEAL_DMG : 1);
+    const mul = stats.dmg * (blade ? stats.melee * skills.blade() : stats.gun) * mastery * (last ? 5 : 1) * (slot.seal ? SEAL_DMG : 1);
     let volleys = 1 + Math.floor(stats.multishot);
     if (Math.random() < stats.multishot % 1) volleys++;
     const muzzle = this.muzzle();
     const ends: V3[] = [];
     for (let i = 0; i < volleys; i++) this.volley(def, mul, i > 0 ? 0.025 : 0, muzzle, ends);
     skills.afterShot();
+    if (blade) {
+      this.audioBlade(def);
+      this.g.kick(def.kick * 0.4);
+      this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 7).map(round) } });
+      return;
+    }
     vm.shot(def.kick, last ? 0xfff0a0 : def.color);
     const mag = this.magOf(def.id);
     if (def.kind === "cone") {
       if (this.burning <= 0) audio.play("shot_flame", { vol: 0.8 });
       this.burning = 0.16;
-    } else audio.shot(def.id, { vol: def.id === "smg" || def.id === "tesla" || def.id === "needle" ? 0.7 : 0.95, weight: Math.min(1, def.kick * (last ? 1.6 : 0.8)) });
+    } else if (def.kind === "beam") audio.play("shot_thread", { vol: 0.5, rate: 0.9 + 0.7 * this.beamHeat, gap: 0.11 });
+    else audio.shot(def.id, { vol: def.kick < 0.3 ? 0.7 : 0.95, weight: Math.min(1, def.kick * (last ? 1.6 : 0.8)) });
     // The magazine is heard running out: the last rounds ring higher and higher.
     if (mag > 3 && slot.ammo > 0 && slot.ammo <= Math.max(2, mag * 0.25)) audio.play("ammo_low", { vol: 0.5, rate: 1.35 - (0.35 * slot.ammo) / (mag * 0.25), vary: 0, gap: 0.05 });
     this.eject(def);
@@ -280,9 +336,10 @@ export class Combat {
     const { body, fx } = this.g;
     const m = this.muzzle();
     const look = body.look();
+    if (def.kind === "beam") return;
     fx.burst(m, { n: def.auto ? 1 : 3, color: 0xb9c0d8, color2: 0x7d84a4, speed: 0.5, up: 0.7, size: 0.14, grow: 0.7, life: 0.55, drag: 2, add: 0, shape: SHAPE.puff, dir: { x: look.x * 1.6 + body.v.x * 0.8, y: look.y * 1.6, z: look.z * 1.6 + body.v.z * 0.8 } });
     fx.burst(m, { n: def.auto ? 2 : 6, color: 0xffffff, color2: def.color, speed: 3, size: 0.05, life: 0.22, streak: 1, gravity: 9, dir: { x: look.x * 9 + body.v.x, y: look.y * 9, z: look.z * 9 + body.v.z } });
-    if (def.kind !== "hitscan" || def.id === "revolver" || def.id === "rail") return;
+    if (def.kind !== "hitscan" || def.id === "revolver" || def.id === "rail" || def.id === "hopper") return;
     const eye = body.eyePos();
     const right = { x: -Math.cos(body.yaw), z: Math.sin(body.yaw) };
     const k = 2 + Math.random() * 1.4;
@@ -297,7 +354,8 @@ export class Combat {
       case "hitscan":
         for (let i = 0; i < def.pellets; i++) {
           const d = jitter(look, def.spread + this.bloom + extra);
-          const end = this.ray(eye, d, def, mul);
+          const end = this.ray(eye, d, def, mul, def.bounce ?? 0, ends);
+          if (def.burst && this.burst === 0) this.g.boom(end, def.aoe, def.dmg * 0.8 * mul, this.rollElement(def), 5);
           ends.push(end);
           fx.beam(muzzle, end, def.color, def.id === "rail" ? 0.22 : 0.05, def.id === "rail" ? 0.3 : 0.075);
         }
@@ -331,6 +389,33 @@ export class Combat {
         this.launch(def, eye, look, { x: d.x * 46 * def.speed, y: d.y * 46 * def.speed, z: d.z * 46 * def.speed }, mul * this.situational(12), 0, 0, 0);
         break;
       }
+      case "star":
+        for (let i = 0; i < def.pellets; i++) {
+          const d = jitter(look, def.spread + extra);
+          this.launch(def, eye, look, { x: d.x * 30 * def.speed, y: d.y * 30 * def.speed + 2, z: d.z * 30 * def.speed }, mul * this.situational(20), 0, 0, 0);
+        }
+        break;
+      case "ball": {
+        const d = jitter(look, def.spread + extra);
+        this.launch(def, eye, look, { x: d.x * 38 * def.speed, y: d.y * 38 * def.speed + 2, z: d.z * 38 * def.speed }, mul * this.situational(12), def.pierce, def.aoe, 13);
+        break;
+      }
+      case "mine": {
+        const d = jitter(look, def.spread + extra * 3);
+        this.launch(def, eye, look, { x: d.x * 32 * def.speed, y: d.y * 32 * def.speed + 3, z: d.z * 32 * def.speed }, mul * this.situational(12), 0, def.aoe, 20);
+        break;
+      }
+      case "swift": {
+        const d = jitter(look, def.spread + extra * 3);
+        this.launch(def, eye, look, { x: d.x * 44 * def.speed, y: d.y * 44 * def.speed, z: d.z * 44 * def.speed }, mul * this.situational(12), def.pierce, 0, 0);
+        break;
+      }
+      case "beam":
+        this.beam(def, mul, muzzle, eye, look, ends);
+        break;
+      case "melee":
+        this.slash(def, mul, eye, look, ends);
+        break;
       case "cone":
         this.cone(def, mul, muzzle, eye, look, ends);
         break;
@@ -343,8 +428,9 @@ export class Combat {
   private launch(def: GunDef, eye: V3, look: V3, v: V3, mul: number, pierce: number, r: number, grav: number) {
     const m = this.muzzle();
     const p = { x: eye.x + look.x * 0.7, y: eye.y + look.y * 0.7, z: eye.z + look.z * 0.7 };
-    const kind = def.kind === "arrow" ? "arrow" : def.kind === "disc" ? "disc" : "needle";
-    this.g.shots.own({ kind, p, v, grav, r, dmg: mul, el: this.rollElement(def), life: kind === "disc" ? 3.4 : 2.4, home: 0, pierce, from: m });
+    const { kind } = def;
+    if (!isFlying(kind)) return;
+    this.g.shots.own({ kind, p, v, grav, r, dmg: mul, el: this.rollElement(def), life: LIFE[kind] ?? 2.4, home: 0, pierce, from: m });
     this.g.send({ k: "fx", fx: { f: "throw", w: def.id, p: round(m), v: round(v) } });
   }
 
@@ -369,6 +455,96 @@ export class Combat {
     const e = { x: eye.x + look.x * end, y: eye.y + look.y * end, z: eye.z + look.z * end };
     if (end < reach && Math.random() < 0.12) fx.mark(e, 1.3, DECAL.scorch, 1.5);
     ends.push(e);
+  }
+
+  /** A ray that grows hotter while it rests on one enemy. */
+  private beam(def: GunDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
+    const { world, fx } = this.g;
+    const max = world.raycast(eye, look, def.range)?.t ?? def.range;
+    const hit = this.targets(eye, look, max, 0.32)[0];
+    const t = hit?.t ?? max;
+    const end = { x: eye.x + look.x * t, y: eye.y + look.y * t, z: eye.z + look.z * t };
+    if (hit) {
+      if (hit.v.id !== this.beamOn) this.beamHeat *= 0.25;
+      this.beamOn = hit.v.id;
+      this.beamHeat = Math.min(1, this.beamHeat + 0.035);
+      this.strike(hit.v, def, mul * lerp(1, 2.5, this.beamHeat) * this.situational(t), hit.weak, end);
+    }
+    fx.beam(muzzle, end, def.color, 0.05 + 0.13 * this.beamHeat, 0.09);
+    if (Math.random() < 0.5) fx.impact(end, { x: -look.x, y: -look.y, z: -look.z }, def.color, !!hit);
+    ends.push(end);
+  }
+
+  /** A blow: it carries the hero to an enemy just out of reach, then cuts everyone in the arc. Each one hit raises a shield. */
+  private slash(def: GunDef, mul: number, eye: V3, look: V3, ends: V3[]) {
+    const { body, fx, stats, vm } = this.g;
+    const power = def.charge > 0 ? this.draw : 1;
+    this.combo++;
+    this.comboT = 1.1;
+    const heavy = def.charge > 0 ? power >= 0.98 : this.combo % 3 === 0;
+    const reach = def.range * stats.reach;
+    const side = this.combo % 2 ? 1 : -1;
+    vm.swing(side, heavy, Math.min(0.34, 48 / (def.rpm * this.rate())));
+    const near = this.targets(eye, look, 9, 1.1).find((t) => this.g.world.clear(eye, center(t.v)));
+    let wait = 0.07;
+    if (near && near.t > reach * 0.7) {
+      const pull = clamp(near.t * 3.6, 12, 22);
+      wait = clamp((near.t - reach * 0.7) / (pull * 0.8), wait, 0.26);
+      body.v.x = look.x * pull;
+      body.v.z = look.z * pull;
+      if (look.y > 0.15 || !body.grounded) body.v.y = Math.max(body.v.y, look.y * pull + 2);
+    }
+    const right = { x: -Math.cos(body.yaw), z: Math.sin(body.yaw) };
+    const arc = Array.from({ length: 7 }, (_, i) => {
+      const a = ((i / 6) * 2 - 1) * Math.min(1.2, def.spread) * side;
+      const c = Math.cos(a) * reach * 0.85;
+      const s = Math.sin(a) * reach * 0.85;
+      return { x: eye.x + look.x * c + right.x * s, y: eye.y - 0.35 + look.y * c + (i / 6 - 0.5) * 0.7, z: eye.z + look.z * c + right.z * s };
+    });
+    arc.slice(1).forEach((b, i) => fx.beam(arc[i], b, def.color, (heavy ? 0.22 : 0.12) * (0.4 + i / 6), 0.16));
+    ends.push(...arc);
+    // The blade lands a moment after the click, when the lunge has closed the gap.
+    const sprint = def.id === "twins" && body.sinceDash < 0.6 ? 2 : 1;
+    const k = mul * sprint * lerp(0.35, 1, power);
+    this.g.later(wait, () => this.cut(def, k, heavy, reach));
+  }
+
+  private cut(def: GunDef, mul: number, heavy: boolean, reach: number) {
+    const { body, fx, stats, skills, world } = this.g;
+    if (!this.g.standing) return;
+    const eye = body.eyePos();
+    const look = body.look();
+    const hits = [...this.g.enemies.views.values()].flatMap((v) => {
+      const c = center(v);
+      const r = ENEMIES[v.type].r;
+      const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z) || 1;
+      if (d - r > reach) return [];
+      const off = Math.acos(clamp(((c.x - eye.x) * look.x + (c.y - eye.y) * look.y + (c.z - eye.z) * look.z) / d, -1, 1));
+      return off <= def.spread + Math.atan2(r, d) && world.clear(eye, c) ? [{ v, c, d }] : [];
+    }).sort((a, b) => a.d - b.d).slice(0, def.pierce + 1);
+    for (const { v, c, d } of hits) {
+      this.strike(v, def, mul * this.situational(Math.min(d, 8)), false, c, heavy && def.id === "match" ? "fire" : undefined);
+      fx.impact(c, { x: -look.x, y: -look.y, z: -look.z }, def.color, true);
+      skills.bladeHit();
+    }
+    if (hits.length) {
+      const n = Math.min(3, hits.length);
+      this.g.addShield(n * (1 + def.dmg * 0.055) * stats.guard, 0.35);
+      if (stats.leech > 0) this.g.heal(n * stats.leech * stats.maxHp * Math.min(2, def.dmg / 45), true);
+      if (def.id === "scythe") for (const s of this.spells) if (s.cd > 0) s.cd = Math.max(0.01, s.cd - 0.25 * hits.length);
+      this.g.audio.play("blade_hit", { vol: heavy ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 260, 0.8, 1.3), gap: 0.04 });
+      this.g.shake(heavy ? 0.4 : 0.14);
+    }
+    if (!heavy || !def.aoe) return;
+    const p = { x: eye.x + look.x * reach * 0.6, y: Math.max(eye.y - 0.7 + look.y * reach * 0.6, body.p.y + 0.4), z: eye.z + look.z * reach * 0.6 };
+    this.g.boom(p, def.aoe, def.dmg * 0.6 * mul, def.id === "match" ? "fire" : "none", def.id === "hammer" ? 17 : 8);
+    if (def.id !== "hammer") return;
+    fx.slam({ ...p, y: body.p.y }, def.aoe, def.color);
+    this.g.audio.play("slam", { vol: 0.6, rate: 1.1 });
+  }
+
+  private audioBlade(def: GunDef) {
+    this.g.audio.play(def.id === "hammer" || def.id === "scythe" ? "shot_scythe" : "shot_match", { vol: 0.8, rate: def.id === "twins" ? 1.35 : def.id === "hammer" ? 0.8 : 1, vary: 0.08 });
   }
 
   /** A needle stuck: the eighth sets all of them off. */
@@ -417,7 +593,7 @@ export class Combat {
     return out.sort((a, b) => a.t - b.t);
   }
 
-  private ray(o: V3, d: V3, def: GunDef, mul: number): V3 {
+  private ray(o: V3, d: V3, def: GunDef, mul: number, bounces = 0, ends: V3[] = []): V3 {
     const { world, fx, audio } = this.g;
     const wall = world.raycast(o, d, def.range);
     const max = wall?.t ?? def.range;
@@ -437,6 +613,21 @@ export class Combat {
     if (wall && end === max) {
       fx.impact(e, { x: wall.nx, y: wall.ny, z: wall.nz }, def.color, false);
       if (def.pierce) audio.play("explosion", { vol: 0.25, at: e });
+      if (bounces > 0) {
+        const from = { x: e.x + wall.nx * 0.12, y: e.y + wall.ny * 0.12, z: e.z + wall.nz * 0.12 };
+        const k = 2 * (d.x * wall.nx + d.y * wall.ny + d.z * wall.nz);
+        let next = { x: d.x - wall.nx * k, y: d.y - wall.ny * k, z: d.z - wall.nz * k };
+        const foe = this.nearest(from, 24, new Set());
+        const c = foe && center(foe);
+        if (c && world.clear(from, c)) {
+          const l = Math.hypot(c.x - from.x, c.y - from.y, c.z - from.z) || 1;
+          next = { x: (c.x - from.x) / l, y: (c.y - from.y) / l, z: (c.z - from.z) / l };
+        }
+        const to = this.ray(from, next, def, mul * 1.3, bounces - 1, ends);
+        ends.push(to);
+        fx.beam(from, to, def.color, 0.06, 0.13);
+        audio.play("ricochet", { at: from, vol: 0.5, vary: 0.15, gap: 0.04 });
+      }
     }
     return e;
   }
@@ -453,7 +644,7 @@ export class Combat {
     const crit = weak || Math.random() < def.crit + s.crit;
     const body = this.g.body.p;
     const far = def.far !== 1 && Math.hypot(v.x - body.x, v.z - body.z) > FAR ? def.far : 1;
-    const dmg = def.dmg * mul * far * (crit ? s.critMul : 1) * (weak ? def.weak : 1);
+    const dmg = def.dmg * mul * far * (crit ? s.critMul : s.noncrit) * (weak ? def.weak : 1) * this.g.skills.opener(v);
     this.hit(v, dmg, crit, el, p, true);
   }
 

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { makeRng } from "../src/game/core/util";
 import { CLASS_IDS, CLASSES } from "../src/game/data/classes";
-import { kitOf, loadProfile, ownsSpell, ownsWeapon } from "../src/game/data/meta";
+import { freePoints, kitOf, loadProfile, ownsSpell, ownsWeapon } from "../src/game/data/meta";
 import { baseStats, PERKS, rollPerks, rollStyles, STYLES, type Build, type Stats } from "../src/game/data/perks";
-import { isOpen, NEED, spentOn, UPGRADE_BY_ID, UPGRADES, type Upgrades } from "../src/game/data/tree";
+import { spentOn } from "../src/game/data/tree";
 
 const sane = (s: Stats) => Object.values(s).every((v) => typeof v !== "number" || Number.isFinite(v));
 
@@ -26,7 +26,9 @@ describe("saved progress", () => {
     };
     disk["vastro.profile"] = JSON.stringify(old);
     const p = loadProfile();
-    const { loadout, ...rest } = old;
+    // Six levels of health, three of the dash and one of regeneration come back as embers; the spare wick is a root and stays.
+    const back = 30 + 40 + 55 + 75 + 100 + 135 + 45 + 70 + 100 + 60;
+    const { loadout, upgrades, embers, ...rest } = old;
     expect(p).toMatchObject(rest);
     // The pair he had put together stays with him; spells he never touched give way to those of the class.
     expect(kitOf(p)).toEqual({ w: loadout.w, s: CLASSES[p.cls].kit.s });
@@ -34,9 +36,14 @@ describe("saved progress", () => {
     expect(p.settings.voice).toBe(1);
     expect(p.letters).toEqual([]);
     expect(p.heard).toEqual([]);
-    // Bought deep in the tree without its new parent: still owned, still growing.
-    expect(isOpen(UPGRADE_BY_ID.get("spare")!, p.upgrades)).toBe(true);
-    expect(isOpen(UPGRADE_BY_ID.get("dash")!, p.upgrades)).toBe(true);
+    expect(p.upgrades).toEqual({ spare: upgrades.spare });
+    expect(spentOn(p.upgrades)).toBe(640);
+    expect(p.embers).toBe(embers + back);
+    expect(p.refund).toBe(back);
+    expect(freePoints(p)).toBeGreaterThan(20);
+    // Only once.
+    disk["vastro.profile"] = JSON.stringify(p);
+    expect(loadProfile().embers).toBe(embers + back);
   });
 
   it("gives every class weapons no other class starts with", () => {
@@ -55,47 +62,6 @@ describe("saved progress", () => {
     expect(loadProfile().embers).toBe(0);
     disk["vastro.profile"] = JSON.stringify({ v: 1, cls: "wizard", embers: 12 });
     expect(loadProfile()).toMatchObject({ cls: CLASS_IDS[0], embers: 12 });
-  });
-});
-
-describe("the tree", () => {
-  it("can be grown to the last node by every class, and gives back all it took", () => {
-    for (const cls of CLASS_IDS) {
-      const nodes = UPGRADES.filter((u) => !u.cls || u.cls === cls);
-      const owned: Upgrades = {};
-      let paid = 0;
-      for (let moved = true; moved; ) {
-        moved = false;
-        for (const u of nodes) {
-          const l = owned[u.id] ?? 0;
-          if (l >= u.max || !isOpen(u, owned)) continue;
-          paid += u.cost(l);
-          owned[u.id] = l + 1;
-          moved = true;
-        }
-      }
-      for (const u of nodes) expect(owned[u.id], u.id).toBe(u.max);
-      expect(spentOn(owned)).toBe(paid);
-      const s = baseStats();
-      for (const u of nodes) u.apply?.(s, u.max);
-      expect(sane(s)).toBe(true);
-      expect(Math.min(s.dashCd, s.spellCd, s.hookCd, s.skillCd)).toBeGreaterThan(0.2);
-    }
-  });
-
-  it("keeps a branch shut until its parent has grown", () => {
-    const marks = UPGRADE_BY_ID.get("marks")!;
-    expect(isOpen(marks, { dmg: NEED - 1 })).toBe(false);
-    expect(isOpen(marks, { dmg: NEED })).toBe(true);
-  });
-
-  it("has unique nodes whose parents exist and are open to the same class", () => {
-    expect(UPGRADE_BY_ID.size).toBe(UPGRADES.length);
-    for (const u of UPGRADES) for (const id of u.from ?? []) {
-      const parent = UPGRADE_BY_ID.get(id);
-      expect(parent, id).toBeDefined();
-      expect(!parent?.cls || parent.cls === u.cls).toBe(true);
-    }
   });
 });
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { CHARM_SLOTS, CHARMS, FIT_NAMES, FIT_SLOTS, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
+import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
 import { isNative, ownsWeapon, type Profile } from "@/game/data/meta";
 import { WEAPON_IDS, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
@@ -87,7 +87,7 @@ function GunBench({ game }: { game: Game }) {
   const gear: GunGear = p.gear[id] ?? { lvl: 0, fit: {} };
   const now = gunDef(id, gear);
   const bare = gunDef(id);
-  const perSecond = (d: typeof now) => (d.dmg * d.pellets * d.rpm) / 60 / (1 + d.charge);
+  const perSecond = (d: typeof now) => (d.dmg * d.pellets * (d.burst ?? 1) * d.rpm) / 60 / (1 + d.charge);
   const change = (f: (g: GunGear) => void) => (q: Profile) => {
     const next: GunGear = { lvl: gear.lvl, fit: { ...gear.fit } };
     f(next);
@@ -118,8 +118,12 @@ function GunBench({ game }: { game: Game }) {
       <div className="plate temper" style={tone(WEAPONS[id].color)}>
         <dl className="gauges">
           <Gauge name="Урон в секунду" now={perSecond(now)} bare={perSecond(bare)} />
-          <Gauge name="Магазин" now={now.mag} bare={bare.mag} />
-          <Gauge name="Перезарядка" now={now.reload} bare={bare.reload} digits={2} less unit=" с" />
+          {now.kind !== "melee" && (
+            <>
+              <Gauge name="Магазин" now={now.mag} bare={bare.mag} />
+              <Gauge name="Перезарядка" now={now.reload} bare={bare.reload} digits={2} less unit=" с" />
+            </>
+          )}
           <Gauge name="Дальность" now={now.range} bare={bare.range} unit=" м" />
           <Gauge name="Крит" now={now.crit * 100} bare={bare.crit * 100} unit="%" />
         </dl>
@@ -129,7 +133,7 @@ function GunBench({ game }: { game: Game }) {
           <button className="primary" disabled={cost === undefined || p.parts < cost} onClick={() => pay(game, "parts", cost, "tree_buy", change((g) => { g.lvl++; }))}>{cost === undefined ? "Закалено" : <>Закалить <Part />{cost}</>}</button>
         </div>
       </div>
-      {FIT_SLOTS.map((slot) => (
+      {slotsOf(id).map((slot) => (
         <section key={slot}>
           <h3>{FIT_NAMES[slot]}</h3>
           <div className="fits">

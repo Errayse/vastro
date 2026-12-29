@@ -1,7 +1,7 @@
 import { CLASS_IDS, CLASSES, isClass, type ClassId, type Kit } from "./classes";
 import type { CharmId, FitId, GunGear, SkinId } from "./gear";
 import type { SpellId } from "./spells";
-import type { Upgrades } from "./tree";
+import { pointsAt, rooted, settleOld, type Upgrades } from "./tree";
 import type { WeaponId } from "./weapons";
 
 export interface Settings {
@@ -26,7 +26,12 @@ export interface Profile {
   cls: ClassId;
   embers: number;
   xp: number;
+  /** Roots: bought with embers, the same for every hero. */
   upgrades: Upgrades;
+  /** Nodes each hero has taken on the tree. */
+  passives: Partial<Record<ClassId, string[]>>;
+  /** Embers the old tree gave back, until the player has seen the note. */
+  refund: number;
   weapons: WeaponId[];
   spells: SpellId[];
   /** What each class takes along; a missing one starts with its own kit. */
@@ -60,7 +65,7 @@ const NAMES = ["Фитиль", "Искра", "Копоть", "Заря", "Луч
 const any = (n: number) => Math.floor(Math.random() * n);
 /** A random name and flame, so a fresh crew can tell each other apart without any setup. */
 export const defaultProfile = (): Profile => ({
-  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, weapons: [], spells: ["fire", "frost"],
+  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, passives: {}, refund: 0, weapons: [], spells: ["fire", "frost"],
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
   settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
@@ -72,9 +77,14 @@ export const xpForLevel = (lvl: number) => 60 * (lvl - 1) ** 2;
 /** Kills with a weapon raise its mastery, up to +20% damage at level 10. */
 export const masteryLevel = (kills: number) => Math.min(10, Math.floor(Math.sqrt(kills / 15)));
 
+/** What the current hero has taken on the tree. */
+export const takenBy = (p: Profile): readonly string[] => p.passives[p.cls] ?? [];
+/** Points the current hero can still place. */
+export const freePoints = (p: Profile) => pointsAt(levelFromXp(p.xp)) - takenBy(p).length;
+
 export const kitOf = (p: Profile): Kit => p.kits[p.cls] ?? CLASSES[p.cls].kit;
-export const isNative = (cls: ClassId, id: WeaponId) => CLASSES[cls].kit.w.includes(id);
-export const ownsWeapon = (p: Profile, id: WeaponId) => p.weapons.includes(id) || isNative(p.cls, id);
+export const isNative = (cls: ClassId, id: WeaponId) => CLASSES[cls].kit.w.includes(id) || CLASSES[cls].arms.includes(id);
+export const ownsWeapon = (p: Profile, id: WeaponId) => p.weapons.includes(id) || CLASSES[p.cls].kit.w.includes(id);
 export const ownsSpell = (p: Profile, id: SpellId) => p.spells.includes(id) || CLASSES[p.cls].kit.s.includes(id);
 
 /** Until 1.2 all classes shared one loadout. What the player had chosen himself stays with the class he played. */
@@ -99,8 +109,13 @@ export function loadProfile(): Profile {
     const { loadout, ...p } = JSON.parse(raw) as Partial<Profile> & { loadout?: Kit };
     if (p.v !== 1) return base;
     const cls = isClass(p.cls) ? p.cls : base.cls;
+    const old = settleOld(p.upgrades ?? {});
+    const xp = Number(p.xp) || 0;
+    const passives: Profile["passives"] = {};
+    for (const c of CLASS_IDS) if (Array.isArray(p.passives?.[c])) passives[c] = rooted(c, p.passives[c], pointsAt(levelFromXp(xp)));
     return {
-      ...base, ...p, cls,
+      ...base, ...p, cls, xp, passives,
+      upgrades: old.upgrades, embers: (Number(p.embers) || 0) + old.embers, refund: (Number(p.refund) || 0) + old.embers,
       kits: p.kits ?? inherited(cls, loadout),
       stats: { ...base.stats, ...p.stats },
       settings: { ...base.settings, ...p.settings },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { CLASS_IDS } from "../src/game/data/classes";
-import { CHARMS, FIT_SLOTS, FITS, gunDef, ownsSkin, skinFor, SKINS, TEMPER_MAX } from "../src/game/data/gear";
+import { CHARMS, FIT_SLOTS, slotsOf, FITS, gunDef, ownsSkin, skinFor, SKINS, TEMPER_MAX } from "../src/game/data/gear";
 import { defaultProfile } from "../src/game/data/meta";
 import { baseStats } from "../src/game/data/perks";
 import { guestOf, TALKS, talkOf, type Memory } from "../src/game/data/talks";
@@ -81,10 +81,10 @@ describe("gear", () => {
   it("changes every weapon by every attachment and keeps the numbers sane", () => {
     for (const id of WEAPON_IDS) {
       expect(gunDef(id)).toMatchObject(WEAPONS[id]);
-      for (const f of FITS) {
+      for (const f of FITS.filter((q) => slotsOf(id).includes(q.slot))) {
         const d = gunDef(id, { lvl: 0, fit: { [f.slot]: f.id } });
         expect(d, `${id} ${f.id}`).not.toEqual(gunDef(id));
-        for (const v of [d.dmg, d.rpm, d.mag, d.reload, d.range]) expect(v).toBeGreaterThan(0);
+        for (const v of [d.dmg, d.rpm, d.mag, ...(d.kind === "melee" ? [] : [d.reload]), d.range]) expect(v).toBeGreaterThan(0);
       }
       const best = gunDef(id, { lvl: TEMPER_MAX, fit: { barrel: "heavy", sight: "spyglass", mag: "spring", core: "ember_core" } });
       expect(best.dmg * best.rpm).toBeLessThan(WEAPONS[id].dmg * WEAPONS[id].rpm * 1.8);

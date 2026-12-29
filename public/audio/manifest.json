@@ -1415,12 +1415,100 @@
   "loopEnd": 0.5,
   "dur": 0.5
  },
- "music_boss_3": {
-  "file": "music_boss_3.mp3",
-  "loop": true,
-  "gain": 0.68,
-  "loopStart": 0.09288,
-  "loopEnd": 73.939025,
-  "dur": 74.032086
+ "shot_salute": {
+  "file": "shot_salute.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 0.304331,
+  "dur": 0.304331
+ },
+ "shot_spinner": {
+  "file": "shot_spinner.mp3",
+  "loop": false,
+  "gain": 0.36,
+  "loopStart": 0,
+  "loopEnd": 0.2,
+  "dur": 0.2
+ },
+ "shot_hopper": {
+  "file": "shot_hopper.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 0.299025,
+  "dur": 0.299025
+ },
+ "shot_swift": {
+  "file": "shot_swift.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 0.422132,
+  "dur": 0.422132
+ },
+ "shot_cannon": {
+  "file": "shot_cannon.mp3",
+  "loop": false,
+  "gain": 0.75,
+  "loopStart": 0,
+  "loopEnd": 0.680612,
+  "dur": 0.680612
+ },
+ "shot_mine": {
+  "file": "shot_mine.mp3",
+  "loop": false,
+  "gain": 0.55,
+  "loopStart": 0,
+  "loopEnd": 0.34712,
+  "dur": 0.34712
+ },
+ "mine_set": {
+  "file": "mine_set.mp3",
+  "loop": false,
+  "gain": 0.45,
+  "loopStart": 0,
+  "loopEnd": 0.27551,
+  "dur": 0.27551
+ },
+ "shot_thread": {
+  "file": "shot_thread.mp3",
+  "loop": false,
+  "gain": 0.34,
+  "loopStart": 0,
+  "loopEnd": 0.232834,
+  "dur": 0.232834
+ },
+ "shot_pleiad": {
+  "file": "shot_pleiad.mp3",
+  "loop": false,
+  "gain": 0.48,
+  "loopStart": 0,
+  "loopEnd": 0.616259,
+  "dur": 0.616259
+ },
+ "shot_match": {
+  "file": "shot_match.mp3",
+  "loop": false,
+  "gain": 0.46,
+  "loopStart": 0,
+  "loopEnd": 0.227075,
+  "dur": 0.227075
+ },
+ "shot_scythe": {
+  "file": "shot_scythe.mp3",
+  "loop": false,
+  "gain": 0.55,
+  "loopStart": 0,
+  "loopEnd": 0.372336,
+  "dur": 0.372336
+ },
+ "blade_hit": {
+  "file": "blade_hit.mp3",
+  "loop": false,
+  "gain": 0.58,
+  "loopStart": 0,
+  "loopEnd": 0.25483,
+  "dur": 0.25483
  }
 }
