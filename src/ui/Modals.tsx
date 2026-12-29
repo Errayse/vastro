@@ -7,6 +7,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Art, Face, Gun, Lamps, tone } from "./art";
 import { Spark } from "./icons";
+import { Kick } from "./Kick";
 import { SettingsPanel } from "./Settings";
 
 export function Modals({ game, s }: { game: Game; s: UiState }) {
@@ -152,6 +153,7 @@ function Pause({ game, s }: { game: Game; s: UiState }) {
   const [tab, setTab] = useState<"keys" | "settings">("keys");
   const [sure, setSure] = useState(false);
   const co = !!s.lobby?.code;
+  const mates = s.lobby?.isHost ? s.lobby.players.filter((p) => p.slot !== s.lobby?.mySlot) : [];
   return (
     <div className="modal modal-pause">
       <div className="plate pause-nav">
@@ -160,6 +162,7 @@ function Pause({ game, s }: { game: Game; s: UiState }) {
         <button className="primary" onClick={() => game.resume()}>Продолжить</button>
         <button className="secondary" onClick={() => setTab(tab === "keys" ? "settings" : "keys")}>{tab === "keys" ? "Настройки" : "Управление"}</button>
         <button className="secondary" onClick={() => (sure ? game.toMenu() : setSure(true))}>{sure ? "Точно сойти? Угли останутся" : "Сойти с рейса"}</button>
+        {mates.length > 0 && <ul className="mates" aria-label="Отряд">{mates.map((p) => <li key={p.slot}><b>{p.name}</b><Kick game={game} slot={p.slot} name={p.name} /></li>)}</ul>}
         <BuildRow s={s} />
       </div>
       {tab === "keys" ? <dl className="plate keys">{KEYS.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl> : <div className="plate"><SettingsPanel game={game} /></div>}

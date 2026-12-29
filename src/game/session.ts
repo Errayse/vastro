@@ -29,8 +29,13 @@ export interface Session {
   setDifficulty(d: number): void;
   start(): void;
   toLobby(): void;
+  /** Sends a player away; only the host can. */
+  kick(slot: number): void;
   close(): void;
 }
+
+/** A snapshot older than the newest one by more than this belongs to a new run, whose clock began again. */
+const NEW_RUN = 1;
 
 /** Runs the simulation in this tab and serves up to three peers. */
 export class HostSession implements Session {
@@ -173,6 +178,10 @@ export class HostSession implements Session {
     this.pushLobby();
   }
 
+  kick(slot: number) {
+    for (const [peer, s] of this.slots) if (s === slot) this.net?.kick(peer);
+  }
+
   update(dt: number) {
     // The room service hands out a new code when it loses the room.
     if (this.code !== this.sentCode || this.live !== this.sentLive) this.pushLobby();
@@ -231,12 +240,10 @@ export class ClientSession implements Session {
       return;
     }
     const s = decodeSnapshot(data);
-    if (!s || s.time < this.last) return;
+    // Never by the lobby or stage message: those take another channel, and a late snapshot of the old run can overtake them.
+    if (!s || (s.time < this.last && this.last - s.time < NEW_RUN)) return;
     this.last = s.time;
     this.snaps.push(s);
-  }
-  resetClock() {
-    this.last = -1;
   }
   send(m: ClientMsg) {
     this.net?.send(JSON.stringify(m), m.k !== "fx");
@@ -250,12 +257,10 @@ export class ClientSession implements Session {
   setDifficulty() {}
   start() {}
   toLobby() {}
+  kick() {}
   update() {
     for (const m of this.queue.splice(0)) {
-      if (m.k === "lobby") {
-        this.code = m.code || this.code;
-        if (!m.inRun) this.resetClock();
-      }
+      if (m.k === "lobby") this.code = m.code || this.code;
       this.ev.onMsg(m);
     }
     for (const s of this.snaps.splice(0)) this.ev.onSnapshot(s);

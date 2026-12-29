@@ -498,7 +498,7 @@ export class HostSim {
     this.bosses++;
     for (const e of [...this.enemies.values()]) this.kill(e, -1, false);
     for (let i = 0; i < 6; i++) this.dropAt(c.x + Math.cos((i / 6) * TAU) * 4, c.z + Math.sin((i / 6) * TAU) * 4);
-    this.emit({ k: "respawn" });
+    this.raise();
     this.phase = "depart";
     this.ready.clear();
     this.emit({ k: "phase", phase: "depart" });
@@ -598,7 +598,15 @@ export class HostSim {
     }
   }
 
+  /** Puts everybody back on their feet. Word of it takes a moment, so the count towards a defeat starts over. */
+  private raise() {
+    this.wipeT = 0;
+    this.emit({ k: "respawn" });
+  }
+
   private checkWipe(dt: number) {
+    // The last boss is down: nothing can take the victory back.
+    if (this.endT > 0) return;
     const seen = [...this.players.values()].filter((p) => p.seen);
     const lost = seen.length > 0 && seen.every((p) => p.s.flags & (PF.down | PF.dead) && !(p.s.flags & PF.spare));
     this.wipeT = lost ? this.wipeT + dt : 0;
@@ -636,7 +644,7 @@ export class HostSim {
     this.credits = 0;
     this.spawnT = 9;
     this.emit({ k: "beacon", i, state: "done" });
-    this.emit({ k: "respawn" });
+    this.raise();
     for (const e of [...this.enemies.values()]) {
       if (Math.hypot(e.x - poi.x, e.z - poi.z) > 42) continue;
       if (e.elite || e.type === "brute") this.damage(e, e.maxHp * 0.4, -1, false, "none", 1, true);
@@ -657,7 +665,8 @@ export class HostSim {
       else this.beacons[this.active] = Math.max(0, this.beacons[this.active] - dt / 90);
     }
     if (this.phase === "depart" && this.endT < 0) {
-      const people = [...this.players.values()].filter((p) => p.seen);
+      // The fallen cannot walk to the tram: the others take them along.
+      const people = this.alive();
       if (people.length && people.every((p) => this.ready.has(p.slot))) this.loadStage(this.stage + 1);
     }
     for (const n of this.world.pois) {
