@@ -85,9 +85,31 @@ export function SettingsPanel({ game }: { game: Game }) {
             </section>
           </>
         )}
+        {part === "look" && <StallLog game={game} />}
         {part === "sound" && <div className="sheet">{SOUND.map(slider)}</div>}
       </div>
     </div>
+  );
+}
+
+/** The game notes every pause by itself, so the player only has to send the file. */
+function StallLog({ game }: { game: Game }) {
+  const { count } = game.stalls;
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([game.stallReport()], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "vastro-podvisaniya.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  return (
+    <section>
+      <h3>Подвисания</h3>
+      <div className="sheet">
+        <div className="wide"><span>Замечено с запуска игры: {count}</span><button className="link" onClick={save}>Сохранить запись</button></div>
+      </div>
+    </section>
   );
 }
 

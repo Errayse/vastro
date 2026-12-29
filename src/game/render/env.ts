@@ -151,6 +151,16 @@ export class Environment {
     this.air = new Air(world, q);
     this.group.add(this.air.group);
     this.reveal(world.spawn.x, world.spawn.z, Infinity);
+    // What shows up only later on must be known to the video card from the start.
+    for (const look of [this.blade, this.bloom, this.stone]) {
+      const sample = this.track(new THREE.InstancedMesh(look.geometry, look.material, 1));
+      sample.visible = false;
+      this.group.add(sample);
+    }
+    if (world.roof) {
+      this.setLock({ ...world.arena, r: 1 });
+      this.setLock(null);
+    }
     scene.add(this.group);
   }
 
@@ -954,7 +964,8 @@ export class Environment {
     for (const p of this.pads) p.rotation.y += dt * 0.8;
   }
 
-  dispose(scene: THREE.Scene) {
+  /** Materials are handed to `later`: while they live, the next place can use the shaders they share. */
+  dispose(scene: THREE.Scene, later: (free: () => void) => void = (free) => free()) {
     scene.remove(this.group);
     scene.background = null;
     for (const g of this.grass.values()) if (g.mesh) lift(g.mesh);
@@ -963,6 +974,9 @@ export class Environment {
     this.sky.dispose();
     this.air.dispose();
     this.sun.dispose();
-    for (const d of this.disposables) d.dispose();
+    for (const d of this.disposables) if (!(d instanceof THREE.Material)) d.dispose();
+    later(() => {
+      for (const d of this.disposables) if (d instanceof THREE.Material) d.dispose();
+    });
   }
 }

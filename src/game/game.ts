@@ -7,6 +7,7 @@ import type { LinkState } from "../net/types";
 import { closePacks, openPacks, openPictures } from "../lib/files";
 import { AudioSys } from "./audio/audio";
 import { SnapClock } from "./core/clock";
+import { Stalls } from "./core/stalls";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
 import { deepPoints, FLARES, giftAt, lightFor, WAYS, type BotPart, type Way } from "./data/abyss";
 import { BIOMES } from "./data/biomes";
@@ -40,6 +41,7 @@ import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
 import { Phials } from "./render/props";
+import { wait } from "./render/wings";
 import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
 import { View } from "./render/view";
 import { ViewModel } from "./render/viewmodel";
@@ -129,6 +131,7 @@ export class Game {
   readonly camp: CampView;
   readonly abyss: AbyssView;
   readonly meter = new Meter();
+  readonly stalls = new Stalls();
   enemies!: Enemies;
   combat: Combat | null = null;
   skills: Skills;
@@ -235,6 +238,8 @@ export class Game {
   private disposed = false;
   private frames = 0;
   private slowT = -4;
+  /** Steps of quality given up in a fight and not applied yet. */
+  private owed = 0;
   private fpsT = 0;
   fps = 0;
 
@@ -322,6 +327,8 @@ export class Game {
     closePacks();
     if (this.disposed) return;
     this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
+    this.island.prepare();
+    this.view.scene.add(wait(this.phials.make()));
     this.loadWorld(new World(20261, 0, HOME[0]));
     this.showMenuScene();
     this.store.set({ loading: 1, screen: "menu" });
@@ -346,8 +353,41 @@ export class Game {
 
   private readonly frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
+    const { stalls, view } = this;
+    stalls.begin(now, () => this.whereabouts());
+    const load = view.cold;
+    const was = view.tally();
+    const from = performance.now();
     this.step(now, true);
+    const is = view.tally();
+    const all = performance.now() - from;
+    const { host, draw } = this.spent;
+    stalls.end(now, {
+      host, draw, rules: Math.max(0, all - host - draw),
+      shaders: Math.max(0, is.shaders - was.shaders), textures: Math.max(0, is.textures - was.textures), shapes: Math.max(0, is.shapes - was.shapes),
+    }, load || this.loaded);
+    this.loaded = false;
+    if (document.hidden) stalls.skip();
   };
+  /** Milliseconds of the current frame that went to the simulation and to drawing. */
+  private readonly spent = { host: 0, draw: 0 };
+  /** A place was built in this frame. */
+  private loaded = false;
+
+  private whereabouts() {
+    const { quality } = this.profile.settings;
+    if (this.arena.match) return `битва маяков, графика ${quality}`;
+    if (!this.playing) return `экран ${this.store.state.screen}, графика ${quality}`;
+    const p = this.body.p;
+    return `${this.world.level.id || this.world.biome.name} (зерно ${this.world.seed}), ${this.hud.phase}, врагов ${this.enemies.views.size}, игроков ${this.avatars.list.size + 1}, графика ${quality}, окно ${this.store.state.modal}, место ${p.x.toFixed(0)} ${p.z.toFixed(0)}`;
+  }
+  /** Everything needed to find the reason of the pauses, as text for a file. */
+  stallReport() {
+    return this.stalls.report({
+      "Вастро": pc?.version ?? "сайт", "Видеокарта": this.view.card, "Система": navigator.userAgent, "Ядер процессора": navigator.hardwareConcurrency,
+      "Экран": `${window.innerWidth}×${window.innerHeight}, масштаб ${window.devicePixelRatio}`, "Графика": this.profile.settings.quality, "FPS сейчас": this.fps, "Игра открыта, с": Math.round(performance.now() / 1000),
+    });
+  }
 
   private step(now: number, render: boolean) {
     const wall = (now - this.lastT) / 1000;
@@ -366,12 +406,16 @@ export class Game {
     // Hit-stop only bends local time when nobody else shares the clock.
     const dt = paused ? 0 : real * (this.slowmo > 0 && this.session?.solo ? 0.35 : 1);
     shared.uTime.value += paused ? 0 : dt;
+    let t = performance.now();
     this.session?.update(dt);
     this.arena.update(real);
+    this.spent.host = performance.now() - t;
     if (this.arena.match) this.arena.match.update(dt, real);
     else if (this.playing) this.play(dt, real);
     else this.menu(real);
+    t = performance.now();
     if (render) this.view.render(real);
+    this.spent.draw = performance.now() - t;
     this.input.endFrame();
   }
 
@@ -385,8 +429,24 @@ export class Game {
     this.slowT = this.fps < 45 ? this.slowT + 0.5 : Math.min(this.slowT, 0);
     if (this.slowT < 5) return;
     this.slowT = -4;
-    this.setSettings({ quality: quality === "high" ? "medium" : "low" });
+    this.profile.settings = { ...this.profile.settings, quality: quality === "high" ? "medium" : "low" };
+    saveProfile(this.profile);
+    this.stalls.note("графика упрощена");
+    // Building the island anew would stop the picture in the middle of a fight. Fewer pixels help at once, the rest waits for a pause or the next island.
+    this.owed++;
+    this.view.relieve(0.8 ** this.owed);
+    this.store.set({ profileRev: this.store.state.profileRev + 1 });
     this.toast("Графика упрощена ради плавности", "info", "Вернуть можно в настройках");
+  }
+
+  /** Applies the quality that was put off in a fight. Answers whether there was any. */
+  private settleQuality() {
+    if (!this.owed) return false;
+    this.owed = 0;
+    const { quality } = this.profile.settings;
+    this.view.setQuality(QUALITY[quality]);
+    this.fx.density = DENSITY[quality];
+    return true;
   }
 
   private isPaused() {
@@ -396,7 +456,10 @@ export class Game {
   // ---------------------------------------------------------------- world
 
   private loadWorld(w: World) {
-    this.env?.dispose(this.view.scene);
+    this.env?.dispose(this.view.scene, this.view.afterWarm);
+    this.view.cold = this.loaded = true;
+    this.stalls.note("новое место");
+    this.settleQuality();
     this.world = w;
     this.stage = w.stage;
     this.fx.clear();
@@ -439,7 +502,7 @@ export class Game {
 
   private clearKeepers() {
     for (const k of this.keepers) {
-      this.view.scene.remove(k.root, k.gun);
+      this.view.scene.remove(k.root, k.gun, ...k.lamps);
       k.dispose();
     }
     this.keepers = [];
@@ -466,7 +529,7 @@ export class Game {
       k.root.position.set(x, this.world.ground(x, z, t.y + 2, 1), z);
       k.root.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)) + 0.25;
       k.play(won ? "cheer" : "idle");
-      this.view.scene.add(k.root, k.gun);
+      this.view.scene.add(k.root, k.gun, ...k.lamps);
       this.keepers.push(k);
     });
   }
@@ -697,19 +760,24 @@ export class Game {
     saveProfile(this.profile);
     this.audio.setVolumes(this.profile.settings);
     this.applyTaste();
-    if (p.quality && p.quality !== q) {
-      this.view.setQuality(QUALITY[p.quality]);
-      this.fx.density = DENSITY[p.quality];
+    if (p.quality && (p.quality !== q || this.owed)) {
+      this.owed = 1;
+      this.rebuild();
+    }
+    this.store.set({ profileRev: this.store.state.profileRev + 1 });
+  }
+  /** Puts the quality from the settings to work right now; the picture stops for a moment. */
+  private rebuild() {
+    if (this.settleQuality()) {
       if (this.arena.match) this.arena.match.setQuality();
       else {
         const used = this.hud.used;
         this.env?.dispose(this.view.scene);
-        this.env = new Environment(this.world, this.view.scene, QUALITY[p.quality]);
+        this.env = new Environment(this.world, this.view.scene, QUALITY[this.profile.settings.quality]);
         for (const id of used) this.env.setPoiUsed(id);
         this.env.setGate(this.hud.phase === "gate");
       }
     }
-    this.store.set({ profileRev: this.store.state.profileRev + 1 });
   }
 
   // ---------------------------------------------------------------- run lifecycle
@@ -769,7 +837,8 @@ export class Game {
     if (!m.camp && this.world.sum !== m.sum) this.send({ k: "chart" });
     this.snaps = [];
     this.snapClock.reset();
-    this.avatars.clear();
+    this.avatars.muster(this.lobbyPlayers.filter((p) => p.slot !== this.slot).map((p) => ({ slot: p.slot, color: this.colorOf(p.slot), cls: this.clsOf(p.slot), skin: p.skin ?? 0, weapon: p.weapons[0] })));
+    for (const slot of this.combat?.slots ?? []) this.vm.ready(slot.id);
     this.downed = this.dead = false;
     if (!passage) this.phoenix = true;
     this.shop = null;
@@ -1018,6 +1087,7 @@ export class Game {
 
   private onRunMsg(m: Exclude<HostMsg, { k: "welcome" | "lobby" | "stage" | "chart" | "leave" }>) {
     const { fx, audio, overlay } = this;
+    if (m.k !== "hud" && m.k !== "dn") this.stalls.note(m.k === "die" ? `погиб ${m.t}` : m.k === "cast" ? `заклинание ${m.s}` : m.k);
     switch (m.k) {
       case "hud": {
         this.onLock(m.lock);
@@ -2432,6 +2502,8 @@ export class Game {
   // ---------------------------------------------------------------- modals
 
   private setModal(m: Modal) {
+    this.stalls.note(`окно ${m}`);
+    if (m === "pause" && this.owed && this.env) this.rebuild();
     this.showMap(false);
     if (m === "letter") this.pickOpen = 0;
     this.store.set({ modal: m, build: this.buildList() });
@@ -2659,6 +2731,7 @@ export class Game {
 
   toast(text: string, tone: "info" | "good" | "bad" | "gold", sub?: string) {
     const id = ++this.toastId;
+    this.stalls.note(text);
     this.store.set({ toasts: [...this.store.state.toasts.slice(-3), { id, text, sub, tone }] });
     setTimeout(() => this.store.set({ toasts: this.store.state.toasts.filter((t) => t.id !== id) }), 3600);
   }

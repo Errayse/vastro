@@ -7,7 +7,7 @@ import { isNative, PLAYER_COLORS } from "../data/meta";
 import { guestOf, talkOf, type Memory, type Talk } from "../data/talks";
 import { WEAPON_IDS, WEAPONS, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
-import { makeKeeper, makeRig, play, weaponMesh, type Keeper, type Rig } from "../render/actors";
+import { lanterns, makeKeeper, makeRig, play, weaponMesh, type Keeper, type Lamps, type Rig } from "../render/actors";
 import { disposeGun } from "../render/dress";
 import { SHAPE } from "../render/fx";
 import type { Marker } from "../render/overlay";
@@ -40,6 +40,8 @@ export class CampView {
   private figure: Keeper | null = null;
   /** The new story of each resident, offered once per visit. */
   private readonly told = new Set<string>();
+  /** Lights of the mirror. They hang there dark from the start: a light more would mean new shaders for everything. */
+  private mirror: Lamps | null = null;
   private t = 0;
   private fireT = 0;
 
@@ -110,6 +112,8 @@ export class CampView {
       step.rotation.y = mirror.yaw;
       step.receiveShadow = shadow;
       this.add(step);
+      this.mirror = lanterns();
+      this.root.add(...this.mirror);
     }
 
     for (const m of camp.marks) {
@@ -144,7 +148,7 @@ export class CampView {
       this.guest.root.position.set(s.x, s.y, s.z);
       this.guest.root.rotation.y = s.yaw;
       this.guest.play("idle");
-      this.root.add(this.guest.root, this.guest.gun);
+      this.root.add(this.guest.root, this.guest.gun, ...this.guest.lamps);
     }
   }
 
@@ -240,6 +244,8 @@ export class CampView {
     this.figure?.dispose();
     this.vera = this.guest = this.figure = null;
     this.bulbs = null;
+    for (const l of this.mirror ?? []) l.dispose();
+    this.mirror = null;
     this.fire?.dispose();
     this.fire = null;
     this.root.clear();
@@ -252,7 +258,7 @@ export class CampView {
     this.undress();
     const s = this.spot("mirror");
     const w = combat.weapon.id;
-    const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], p.settings.quality !== "low", p.cls, w, { skin: skinFor(p), finish: finishFor(p, w), gear: p.gear[w] });
+    const k = makeKeeper(PLAYER_COLORS[p.color] ?? PLAYER_COLORS[0], p.settings.quality !== "low", p.cls, w, { skin: skinFor(p), finish: finishFor(p, w), gear: p.gear[w], lamps: this.mirror ?? undefined });
     k.root.position.set(s.x, s.y + 0.12, s.z);
     k.root.rotation.y = s.yaw + 0.25;
     k.play("idle");

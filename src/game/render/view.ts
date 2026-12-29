@@ -4,6 +4,7 @@ import type { Quality } from "./env";
 import type { Ripple } from "./fx";
 import type { Biome } from "../data/biomes";
 import { SoftPass } from "./soft";
+import { rehearse } from "./wings";
 import { disposeSurfaces, drawSurfaces, surfaces } from "./surface";
 
 const GRADE = `
@@ -104,10 +105,16 @@ export class View {
   private quality: Quality;
   private soft: SoftPass | null = null;
   private readonly rays = new THREE.Color(0, 0, 0);
+  /** Set when much of the scene is new: the next frame gets everything ready before it is drawn. */
+  cold = true;
+  private ease = 1;
+  private readonly spent: (() => void)[] = [];
 
   constructor(readonly canvas: HTMLCanvasElement, q: Quality) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false, depth: false });
     this.renderer.toneMapping = THREE.NoToneMapping;
+    // Asking about errors makes the page wait for every shader in turn instead of all of them at once.
+    this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     drawSurfaces(this.renderer);
     surfaces.detail = q.detail;
@@ -118,6 +125,8 @@ export class View {
 
   setQuality(q: Quality) {
     this.quality = q;
+    this.ease = 1;
+    this.cold = true;
     if (surfaces.detail !== q.detail) {
       surfaces.detail = q.detail;
       // Foes, heroes and guns outlive the change, so their shaders are built again.
@@ -157,11 +166,56 @@ export class View {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * Math.min(1, this.quality.pixelRatio));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * Math.min(1, this.quality.pixelRatio) * this.ease);
     this.composer.setSize(w, h);
     this.camera.aspect = this.gunCamera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.gunCamera.updateProjectionMatrix();
+  }
+
+  /** Draws fewer pixels: the only relief for the video card that does not stop the picture. */
+  relieve(k: number) {
+    this.ease = k;
+    this.resize();
+  }
+
+  /** Builds the shaders and sends the textures of both scenes, seen or not, so that none of it happens in a fight. */
+  private warm() {
+    const { renderer } = this;
+    this.cold = false;
+    const was = renderer.getRenderTarget();
+    // A shader also depends on where it draws to.
+    renderer.setRenderTarget(this.composer.inputBuffer);
+    for (const [scene, camera] of [[this.scene, this.camera], [this.gunScene, this.gunCamera]] as const) {
+      renderer.compile(scene, camera);
+      scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        for (const it of Array.isArray(m) ? m : m ? [m] : []) {
+          const { map } = it as THREE.MeshStandardMaterial;
+          if (map?.image) renderer.initTexture(map);
+        }
+      });
+    }
+    renderer.setRenderTarget(was);
+    rehearse(() => this.composer.render(0));
+    for (const free of this.spent.splice(0)) free();
+  }
+  /** Frees something once the next place is ready. */
+  readonly afterWarm = (free: () => void) => {
+    this.spent.push(free);
+  };
+
+  /** The newest shader and how much the card holds: the difference between two frames tells what the first of them had to build. */
+  tally() {
+    const { info } = this.renderer;
+    let newest = 0;
+    for (const p of info.programs ?? []) newest = Math.max(newest, (p as unknown as { id: number }).id);
+    return { shaders: newest + 1, textures: info.memory.textures, shapes: info.memory.geometries };
+  }
+  get card(): string {
+    const gl = this.renderer.getContext();
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
   }
 
   /** The setting is horizontal FOV at 16:9; narrow windows keep the vertical angle. */
@@ -207,10 +261,12 @@ export class View {
     // The hands are lit by the same sky.
     this.gunScene.environment = this.scene.environment;
     this.gunScene.environmentIntensity = 1.5 * this.scene.environmentIntensity;
+    if (this.cold) this.warm();
     this.composer.render(dt);
   }
 
   dispose() {
+    for (const free of this.spent.splice(0)) free();
     this.composer.dispose();
     disposeSurfaces();
     this.renderer.dispose();

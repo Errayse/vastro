@@ -99,6 +99,8 @@ export class ArenaMatch {
   fixes = 0;
   private readonly cls: ClassId;
   private land: ArenaLand;
+  /** Until the heroes are first seen. */
+  private fresh = false;
   private readonly heroes: Heroes;
   private readonly sheet: Sheet;
   private readonly clock = new SnapClock();
@@ -161,6 +163,7 @@ export class ArenaMatch {
     const q = s.settings().quality;
     this.land = new ArenaLand(map, s.view.scene, QUALITY[q]);
     this.heroes = new Heroes(s.view.scene, q !== "low");
+    this.fresh = true;
     this.sheet = new Sheet(s.canvas, map);
     s.fx.clear();
     s.fx.world = map;
@@ -725,6 +728,10 @@ export class ArenaMatch {
     enemies.apply(this.crowd as unknown as EnemySnap[]);
     enemies.update(dt);
     this.heroes.update(dt, this.people, this.clsOf, this.net.slot);
+    if (this.fresh && this.people.length) {
+      this.fresh = false;
+      view.cold = true;
+    }
     fx.update(dt);
     this.camera(real);
     const cam = view.camera;

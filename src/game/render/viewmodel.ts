@@ -123,7 +123,8 @@ export class ViewModel {
     this.root.add(this.flash, this.palm);
   }
 
-  setWeapon(id: WeaponId) {
+  /** Makes a weapon before it is needed: the first swap must not wait for it. */
+  ready(id: WeaponId) {
     if (!this.guns.has(id)) {
       const { finish, gear } = this.look(id);
       const m = weaponMesh(id, true, finish, gear);
@@ -133,9 +134,14 @@ export class ViewModel {
         m.geometry.translate(0, 0, -back);
         for (const c of m.children) c.position.z -= back;
       }
+      m.visible = id === this.cur;
       this.guns.set(id, m);
       this.root.add(m);
     }
+  }
+
+  setWeapon(id: WeaponId) {
+    this.ready(id);
     if (id !== this.cur) this.swapT = 0;
     this.cur = id;
     for (const [k, m] of this.guns) m.visible = k === id;
