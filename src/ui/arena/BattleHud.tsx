@@ -26,7 +26,7 @@ export function BattleHud({ game, s, a }: { game: Game; s: UiState; a: ArenaUi }
       <div className={`hud battle ${a.modal !== "none" || a.map ? "hud-dim" : ""}`}>
         <Score m={m} />
         <div className="hud-tl battle-purse">
-          <div className="lvl" title="Уровень героя"><b>{m.level}</b><div className="meter"><i style={bar(m.next ? m.xp / m.next : 1)} /></div></div>
+          <div className="lvl" title="Уровень героя"><b><small>ур.</small>{m.level}</b><div className="meter"><i style={bar(m.next ? m.xp / m.next : 1)} /></div></div>
           <div className="sparks" title="Искры: твои улучшения"><Spark />{m.sparks}<small><kbd>{key("perks")}</kbd> {m.shop ? "купить" : "товары"}</small></div>
           <div className="brass" title="Латунь команды: постройки"><Icon name="gear" />{m.brass}<small>+{Math.round(m.income)} в минуту</small></div>
           {m.points > 0 && m.pick < 0 && <Ranks m={m} cls={me.cls} />}

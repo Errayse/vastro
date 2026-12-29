@@ -43,6 +43,8 @@ it("does not play a line that was stopped while its file was still loading", asy
     return Response.json({});
   });
   const sys = new AudioSys();
+  // The first click waits for the files, as in the game.
+  await sys.preload(() => {});
   await sys.unlock();
   const pending = sys.voice("run_g1_0", "vera");
   sys.hush();
@@ -55,6 +57,8 @@ it("plays a line that was not stopped", async () => {
   const started = audio();
   vi.stubGlobal("fetch", async (url: string) => (String(url).includes("/audio/voice/") ? new Response(new Uint8Array([1, 2, 3])) : Response.json({})));
   const sys = new AudioSys();
+  // The first click waits for the files, as in the game.
+  await sys.preload(() => {});
   await sys.unlock();
   expect(await sys.voice("run_g1_0", "vera")).toBe(1.5);
   expect(started).toHaveLength(1);

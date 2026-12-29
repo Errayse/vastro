@@ -3,9 +3,9 @@ import { clamp01, damp, makeRng, range, TAU } from "../../game/core/util";
 import { BIOMES, type Biome } from "../../game/data/biomes";
 import { staticMesh } from "../../game/render/assets";
 import type { Quality } from "../../game/render/env";
-import { shared, stuffOf, stylize } from "../../game/render/materials";
+import { shared, stuffOf, stylize, SURF_PARS } from "../../game/render/materials";
 import { Sky } from "../../game/render/sky";
-import { skyLight } from "../../game/render/surface";
+import { skyLight, SURF, surfaces } from "../../game/render/surface";
 import { CORE_INFO, LAMP_R, TEAMS, type Core, type Team } from "../data";
 import { makeRig, play, type Rig } from "../../game/render/actors";
 import { CELL, COLS, HALF_X, HALF_Z, ROWS, STALL, type ArenaMap } from "../map";
@@ -207,27 +207,38 @@ export class ArenaLand {
     const m = this.track(new THREE.MeshStandardMaterial({ roughness: 0.95 }));
     const c = (n: number) => ({ value: new THREE.Color(n) });
     const n = this.map.lamps.length;
+    // The same drawn turf, flagstones and rock as on the islands of a voyage; without them plain noise does.
+    const detail = this.q.detail && !!surfaces.uSurf.value;
+    m.customProgramCacheKey = () => `arena${detail}${n}`;
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, {
-        gA: c(LOOK.grassA), gB: c(LOOK.grassB), dirt: c(LOOK.dirt), rockA: c(LOOK.rock), rockB: c(LOOK.rockHi), tA: c(TEAMS[0].color), tB: c(TEAMS[1].color), uOwn: this.owners, uTime: shared.uTime,
+        gA: c(LOOK.grassA), gB: c(LOOK.grassB), dirt: c(LOOK.dirt), rockA: c(LOOK.rock), rockB: c(LOOK.rockHi), tA: c(TEAMS[0].color), tB: c(TEAMS[1].color), uOwn: this.owners, uTime: shared.uTime, uSurf: surfaces.uSurf,
       });
       s.vertexShader = s.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aRoad; varying float vRoad; varying vec3 vW; varying vec3 vWN;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRoad = aRoad; vW = position; vWN = normal;");
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
+          ${detail ? SURF_PARS : ""}
           varying float vRoad; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, tA, tB; uniform vec4 uOwn[${n}]; uniform float uTime; ${NOISE}`)
         .replace("#include <color_fragment>", `
           vec3 wn = normalize(vWN);
           float big = tn(vW.xz * 0.045) * 0.6 + tn(vW.xz * 0.13) * 0.4;
           float fine = tn(vW.xz * 1.7) * 0.5 + tn(vW.xz * 4.3) * 0.5;
-          vec3 grass = mix(gA, gB, clamp(big * 0.8 + fine * 0.28 - 0.1, 0.0, 1.0));
+          ${detail ? `
+          vec4 turf = texture(uSurf, vec3(vW.xz * 0.21, ${SURF.turf}.0)), turf2 = texture(uSurf, vec3(mat2(0.8, 0.6, -0.6, 0.8) * vW.xz * 0.083, ${SURF.turf}.0)), stone = texture(uSurf, vec3(vW.xz * 0.17, ${SURF.path}.0));
+          vec3 side = pow(abs(wn), vec3(4.0)); side /= side.x + side.y + side.z;
+          float bend = (tn(vW.xz * 0.07) - 0.5) * 0.2;
+          vec4 rx = texture(uSurf, vec3(vW.zy * 0.085 + bend, ${SURF.rock}.0)), rz = texture(uSurf, vec3(vW.xy * 0.085 + bend, ${SURF.rock}.0)), ry = texture(uSurf, vec3(vW.xz * 0.085, ${SURF.rock}.0));
+          vec4 crag = rx * side.x + rz * side.z + ry * side.y;` : "vec4 turf = vec4(0.5, 0.5, 0.75, fine), turf2 = turf, stone = vec4(0.5, 0.5, 0.75, 0.35 + fine * 0.5), crag = turf;"}
+          vec3 grass = mix(gA, gB, clamp(big * 0.8 + (turf.w * 0.6 + turf2.w * 0.4) * 0.28 - 0.1, 0.0, 1.0)) * (0.66 + 0.4 * turf.z + 0.2 * turf2.w);
           float layers = tn(vec2(vW.y * 1.3 + tn(vW.xz * 0.2) * 2.0, (vW.x + vW.z) * 0.12));
-          vec3 rock = mix(rockA, rockB, smoothstep(0.25, 0.85, layers) * 0.8 + fine * 0.15);
+          vec3 rock = mix(rockA, rockB, smoothstep(0.25, 0.85, layers) * 0.8 + crag.w * 0.2) * (0.55 + 0.62 * crag.z);
           float flatness = smoothstep(0.62, 0.8, wn.y + (fine - 0.5) * 0.12);
           float path = smoothstep(-0.4, -2.6, vRoad + (fine - 0.5) * 2.4);
-          vec3 slab = mix(dirt * 0.8, dirt * 1.15, fine);
-          diffuseColor.rgb = mix(rock, mix(grass, slab, path * 0.85), flatness);
+          vec3 slab = dirt * (0.62 + 0.4 * stone.w) * (0.74 + 0.36 * stone.z) * (0.85 + 0.32 * fine);
+          float stones = path * smoothstep(-0.12, 0.12, stone.w - turf.w * 0.7 - 0.95 + path * 1.35);
+          diffuseColor.rgb = mix(rock, mix(grass, slab, max(stones, path * 0.35)), flatness);
           float snow = smoothstep(19.0, 25.0, vW.y + (big - 0.5) * 7.0) * smoothstep(0.35, 0.72, wn.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.86, 0.96) * (0.85 + 0.15 * fine), snow * (1.0 - path * 0.55));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.52, 0.36) * (0.75 + 0.4 * fine), smoothstep(1.7, 0.6, vW.y) * 0.85);
@@ -242,6 +253,16 @@ export class ArenaLand {
           float rim = (d2 * d2 - d1 * d1) / max(2.0 * distance(p1, p2), 0.01);
           vec3 tc = o1 < 0.0 ? vec3(0.55, 0.62, 0.7) : (o1 < 0.5 ? tA : tB);
           diffuseColor.rgb = mix(diffuseColor.rgb, tc * (0.35 + 0.65 * fine), o1 < 0.0 ? 0.0 : 0.12 * flatness);`)
+        .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(mix(0.72, 0.98, 1.0 - crag.z), mix(0.95, mix(0.96, 0.62, stone.w), stones), flatness);")
+        .replace("#include <normal_fragment_maps>", detail ? `
+          {
+            float soft = 1.0 - 0.7 * snow;
+            vec2 t = mix((turf.xy + turf2.xy - 1.0) * 0.9, (stone.xy - 0.5) * 1.5, stones) * soft;
+            vec3 up = vec3(wn.x + t.x, wn.y, wn.z + t.y);
+            vec2 a = (rx.xy - 0.5) * 2.0, b = (rz.xy - 0.5) * 2.0, c = (ry.xy - 0.5) * 2.0;
+            vec3 cliff = wn + (vec3(0.0, a.y, a.x) * side.x + vec3(b.x, b.y, 0.0) * side.z + vec3(c.x, 0.0, c.y) * side.y) * soft;
+            normal = normalize((viewMatrix * vec4(normalize(mix(cliff, up, flatness)), 0.0)).xyz);
+          }` : "")
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
           float line = smoothstep(0.32, 0.1, abs(rim - 0.35)) * (0.55 + 0.45 * sin((vW.x + vW.z) * 2.4 - uTime * 2.0));
           totalEmissiveRadiance += tc * line * (o1 < 0.0 ? 0.12 : o1 == o2 ? 0.1 : 1.1) * flatness;`);

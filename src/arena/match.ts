@@ -1,4 +1,4 @@
-import { label } from "../game/data/binds";
+import { label, type Bind } from "../game/data/binds";
 import * as THREE from "three";
 import type { AudioSys } from "../game/audio/audio";
 import { SnapClock } from "../game/core/clock";
@@ -198,6 +198,9 @@ export class ArenaMatch {
   private get gun(): GunId | null {
     return gunOf(this.hud?.items ?? []);
   }
+  private key(id: Bind) {
+    return label(this.s.settings().keys, id);
+  }
   private has(tier: number, side: 0 | 1) {
     return this.hud?.talents[tier] === side;
   }
@@ -307,7 +310,7 @@ export class ArenaMatch {
     if (gun === gunOf(was)) return;
     this.ammo = gun ? GUNS[gun].mag : 0;
     this.reloadT = this.charge = 0;
-    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол ${label(this.s.settings().keys, "swap")} или колесом`);
+    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол ${this.key("swap")} или колесом`);
   }
 
   /** The match has been decided. */
@@ -552,7 +555,7 @@ export class ArenaMatch {
     switch (n.n) {
       case "lamp": {
         if (n.team === this.team) {
-          this.banner("Маяк наш", "Здесь можно строить: B", "good");
+          this.banner("Маяк наш", `Здесь можно строить: ${this.key("build")}`, "good");
           audio.play("beacon_done");
         } else if (n.team !== null) {
           this.feed("Враги захватили маяк", n.team);
@@ -627,7 +630,7 @@ export class ArenaMatch {
         break;
       case "beacon":
         if (n.team === this.team) {
-          this.banner("Главный маяк под ударом", "Возвращайся на базу: T", "boss");
+          this.banner("Главный маяк под ударом", `Возвращайся на базу: ${this.key("recall")}`, "boss");
           audio.play("wave_warning");
         }
         break;
@@ -1594,7 +1597,7 @@ export class ArenaMatch {
     if (this.hour) return "Главные маяки догорают: держи больше земли";
     if (besieged(this.map, owners, enemyOf(this.team))) return "Путь открыт: погаси главный маяк врага";
     if (this.targets().some((t) => t.ours)) return "Враг забирает наш маяк";
-    if (this.works.filter((w) => w.team === this.team).length < 3 && (this.hud?.brass ?? 0) >= 60) return "Есть латунь: построй башню или барак, B";
+    if (this.works.filter((w) => w.team === this.team).length < 3 && (this.hud?.brass ?? 0) >= 60) return `Есть латунь: построй башню или барак, ${this.key("build")}`;
     return "Захвати маяк рядом со своей землёй";
   }
 

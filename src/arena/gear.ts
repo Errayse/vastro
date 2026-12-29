@@ -70,13 +70,13 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   boots: { name: "Сапоги гонца", desc: "+13% к бегу, +10% к темпу. Рывок готов на треть быстрее", art: "step", seller: 1, cost: 230, from: ["oil", "spring"], mods: { speed: 0.13, rate: 0.1 } },
   crown: { name: "Венец Звездочёта", desc: "+36% к силе умений, они готовы на 14% быстрее", art: "s_nova", seller: 1, cost: 320, from: ["wick", "cog"], mods: { spell: 0.36, cdr: 0.14 } },
 
-  flask: { name: "Фляга рассвета", desc: "По клавише R лечит на 40% за четыре секунды", art: "alchemy", seller: 2, cost: 320, mods: { regen: 3 }, cd: 50 },
-  horn: { name: "Рог Звонаря", desc: "По клавише R своим рядом +25% к бегу и урону на 7 секунд", art: "echo", seller: 2, cost: 420, mods: { hp: 120 }, cd: 55 },
+  flask: { name: "Фляга рассвета", desc: "По нажатию лечит на 40% за четыре секунды", art: "alchemy", seller: 2, cost: 320, mods: { regen: 3 }, cd: 50 },
+  horn: { name: "Рог Звонаря", desc: "По нажатию своим рядом +25% к бегу и урону на 7 секунд", art: "echo", seller: 2, cost: 420, mods: { hp: 120 }, cd: 55 },
   feather: { name: "Перо мотылька", desc: "Ещё один прыжок в воздухе и +8% к бегу", art: "wing", seller: 2, cost: 340, mods: { speed: 0.08 } },
   thorn: { name: "Терновая оплётка", desc: "Клинок достаёт на 20% дальше, удары замедляют", art: "thorns", seller: 2, cost: 460, mods: { dmg: 0.1, reach: 0.2 } },
 
   candle: { name: "Вторая свеча", desc: "Раз в три минуты гибель отменяется: встаёшь с половиной здоровья", art: "snuffer", seller: 3, cost: 780, mods: { hp: 200 }, cd: 180 },
-  chrono: { name: "Карманное время", desc: "По клавише R все умения готовы снова", art: "pass_stargazer", seller: 3, cost: 720, mods: { cdr: 0.1 }, cd: 75 },
+  chrono: { name: "Карманное время", desc: "По нажатию все умения готовы снова", art: "pass_stargazer", seller: 3, cost: 720, mods: { cdr: 0.1 }, cd: 75 },
   eye: { name: "Око Затмения", desc: "+45% к урону и умениям, 10% урона возвращается здоровьем", art: "well", seller: 3, cost: 980, mods: { dmg: 0.45, spell: 0.45, leech: 0.1 } },
 
   revolver: { name: "Искромёт", desc: "Точный револьвер, шесть патронов. Ствол можно носить только один", art: "recoil", seller: 2, cost: 900, mods: {}, gun: "revolver" },
