@@ -3,11 +3,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Game } from "@/game/game";
 import { pc } from "@/lib/platform";
+import { Battle } from "./arena/Battle";
 import { End } from "./End";
 import { Hud } from "./Hud";
+import { Intro } from "./Intro";
+import { Loading } from "./Loading";
 import { Lobby } from "./Lobby";
+import { Logo } from "./Logo";
 import { Menu } from "./Menu";
 import { Modals } from "./Modals";
+import { Title } from "./Title";
 
 export function App() {
   const gl = useRef<HTMLCanvasElement>(null);
@@ -30,10 +35,16 @@ export function App() {
     if (process.env.NODE_ENV !== "production") Object.assign(window, { vastro: g.debug() });
     setGame(g);
     g.boot().then(() => {
-      const code = new URLSearchParams(window.location.search).get("room");
-      if (!code) return;
+      const query = new URLSearchParams(window.location.search);
+      const code = query.get("room");
+      const battle = query.get("battle");
+      if (!code && !battle) return;
       window.history.replaceState(null, "", window.location.pathname);
-      void g.joinRoom(code);
+      if (code) void g.joinRoom(code);
+      else if (battle) {
+        g.arena.openMenu();
+        void g.arena.join(battle);
+      }
     }).catch((e: unknown) => {
       console.error(e);
       setFailed(pc ? "Не удалось загрузить игру. Перезапусти её." : "Не удалось загрузить игру. Проверь соединение и обнови страницу.");
@@ -45,13 +56,14 @@ export function App() {
     <main className="stage">
       <canvas ref={gl} className="gl" />
       <canvas ref={hud} className="overlay" />
-      {failed ? <div className="boot"><h1 className="wordmark">Вастро</h1><p className="boot-error" role="alert">{failed}</p></div> : game && <Screens game={game} />}
+      {failed ? <div className="boot"><Title /><Logo lit={0} /><p className="boot-error" role="alert">{failed}</p></div> : game && <Screens game={game} />}
     </main>
   );
 }
 
 function Screens({ game }: { game: Game }) {
   const s = useSyncExternalStore(game.store.subscribe, game.store.get, game.store.get);
+  const battle = useSyncExternalStore(game.arena.store.subscribe, game.arena.store.get, game.arena.store.get);
   const click = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("button")) game.audio.play("ui_click");
   };
@@ -61,14 +73,15 @@ function Screens({ game }: { game: Game }) {
   };
   return (
     <div className="ui" onClickCapture={click} onPointerOver={hover}>
+      {(s.screen === "boot" || (s.screen === "menu" && (s.intro || (s.title && battle.screen === "off")))) && <Title />}
       {s.screen === "boot" && (
         <div className="boot">
-          <h1 className="wordmark">Вастро</h1>
-          <div className="boot-bar" role="progressbar" aria-label="Загрузка" aria-valuenow={Math.round(s.loading * 100)}><i style={{ transform: `scaleX(${s.loading})` }} /></div>
-          <p>{s.loadingText}</p>
+          <Logo lit={Math.min(s.loading, 0.999)} />
+          <Loading at={s.loading} text={s.loadingText} />
         </div>
       )}
-      {s.screen === "menu" && <Menu game={game} s={s} />}
+      {s.intro && <Intro game={game} />}
+      {s.screen === "menu" && !s.intro && (battle.screen === "off" ? <Menu game={game} s={s} /> : <Battle game={game} s={s} a={battle} />)}
       {s.screen === "lobby" && <Lobby game={game} s={s} />}
       {s.screen === "game" && <Hud game={game} s={s} />}
       {s.screen === "game" && <Modals game={game} s={s} />}

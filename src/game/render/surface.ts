@@ -4,8 +4,8 @@ import * as THREE from "three";
  * Every surface texture of the game is drawn here by the video card when the game starts, so there is nothing to download
  * and nobody else's picture in it. One array: xy = slope, z = cavity (0 in a crack, 1 on top), w = height.
  */
-export const SURF = { turf: 0, path: 1, rock: 2, grain: 3 } as const;
-const LAYERS = 4;
+export const SURF = { turf: 0, path: 1, rock: 2, grain: 3, tiles: 4, glaze: 5 } as const;
+const LAYERS = 6;
 const SIZE = 512;
 
 const TILED = `
@@ -50,6 +50,31 @@ const LOOKS = `
     float sand = 0.16 * sqrt(max(0.0, 1.0 - g.y * 1.4)) * step(0.45, g.z) + ft(uv, 40.0) * 0.08;
     return mix(sand, worn - chip + ft(uv, 34.0) * 0.07, slab);
   }
+  // Laid by a clockmaster: eight-sided plates with small squares between them, a ring cut into every plate, strips of brass in the joints.
+  float tiles(vec2 uv){
+    vec2 p = uv * 5.0; vec2 q = abs(fract(p) - 0.5); vec2 id = mod(floor(p), 5.0);
+    float cut = 0.71 - q.x - q.y;
+    float plate = min(0.5 - max(q.x, q.y), cut * 0.7071);
+    vec2 corner = mod(floor(p + 0.5), 5.0);
+    float own = cut > 0.0 ? r1(id + 3.0) : r1(corner + 11.0);
+    float edge = cut > 0.0 ? plate : -cut * 0.7071;
+    float slab = smoothstep(0.02, 0.055, edge + (ft(uv, 24.0) - 0.5) * 0.012);
+    float r = length(fract(p) - 0.5);
+    float groove = (1.0 - smoothstep(0.008, 0.022, abs(r - 0.3))) * step(0.0, cut) * step(0.35, own);
+    float spokes = (1.0 - smoothstep(0.006, 0.02, min(q.x, q.y))) * step(r, 0.29) * step(0.75, own);
+    float chip = smoothstep(0.64, 0.7, ft(uv + own * 0.37, 12.0)) * 0.16;
+    return mix(0.2 + ft(uv, 40.0) * 0.03, 0.74 + own * 0.16 - max(groove, spokes) * 0.2 - chip + (ft(uv, 30.0) - 0.5) * 0.1, slab);
+  }
+  // Glazed plates as big as doors, a web of hairline cracks in the glaze, and old breaks mended with gold.
+  float glaze(vec2 uv){
+    vec2 w = uv + (vec2(ft(uv, 3.0), ft(uv + 0.5, 3.0)) - 0.5) * 0.12;
+    vec3 c = cells(w, 4.0, 0.9);
+    float slab = smoothstep(0.0, 0.05, c.x);
+    vec3 h = cells(w + 0.17, 17.0, 0.9);
+    float hair = (1.0 - smoothstep(0.0, 0.045, h.x)) * smoothstep(0.4, 0.6, ft(uv + 0.6, 4.0));
+    float sag = (1.0 - c.y) * 0.12;
+    return mix(0.2, 0.72 + c.z * 0.12 + sag - hair * 0.16 + (ft(uv, 7.0) - 0.5) * 0.12, slab);
+  }
   // Broken rock: big facets, ledges lying across, cracks.
   float rock(vec2 uv){
     vec2 w = uv + (vec2(ft(uv, 4.0), ft(uv + 0.4, 4.0)) - 0.5) * 0.2;
@@ -74,14 +99,14 @@ const LOOKS = `
 
 const FRAG = `precision highp float; varying vec2 vU; uniform float uLayer;
   ${TILED} ${LOOKS}
-  float height(vec2 uv){ return uLayer < 0.5 ? turf(uv) : uLayer < 1.5 ? path(uv) : uLayer < 2.5 ? rock(uv) : grain(uv); }
+  float height(vec2 uv){ return uLayer < 0.5 ? turf(uv) : uLayer < 1.5 ? path(uv) : uLayer < 2.5 ? rock(uv) : uLayer < 3.5 ? grain(uv) : uLayer < 4.5 ? tiles(uv) : glaze(uv); }
   void main(){
     float e = 1.0 / ${SIZE}.0;
     float h = height(vU), x0 = height(vU - vec2(e, 0.0)), x1 = height(vU + vec2(e, 0.0)), y0 = height(vU - vec2(0.0, e)), y1 = height(vU + vec2(0.0, e));
     float w = 7.0;
     float wide = (height(vU + vec2(w, 0.0) * e) + height(vU - vec2(w, 0.0) * e) + height(vU + vec2(0.0, w) * e) + height(vU - vec2(0.0, w) * e)
       + height(vU + vec2(w, w) * e * 0.7) + height(vU - vec2(w, w) * e * 0.7) + height(vU + vec2(-w, w) * e * 0.7) + height(vU + vec2(w, -w) * e * 0.7)) / 8.0;
-    float steep = uLayer > 2.5 ? 5.0 : 9.0;
+    float steep = uLayer > 2.5 && uLayer < 3.5 ? 5.0 : 9.0;
     vec2 slope = clamp(vec2(x0 - x1, y0 - y1) * steep, -1.0, 1.0);
     gl_FragColor = vec4(slope * 0.5 + 0.5, clamp(0.5 + (h - wide) * 2.6, 0.0, 1.0), clamp(h, 0.0, 1.0));
   }`;

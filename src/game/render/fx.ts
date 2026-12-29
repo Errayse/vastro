@@ -7,6 +7,7 @@ import { DECAL, Decals, type DecalKind } from "./decals";
 import { shared } from "./materials";
 import { Spikes } from "./spikes";
 import { surfaces } from "./surface";
+import { leave, wait } from "./wings";
 
 const MAX = 3600;
 const BEAMS = 260;
@@ -76,6 +77,7 @@ export class Fx {
   private readonly teles: { mesh: THREE.Mesh; t: number; delay: number; last: number }[] = [];
   private readonly rings: { mesh: THREE.Mesh; p: V3; r: number; speed: number; max: number }[] = [];
   private readonly lights: { l: THREE.PointLight; t: number; dur: number; i: number }[] = [];
+  private readonly kept: THREE.Mesh[] = [];
   private readonly shellGeo = new THREE.IcosahedronGeometry(1, 4);
   private readonly ringGeo = new THREE.CylinderGeometry(1, 1, 1, 72, 1, true);
   private readonly c = new THREE.Color();
@@ -85,7 +87,7 @@ export class Fx {
   readonly casings = new Bits("casing", 46);
   readonly spikes = new Spikes();
   readonly ripples: Ripple[] = [];
-  world: World | null = null;
+  world: Pick<World, "height" | "normal"> | null = null;
   density = 1;
 
   constructor(scene: THREE.Scene) {
@@ -240,6 +242,20 @@ export class Fx {
       this.group.add(l);
     }
     scene.add(this.group);
+    this.keep();
+  }
+
+  /** One of every shell, danger mark and ring stays for good, or the shader would be thrown away with the last one on screen. */
+  private keep() {
+    const o = { x: 0, y: 0, z: 0 };
+    this.shell(o, 1, 1, 1, 0);
+    this.shell(o, 1, 1, 1, 0, true);
+    this.shell(o, 1, 1, 1, 0, false, true);
+    this.telegraph(o, 1, 1, 0);
+    this.strip(o, { x: 0, y: 0, z: 1 }, 1, 1, 1, 0);
+    this.pool(o, 1, 1, 0);
+    this.ring(o, 1, 1, 0);
+    for (const list of [this.shells, this.teles, this.rings]) for (const { mesh } of list.splice(0)) this.kept.push(wait(mesh));
   }
 
   burst(p: V3, o: ParticleOpts) {
@@ -499,7 +515,12 @@ export class Fx {
     }
   }
 
+  /** Told where a shot or a blade met something solid, and where something blew up. */
+  onSolid: (p: V3, n: V3) => void = () => {};
+  onBlast: (p: V3, r: number) => void = () => {};
+
   impact(p: V3, n: V3, color: number, enemy: boolean) {
+    if (!enemy) this.onSolid(p, n);
     this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: enemy ? 0.75 : 0.5, life: 0.08, drag: 0, shape: SHAPE.glint });
     this.burst(p, { n: enemy ? 6 : 5, color: 0xfff0d0, color2: color, speed: 5.5, size: 0.12, life: 0.24, streak: 1.4, gravity: 12, dir: { x: n.x * 5, y: n.y * 5, z: n.z * 5 } });
     if (enemy) return;
@@ -510,6 +531,7 @@ export class Fx {
 
   /** Every element breaks things in its own way, so that it is known without its colour. */
   element(p: V3, el: Element, r: number) {
+    this.onBlast(p, r);
     const color = ELEMENT_COLOR[el];
     const ground = this.world ? this.world.height(p.x, p.z) : p.y - 9;
     const low = p.y - ground < r * 0.7;
@@ -611,6 +633,21 @@ export class Fx {
     this.explosion({ x: p.x, y: p.y + 0.4, z: p.z }, r, color, 0xfff2c8, "fire");
     this.ring(p, r * 3.2, r * 1.1, color);
     this.shards.spray({ ...p, y: p.y + 0.3 }, Math.round(12 * this.density), DUST, 11, 0.2);
+  }
+
+  /** A new level: a pillar of gold, two rings and sparks that climb around the hero. */
+  levelUp(p: V3, own: boolean) {
+    const c = { x: p.x, y: p.y + 1, z: p.z };
+    const gold = 0xffd98a;
+    if (!own) this.beam({ x: p.x, y: p.y - 0.5, z: p.z }, { x: p.x, y: p.y + 26, z: p.z }, gold, 1.1, 0.9);
+    this.shell(c, 0.5, own ? 7 : 4, 0.8, gold);
+    this.ring(p, 13, 9, gold);
+    this.light(c, gold, 60, 0.9);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * TAU;
+      const at = { x: p.x + Math.cos(a) * 2.1, y: p.y + 0.2, z: p.z + Math.sin(a) * 2.1 };
+      this.burst(at, { n: 3, color: 0xffffff, color2: gold, speed: 0.6, up: 5.5, size: 0.24, life: 1.3, drag: 0.9, spread: 0.3, streak: i % 2, shape: i % 2 ? 0 : SHAPE.glint });
+    }
   }
 
   /** One falling star: a column of light, a glint and a chart drawn on the ground. */
@@ -721,6 +758,11 @@ export class Fx {
 
   dispose(scene: THREE.Scene) {
     this.clear();
+    for (const m of this.kept) {
+      leave(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     scene.remove(this.group);
     this.geo.dispose();
     this.bGeo.dispose();

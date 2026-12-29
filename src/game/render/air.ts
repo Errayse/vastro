@@ -24,16 +24,22 @@ export class Air {
   constructor(world: World, q: Quality) {
     const { air, mote, drift } = world.biome;
     this.sparks(Math.round(air.density * (0.4 + 0.6 * q.grass)), mote, new THREE.Vector3(air.x, air.y, air.size));
-    // Under a vault there is no wind, and the lamps there are real lights.
     for (const v of shared.uLamp.value) v.set(0, -999, 0, 1);
     for (const c of shared.uLampC.value) c.set(0, 0, 0);
-    if (world.roof) return;
-    this.leaves(Math.round((air.density / 5) * (0.4 + 0.6 * q.grass)), drift, new THREE.Vector3(Math.max(0.8, air.x), 0, 0));
-    if (q.detail) this.mist(world);
     for (const p of [...world.props, ...world.pois.map((v) => ({ model: v.kind, x: v.x, y: v.y, z: v.z, s: 1 }))]) {
       const l = LAMPS[p.model];
       if (l) this.lamps.push({ x: p.x, y: p.y + l.y * p.s, z: p.z, far: l.far * Math.sqrt(p.s), power: l.power, color: new THREE.Color(l.color) });
     }
+    // In the abyss nothing glows by itself.
+    if (q.detail && world.level.depth === undefined) this.halos();
+    // Under a vault there is no wind, and the lamps there are real lights.
+    if (world.roof) {
+      this.lamps.length = 0;
+      return;
+    }
+    if (q.detail) this.shafts(world);
+    this.leaves(Math.round((air.density / 5) * (0.4 + 0.6 * q.grass)), drift, new THREE.Vector3(Math.max(0.8, air.x), 0, 0));
+    if (q.detail) this.mist(world);
   }
 
   private keep<T extends { dispose(): void }>(d: T): T {
@@ -72,6 +78,67 @@ export class Air {
         void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float halo = pow(max(1.0 - d, 0.0), 3.0); float core = smoothstep(0.24, 0.1, d);
           vec3 c = mix(uC, vec3(1.0, 0.86, 0.45), vFly * 0.7); float a = (halo * 0.55 + core) * vA; gl_FragColor = vec4((c + core * 0.5) * a, a); }`,
     }));
+  }
+
+  /** The air itself shines around a lamp. One mesh for all of them. */
+  private halos() {
+    if (!this.lamps.length) return;
+    const g = this.keep(new THREE.InstancedBufferGeometry());
+    const quad = this.keep(new THREE.PlaneGeometry(2, 2));
+    g.index = quad.index;
+    g.setAttribute("position", quad.getAttribute("position"));
+    g.setAttribute("iAt", new THREE.InstancedBufferAttribute(new Float32Array(this.lamps.flatMap((l) => [l.x, l.y, l.z, l.far * 0.42])), 4));
+    g.setAttribute("iC", new THREE.InstancedBufferAttribute(new Float32Array(this.lamps.flatMap((l) => [l.color.r * l.power, l.color.g * l.power, l.color.b * l.power])), 3));
+    const mesh = new THREE.Mesh(g, this.keep(new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true, uniforms: { uTime: shared.uTime, uMist: surfaces.uMist },
+      vertexShader: `attribute vec4 iAt; attribute vec3 iC; varying vec2 vQ; varying vec3 vC; varying vec2 vOwn;
+        void main(){ vQ = position.xy; vOwn = iAt.xz * 0.13;
+          vec4 mv = viewMatrix * vec4(iAt.xyz, 1.0); float d = length(mv.xyz);
+          vC = iC * smoothstep(1.5, 6.0, d) * smoothstep(120.0, 50.0, d);
+          // A step towards the eye, so that the post does not cut the glow in two.
+          mv.xyz *= 1.0 - min(0.7 / max(d, 0.1), 0.5); mv.xy += position.xy * iAt.w * step(0.001, vC.r + vC.b);
+          gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying vec2 vQ; varying vec3 vC; varying vec2 vOwn; uniform float uTime; uniform sampler2D uMist;
+        void main(){ float r = length(vQ); if (r > 1.0) discard;
+          float n = texture2D(uMist, vQ * 0.22 + vOwn + vec2(uTime * 0.012, -uTime * 0.02)).x;
+          float k = pow(1.0 - r, 2.6) * (0.45 + 1.1 * n) * 0.34;
+          gl_FragColor = vec4(vC * k, 0.0); }`,
+    })));
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 5;
+    this.group.add(mesh);
+  }
+
+  /** Slanting beams of the star between the trees. They stand still and slowly breathe with the clouds. */
+  private shafts(world: World) {
+    const trees = world.props.filter((p) => p.model.startsWith("tree") || p.model === "arch");
+    const step = Math.max(1, Math.floor(trees.length / 90));
+    const at = trees.filter((_, i) => i % step === 0).flatMap((p, i) => [p.x + Math.sin(i * 2.4) * 3.4, world.height(p.x, p.z), p.z + Math.cos(i * 2.4) * 3.4, 0.7 + ((i * 7) % 10) * 0.13]);
+    if (!at.length) return;
+    const g = this.keep(new THREE.InstancedBufferGeometry());
+    const quad = this.keep(new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0));
+    g.index = quad.index;
+    g.setAttribute("position", quad.getAttribute("position"));
+    g.setAttribute("iAt", new THREE.InstancedBufferAttribute(new Float32Array(at), 4));
+    const mesh = new THREE.Mesh(g, this.keep(new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, premultipliedAlpha: true,
+      uniforms: { uTime: shared.uTime, uMist: surfaces.uMist, uSun: shared.uSunDir, uC: { value: new THREE.Color(world.biome.moon) } },
+      vertexShader: `attribute vec4 iAt; uniform vec3 uSun; varying vec2 vQ; varying float vK; varying float vOwn;
+        void main(){ vQ = position.xy; vOwn = iAt.x * 0.37 + iAt.z * 0.61;
+          vec3 axis = normalize(uSun + vec3(0.0, 0.5, 0.0)); vec3 foot = iAt.xyz - axis * 0.8;
+          vec3 eye = cameraPosition - foot; vec3 wide = normalize(cross(axis, eye));
+          vec3 w = foot + axis * position.y * 15.0 * iAt.w + wide * position.x * (0.9 + position.y * 0.5) * iAt.w;
+          float d = length(eye.xz); vK = smoothstep(4.0, 11.0, d) * smoothstep(75.0, 40.0, d);
+          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); if (vK <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`,
+      fragmentShader: `varying vec2 vQ; varying float vK; varying float vOwn; uniform float uTime; uniform vec3 uC; uniform sampler2D uMist;
+        void main(){ float threads = texture2D(uMist, vec2(vQ.x * 0.28 + vOwn, vOwn + uTime * 0.006)).x;
+          float side = 1.0 - vQ.x * vQ.x; float up = smoothstep(0.0, 0.16, vQ.y) * (1.0 - smoothstep(0.45, 1.0, vQ.y));
+          float breath = 0.65 + 0.35 * sin(uTime * 0.23 + vOwn * 9.0);
+          gl_FragColor = vec4(uC * side * side * up * smoothstep(0.32, 0.72, threads) * breath * vK * 0.3, 0.0); }`,
+    })));
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 5;
+    this.group.add(mesh);
   }
 
   /** Petals, leaves or flakes of glaze that tumble by. */

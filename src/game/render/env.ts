@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
-import { CELL, type Islet, type Poi, type Prop, type World } from "../world/world";
+import { CELL, SOLID, type Islet, type Poi, type Prop, type World } from "../world/world";
+import { Wobble } from "./wobble";
+import type { V3 } from "../core/util";
 import { staticMesh } from "./assets";
 import { Air } from "./air";
 import { flower, pebble, tuft } from "./flora";
@@ -54,8 +56,11 @@ const SHINE: Record<string, { color: number; y: number; power: number; far?: num
   mushroom: { color: 0x7affd8, y: 2.6, power: 34 }, boiler: { color: 0xff8a40, y: 2.4, power: 60 }, forge: { color: 0xff8a40, y: 1.6, power: 50 }, tram: { color: 0xffd9a0, y: 4.5, power: 80 },
   // The hall of the boss is lit from above, or the fight would be lost in the dark.
   gate: { color: 0xcfe0ff, y: 17, power: 520, far: 70 },
+  shrine: { color: 0xb050ff, y: 2, power: 46 }, font: { color: 0x8fe8ff, y: 1.6, power: 34 }, rift: { color: 0x7a5cff, y: 1.4, power: 40 },
 };
 const SHINING = 6;
+/** In the abyss little shines by itself: painted lamps and crystals keep this much of their glow. */
+const DEEP_GLOW = 0.3;
 /** Squares of grass sown in one frame while running. */
 const SOW = 2;
 
@@ -82,6 +87,8 @@ export class Environment {
   private readonly tiles: { mesh: THREE.InstancedMesh; x: number; z: number; from: number; to: number }[] = [];
   /** Past this nothing shows through the fog. */
   private readonly view: number;
+  /** What sways when it is hit. */
+  private readonly wobble = new Wobble();
   private readonly pads: THREE.Mesh[] = [];
   private readonly gate: THREE.Mesh;
   private readonly disposables: { dispose(): void }[] = [];
@@ -92,6 +99,11 @@ export class Environment {
   private readonly shine: { x: number; y: number; z: number; color: number; power: number; far: number }[] = [];
   private readonly lights: { light: THREE.PointLight; at: number }[] = [];
   private lantern: THREE.PointLight | null = null;
+
+  /** A floor of the abyss: total darkness. */
+  private get deep() {
+    return this.world.level.depth !== undefined;
+  }
 
   constructor(readonly world: World, scene: THREE.Scene, private readonly q: Quality) {
     const b = world.biome;
@@ -109,8 +121,8 @@ export class Environment {
     // What the star does not reach is lit by the whole sky at once.
     this.glow = skyLight({ top: b.skyTop, mid: b.skyMid, low: b.skyLow, ground: b.hemiGround, star: b.moon, sun: shared.uSunDir.value });
     scene.environment = this.glow?.texture ?? null;
-    scene.environmentIntensity = world.roof ? 0.35 : 0.9;
-    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
+    scene.environmentIntensity = this.deep ? 0.06 : world.roof ? 0.35 : 0.9;
+    this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, this.deep ? 0.3 : world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
     this.sun = new THREE.DirectionalLight(b.moon, b.moonIntensity);
     // The vault would keep every ray of the star out.
     if (q.shadow && !world.roof) {
@@ -143,6 +155,16 @@ export class Environment {
     this.air = new Air(world, q);
     this.group.add(this.air.group);
     this.reveal(world.spawn.x, world.spawn.z, Infinity);
+    // What shows up only later on must be known to the video card from the start.
+    for (const look of [this.blade, this.bloom, this.stone]) {
+      const sample = this.track(new THREE.InstancedMesh(look.geometry, look.material, 1));
+      sample.visible = false;
+      this.group.add(sample);
+    }
+    if (world.roof) {
+      this.setLock({ ...world.arena, r: 1 });
+      this.setLock(null);
+    }
     scene.add(this.group);
   }
 
@@ -270,17 +292,18 @@ export class Environment {
   /** Where light comes from when there is no sky. */
   private buildLights() {
     const w = this.world;
-    const things = [...w.props, ...w.pois.map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 })), ...(w.level.delve ? [{ model: "gate", ...w.arena, s: 1 }] : [])];
+    // In the abyss only the font has a light of its own; the rest is up to the robot.
+    const things = [...(this.deep ? [] : w.props), ...w.pois.filter((p) => !this.deep || p.kind === "font").map((p) => ({ model: p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind, x: p.x, y: p.y, z: p.z, s: 1 })), ...(w.level.delve ? [{ model: "gate", ...w.arena, s: 1 }] : [])];
     for (const p of things) {
       const o = SHINE[p.model];
       if (o) this.shine.push({ x: p.x, y: p.y + o.y * p.s, z: p.z, color: o.color, power: o.power, far: o.far ?? 30 });
     }
-    for (let i = 0; i < SHINING; i++) {
+    for (let i = 0; i < (this.deep ? 1 : SHINING); i++) {
       const light = new THREE.PointLight(0xffffff, 0, 30, 1.6);
       this.lights.push({ light, at: -1 });
       this.group.add(light);
     }
-    this.lantern = new THREE.PointLight(0xffe2b8, 26, 30, 1.5);
+    this.lantern = this.deep ? new THREE.PointLight(0xffe2b8, 2.6, 9, 1.4) : new THREE.PointLight(0xffe2b8, 26, 30, 1.5);
     this.group.add(this.lantern);
   }
 
@@ -292,7 +315,7 @@ export class Environment {
       const d = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z);
       if (d < 75) near.push({ i, d });
     });
-    const want = near.sort((a, b) => a.d - b.d).slice(0, SHINING).map((n) => n.i);
+    const want = near.sort((a, b) => a.d - b.d).slice(0, this.lights.length).map((n) => n.i);
     const waiting = want.filter((i) => !this.lights.some((l) => l.at === i));
     for (const l of this.lights) {
       const keep = want.includes(l.at);
@@ -315,13 +338,13 @@ export class Environment {
     const fine = this.q.detail && !!surfaces.uSurf.value;
     const m = this.track(new THREE.MeshStandardMaterial({ roughness: 0.95 }));
     const c = (n: number) => ({ value: new THREE.Color(n) });
-    const u = { gA: c(b.grassA), gB: c(b.grassB), dirt: c(b.dirt), rockA: c(b.rock), rockB: c(b.rockHi), vein: c(b.vein) };
+    const u = { gA: c(b.grassA), gB: c(b.grassB), dirt: c(b.dirt), rockA: c(b.rock), rockB: c(b.rockHi), vein: c(b.vein), inlay: c(b.inlay ?? 0), uWet: { value: !this.q.soft ? 0 : this.world.roof ? 0.9 : b.wet } };
     const spots = this.world.clearings.slice(0, 5).map((s) => new THREE.Vector3(s.x, s.z, s.r));
     // Where the tide comes the ground stays wet.
     const shore = this.world.rule === "tide" ? this.world.tideY : -999;
-    m.customProgramCacheKey = () => `ground${fine}${b.vein}`;
+    m.customProgramCacheKey = () => `ground${fine}${b.paving}${b.inlay}`;
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore }, uWorm: { value: new THREE.Color(b.mote).multiplyScalar(this.world.roof ? 1 : 0) } });
+      Object.assign(s.uniforms, u, lampUniforms, { uLit: shared.uLit, uSpots: { value: spots }, uTime: shared.uTime, uClock: shared.uTime, uSurf: surfaces.uSurf, uShore: { value: shore }, uWorm: { value: new THREE.Color(b.mote).multiplyScalar(!this.world.roof ? 0 : this.deep ? 0.12 : 1) } });
       s.vertexShader = s.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aTrail; varying float vTrail; varying vec3 vW; varying vec3 vWN;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTrail = aTrail; vW = (modelMatrix * vec4(position,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);");
@@ -330,7 +353,7 @@ export class Environment {
           vec4 turf = texture(uSurf, vec3(vW.xz * 0.21, ${SURF.turf}.0));
           // The same turf again, turned and stretched, so that no square repeats.
           vec4 turf2 = texture(uSurf, vec3(mat2(0.8, 0.6, -0.6, 0.8) * vW.xz * 0.083, ${SURF.turf}.0));
-          vec4 slab = texture(uSurf, vec3(vW.xz * 0.17, ${SURF.path}.0));
+          vec4 slab = texture(uSurf, vec3(vW.xz * 0.17, ${SURF[b.paving]}.0));
           vec3 side = pow(abs(wn), vec3(4.0)); side /= side.x + side.y + side.z;
           float bend = (tn(vW.xz * 0.07) - 0.5) * 2.0;
           vec4 rx = texture(uSurf, vec3(vW.zy * 0.085 + bend * 0.1, ${SURF.rock}.0)), rz = texture(uSurf, vec3(vW.xy * 0.085 + bend * 0.1, ${SURF.rock}.0)), ry = texture(uSurf, vec3(vW.xz * 0.085, ${SURF.rock}.0));
@@ -339,7 +362,7 @@ export class Environment {
       s.fragmentShader = s.fragmentShader
         .replace("#include <common>", `#include <common>
           ${fine ? SURF_PARS : ""}
-          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, uSpots[5]; uniform vec4 uLit[3]; uniform float uTime, uShore; uniform vec3 uWorm; ${TERRAIN_FRAG} ${LAMP_PARS}
+          varying float vTrail; varying vec3 vW; varying vec3 vWN; uniform vec3 gA, gB, dirt, rockA, rockB, vein, inlay, uSpots[5]; uniform float uWet; uniform vec4 uLit[3]; uniform float uTime, uShore; uniform vec3 uWorm; ${TERRAIN_FRAG} ${LAMP_PARS}
           vec3 meadow(vec2 p, vec3 a, vec3 b, float fine) { float big = tn(p * 0.045) * 0.6 + tn(p * 0.13) * 0.4; return mix(a, b, clamp(big * 0.95 + fine * 0.3 - 0.18, 0.0, 1.0)); }`)
         .replace("#include <color_fragment>", `
           vec3 wn = normalize(vWN);
@@ -371,15 +394,28 @@ export class Environment {
           vec3 tile = dirt * (0.62 + 0.4 * slab.w) * (0.74 + 0.32 * slab.z) * (0.82 + 0.34 * fine);
           // Moss in the joints, thicker here and there.
           tile = mix(tile, mix(gA, dirt, 0.35) * 0.75, (1.0 - smoothstep(0.1, 0.4, slab.w)) * (0.45 + 0.5 * smoothstep(0.35, 0.65, tn(vW.xz * 0.24))));
+          // Here and there the metal in the joints is still whole.
+          float joint = ${fine && b.inlay !== null ? "(1.0 - smoothstep(0.24, 0.42, slab.w)) * stones * smoothstep(0.25, 0.75, path) * smoothstep(0.34, 0.5, tn(vW.xz * 0.16 + 3.0))" : "0.0"};
+          tile = mix(tile, inlay, joint);
           vec3 flatC = mix(grass, tile, stones);
           diffuseColor.rgb = mix(rock, flatC, flatness);
           diffuseColor.rgb = mix(diffuseColor.rgb, rockB * 1.15, ringG * 0.55 * flatness * smoothstep(0.2, 0.5, slab.w));
           float wet = smoothstep(0.9, -0.3, vW.y - uShore + (fine - 0.5) * 1.2);
-          float pool = wet * flatness * smoothstep(0.5, 0.3, mix(turf.w, slab.w, stones));
-          diffuseColor.rgb *= mix(1.0, 0.55, wet);`)
+          float pool = wet * flatness * (1.0 - smoothstep(0.3, 0.5, mix(turf.w, slab.w, stones)));
+          // Water stands in the hollows of level ground: the higher it rises the fewer stones stick out.
+          float hollow = tn(vW.xz * 0.085 + 60.0) * 0.66 + tn(vW.xz * 0.23 + 8.0) * 0.34;
+          float level = smoothstep(0.72 - uWet * 0.24, 0.86 - uWet * 0.2, hollow) * smoothstep(0.955, 0.99, wn.y) * step(0.0, vWN.y) * step(0.01, uWet);
+          float puddle = smoothstep(-0.05, 0.05, level * 1.15 - mix(turf.w * 0.9 + 0.12, slab.w, stones)) * step(0.001, level) * flatness;
+          pool = max(pool, puddle);
+          wet = max(wet, smoothstep(0.0, 0.35, level) * 0.75 * flatness);
+          diffuseColor.rgb *= mix(1.0, 0.55, wet) * mix(1.0, 0.6, pool);`)
         .replace("#include <roughnessmap_fragment>", `
           float rough = mix(mix(0.72, 0.98, 1.0 - crag.z), mix(0.95, mix(0.96, 0.58, slab.w), stones), flatness);
-          float roughnessFactor = mix(mix(rough, rough * 0.5, wet), 0.08, pool);`)
+          float roughnessFactor = mix(mix(rough, rough * 0.5, wet), 0.06, pool);
+          roughnessFactor = mix(roughnessFactor, 0.3, joint * flatness * (1.0 - pool));`)
+        .replace("#include <metalnessmap_fragment>", "float metalnessFactor = joint * flatness * (1.0 - pool) * 0.9;")
+        // How much of the scene this point mirrors goes to the picture in place of its opacity; `SoftPass` reads it.
+        .replace("#include <dithering_fragment>", "#include <dithering_fragment>\ngl_FragColor.a = 1.0 - pool * 0.85 * (1.0 - fogF);")
         .replace("#include <normal_fragment_maps>", fine ? `
           {
             vec2 t = mix((turf.xy + turf2.xy - 1.0) * 0.9, (slab.xy - 0.5) * 1.5, stones) * (1.0 - pool);
@@ -392,7 +428,7 @@ export class Environment {
           {
             float shade = mix(mix(0.35, 1.0, smoothstep(0.1, 0.55, crag.z)), mix(0.55 + 0.45 * turf.z * 2.0, mix(0.6, 1.0, smoothstep(0.1, 0.5, slab.w)), stones), flatness);
             reflectedLight.indirectDiffuse *= min(shade, 1.0);
-            reflectedLight.indirectSpecular *= min(shade, 1.0);
+            reflectedLight.indirectSpecular *= mix(min(shade, 1.0), 1.0, pool);
           }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
           totalEmissiveRadiance += diffuseColor.rgb * lamplight(vW, vWN);
@@ -502,6 +538,8 @@ export class Environment {
       const h = w.height(x, z);
       if (h < -3 || w.room(x, z) < 2 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
       if (w.normal(x, z).y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)] > 0.5) continue;
+      // Little grows without any light, and tall grass would hide the robot.
+      if (this.deep && r() < 0.8) continue;
       const patch = this.blade.patch.fbm(x * 0.05, z * 0.05, 2);
       if (patch < (w.roof ? 0.12 : -0.16) && r() < (w.roof ? 0.95 : 0.75)) continue;
       at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
@@ -586,8 +624,8 @@ export class Environment {
   private propMaterial(name: string, map: THREE.Texture | null, far = false) {
     const tree = name.startsWith("tree");
     const m = this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.82, side: tree ? THREE.DoubleSide : THREE.FrontSide }));
-    const glow = GLOW[name] ?? (tree ? 0.75 : 0.7);
-    return stylize(m, { glow, rim: 0.3, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
+    const glow = (GLOW[name] ?? (tree ? 0.75 : 0.7)) * (this.deep ? DEEP_GLOW : 1);
+    return stylize(m, { glow, rim: this.deep ? 0.5 : 0.3, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
   }
 
   private buildProps() {
@@ -627,6 +665,19 @@ export class Environment {
       });
       mesh.castShadow = mesh.receiveShadow = this.q.shadow > 0 && !far;
       mesh.computeBoundingSphere();
+      if (!far) list.forEach((p, i) => {
+        const solid = SOLID[name];
+        if (!solid) return;
+        const own = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw);
+        this.wobble.add({
+          model: name, x: p.x, y: p.y, z: p.z, r: solid.r * p.s, h: solid.h * p.s,
+          pose: (lean, press) => {
+            mesh.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q.copy(lean).multiply(own), new THREE.Vector3(p.s * (1 + press * 0.5), p.s * (1 - press), p.s * (1 + press * 0.5))));
+            mesh.instanceMatrix.addUpdateRange(i * 16, 16);
+            mesh.instanceMatrix.needsUpdate = true;
+          },
+        });
+      });
       this.group.add(mesh);
       const near = !far && wood(list[0]) ? WOOD_NEAR : this.view;
       this.tiles.push({ mesh, x: (Math.floor(list[0].x / TILE) + 0.5) * TILE, z: (Math.floor(list[0].z / TILE) + 0.5) * TILE, from: far ? WOOD_NEAR : 0, to: near });
@@ -762,6 +813,16 @@ export class Environment {
           this.group.add(beam);
           break;
         }
+        case "shrine":
+        case "font":
+        case "cache":
+          this.poiMeshes.set(p.id, make({ shrine: "altar", font: "well", cache: "chest" }[p.kind], p.x, p.y, p.z, p.yaw));
+          break;
+        // The robot's own view draws these.
+        case "rift":
+        case "door":
+        case "hearth":
+          break;
         case "chest":
         case "nest":
           this.poiMeshes.set(p.id, make("chest", p.x, p.y, p.z, p.yaw));
@@ -801,6 +862,21 @@ export class Environment {
       }
     }
     for (const p of this.world.pads) this.pads.push(make("jumppad", p.x, p.y, p.z, 0));
+    for (const [id, m] of this.poiMeshes) {
+      const p = this.world.pois[id];
+      const model = p.kind === "quest" && p.quest ? QUEST_MODEL[p.quest].model : p.kind === "nest" || p.kind === "cache" ? "chest" : p.kind === "stash" ? "crystal" : p.kind;
+      const solid = SOLID[p.kind] ?? SOLID[model];
+      if (!solid) continue;
+      // Only the difference is applied: whatever else turns the thing meanwhile stays in force.
+      const undo = new THREE.Quaternion();
+      this.wobble.add({
+        model, x: p.x, y: p.y, z: p.z, r: solid.r, h: solid.h,
+        pose: (lean) => {
+          m.quaternion.premultiply(undo).premultiply(lean);
+          undo.copy(lean).invert();
+        },
+      });
+    }
   }
 
   private lockMesh: THREE.Mesh | null = null;
@@ -903,7 +979,7 @@ export class Environment {
     const kind = this.world.pois[id]?.kind;
     if (!m || kind === "beacon") return;
     (m.material as THREE.MeshStandardMaterial).color.setScalar(0.35);
-    if (kind === "chest" || kind === "nest") m.rotation.x = -0.12;
+    if (kind === "chest" || kind === "nest" || kind === "cache") m.rotation.x = -0.12;
   }
 
   showPoi(id: number, on: boolean) {
@@ -915,7 +991,16 @@ export class Environment {
     this.gateOpen = open ? 1 : 0;
   }
 
+  /** A shot or a blade met something at `p`, whose surface looks along `n`. Answers what it was. */
+  knock(p: V3, n: V3, power: number) {
+    return this.wobble.hit(p, { x: -n.x, z: -n.z }, power);
+  }
+  blast(p: V3, r: number) {
+    this.wobble.blast(p, r);
+  }
+
   update(cam: THREE.Vector3, feet: THREE.Vector3, dt: number) {
+    this.wobble.update(dt);
     this.sky.update(cam, dt);
     shared.uViewer.value.copy(feet);
     this.reveal(cam.x, cam.z, SOW);
@@ -933,7 +1018,8 @@ export class Environment {
     for (const p of this.pads) p.rotation.y += dt * 0.8;
   }
 
-  dispose(scene: THREE.Scene) {
+  /** Materials are handed to `later`: while they live, the next place can use the shaders they share. */
+  dispose(scene: THREE.Scene, later: (free: () => void) => void = (free) => free()) {
     scene.remove(this.group);
     scene.background = null;
     for (const g of this.grass.values()) if (g.mesh) lift(g.mesh);
@@ -942,6 +1028,9 @@ export class Environment {
     this.sky.dispose();
     this.air.dispose();
     this.sun.dispose();
-    for (const d of this.disposables) d.dispose();
+    for (const d of this.disposables) if (!(d instanceof THREE.Material)) d.dispose();
+    later(() => {
+      for (const d of this.disposables) if (d instanceof THREE.Material) d.dispose();
+    });
   }
 }

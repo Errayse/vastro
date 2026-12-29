@@ -1,8 +1,11 @@
+import { useState } from "react";
+import { label } from "@/game/data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "@/game/data/classes";
 import { kitOf } from "@/game/data/meta";
 import { SPELLS } from "@/game/data/spells";
 import { WEAPONS } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
+import { picture } from "@/lib/files";
 import { Art, Face, Gun, Lamps, tone } from "./art";
 
 const GAUGES = ["Здоровье", "Скорость", "Оружие", "Заклинания"] as const;
@@ -14,41 +17,40 @@ function pick(game: Game, id: ClassId) {
   game.voice.greet();
 }
 
-/** The four heroes side by side and everything about the chosen one. */
+/** One hero at a time, large; the four portraits below switch between them. Numbers and gear open on request. */
 export function HeroPicker({ game, action }: { game: Game; action: React.ReactNode }) {
+  const [more, setMore] = useState(false);
   const c = CLASSES[game.profile.cls];
   return (
-    <div className="heroes">
-      <div className="posters" role="radiogroup" aria-label="Герой">
-        {CLASS_IDS.map((id) => {
-          const h = CLASSES[id];
-          return (
-            <button key={id} className="poster" role="radio" aria-checked={id === c.id} style={tone(h.color)} onClick={() => pick(game, id)}>
-              <img src={`/ui/class_${id}.webp`} alt="" draggable={false} />
-              <span className="poster-name"><b>{h.name}</b><small>{h.tag}</small></span>
-            </button>
-          );
-        })}
-      </div>
-      <section className="plate dossier" style={tone(c.color)} key={c.id} aria-label={c.name}>
-        <p className="dossier-lead">{c.desc}</p>
-        <dl className="gauges">
-          {GAUGES.map((name, i) => <div key={name}><dt>{name}</dt><dd><Lamps n={c.gauge[i]} max={5} label={name} /></dd></div>)}
-        </dl>
+    <div className="hero" style={tone(c.color)}>
+      <div className="hero-figure"><img key={c.id} src={picture(`class_${c.id}.webp`)} alt="" draggable={false} /></div>
+      <section className="hero-about" aria-label={c.name}>
+        <div><span>{c.tag}</span><h2>{c.name}</h2><p className="hero-lead">{c.desc}</p></div>
         <div className="knack">
           <Art id={c.id} />
-          <div><b>{c.skill.name}<kbd>V</kbd></b><span>{c.skill.desc}. Раз в {c.skill.cd} с</span></div>
+          <div><b>{c.skill.name}<kbd>{label(game.profile.settings.keys, "skill")}</kbd></b><span>{c.skill.desc}. Раз в {c.skill.cd} с</span></div>
         </div>
-        <div className="knack">
-          <Art id={`pass_${c.id}`} />
-          <div><b>{c.passive.name}</b><span>{c.passive.desc}</span></div>
-        </div>
-        <div className="kit">
-          {c.kit.w.map((id) => <figure key={id}><Gun id={id} /><figcaption>{WEAPONS[id].name}<small>{WEAPONS[id].tag}</small></figcaption></figure>)}
-        </div>
-        <ul className="traits">{c.traits.map((t) => <li key={t}>{t}</li>)}</ul>
+        {more && (
+          <div className="hero-more">
+            <div className="knack">
+              <Art id={`pass_${c.id}`} />
+              <div><b>{c.passive.name}</b><span>{c.passive.desc}</span></div>
+            </div>
+            <div className="kit">
+              {c.kit.w.map((id) => <figure key={id}><Gun id={id} /><figcaption>{WEAPONS[id].name}<small>{WEAPONS[id].tag}</small></figcaption></figure>)}
+            </div>
+            <dl className="gauges">
+              {GAUGES.map((name, i) => <div key={name}><dt>{name}</dt><dd><Lamps n={c.gauge[i]} max={5} label={name} /></dd></div>)}
+            </dl>
+            <ul className="traits">{c.traits.map((t) => <li key={t}>{t}</li>)}</ul>
+          </div>
+        )}
+        <button className="link" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Свернуть" : "Подробнее о герое"}</button>
         <div className="actions">{action}</div>
       </section>
+      <div className="hero-row" role="radiogroup" aria-label="Герой">
+        {CLASS_IDS.map((id) => <button key={id} role="radio" aria-checked={id === c.id} onClick={() => pick(game, id)}><Face who={id} />{CLASSES[id].name}</button>)}
+      </div>
     </div>
   );
 }

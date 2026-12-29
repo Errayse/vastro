@@ -75,7 +75,7 @@ export class Bits {
     }
   }
 
-  update(dt: number, w: World) {
+  update(dt: number, w: Pick<World, "height" | "normal">) {
     for (let i = this.bits.length - 1; i >= 0; i--) {
       const b = this.bits[i];
       b.t += dt;

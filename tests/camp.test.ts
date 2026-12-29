@@ -124,7 +124,7 @@ describe("the meter", () => {
 });
 
 describe("talks", () => {
-  const fresh: Memory = { runs: 0, wins: 0, letters: 0, last: null };
+  const fresh: Memory = { runs: 0, dawn: 0, letters: 0, last: null };
   it("are short, unique and told by the right people", () => {
     expect(new Set(TALKS.map((t) => t.id)).size).toBe(TALKS.length);
     for (const t of TALKS) {
@@ -135,7 +135,14 @@ describe("talks", () => {
         expect(text.length, text).toBeLessThan(130);
       }
     }
-    for (const c of CLASS_IDS) expect(TALKS.filter((t) => t.who === c)).toHaveLength(4);
+    for (const c of CLASS_IDS) expect(TALKS.filter((t) => t.who === c)).toHaveLength(5);
+  });
+  it("tell the plot in order, also to somebody who lost in between", () => {
+    const late = { ...fresh, runs: 9, dawn: 6, last: { win: false, stage: 0 } };
+    const known: string[] = [];
+    for (let n = talkOf("vera", 0, known, late); n?.talk.id.startsWith("m_win"); n = talkOf("vera", 0, known, late)) known.push(n.talk.id);
+    expect(known).toEqual(["m_win1", "m_win2", "m_win2b", "m_win3", "m_win4", "m_win4b", "m_win5", "m_win5b", "m_win6", "m_win6b", "m_win6c"]);
+    expect(talkOf("vera", 0, known, late)?.talk.id).toBe("m_lose0");
   });
   it("give something new until all is told, and something old afterwards", () => {
     const known: string[] = [];
@@ -147,7 +154,7 @@ describe("talks", () => {
     const lost = { ...fresh, runs: 1, last: { win: false, stage: 1 } };
     expect(talkOf("vera", 0, [], lost)?.talk.id).toBe("m_lose1");
     expect(talkOf("vera", 0, ["m_lose1"], lost)?.talk.id).toBe("v0_1");
-    expect(talkOf("vera", 0, [], { ...fresh, runs: 1, wins: 1, last: { win: true, stage: 2 } })?.talk.id).toBe("m_win1");
+    expect(talkOf("vera", 0, [], { ...fresh, runs: 1, dawn: 1, last: { win: true, stage: 2 } })?.talk.id).toBe("m_win1");
   });
   it("seat somebody who is not in the crew by the fire", () => {
     for (let camp = 0; camp < 3; camp++) expect(["gunner", "runner"]).not.toContain(guestOf(camp, ["gunner", "runner"]));

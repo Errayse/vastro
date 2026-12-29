@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clamp, clamp01, type V3 } from "../core/util";
+import type { Aiming } from "./aim";
 import type { ChartImage } from "./chart";
 
 interface Num {
@@ -18,7 +19,7 @@ export interface Marker {
   p: V3;
   label: string;
   color: string;
-  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox" | "stash" | "cave" | "haven";
+  icon: "beacon" | "gate" | "tram" | "down" | "chest" | "altar" | "well" | "mate" | "nest" | "quest" | "goal" | "mailbox" | "shrine" | "font" | "rift" | "bot" | "hearth" | "stash" | "cave" | "haven";
   clampEdge: boolean;
   progress?: number;
   maxDist?: number;
@@ -56,6 +57,7 @@ export class Overlay {
   private nums: Num[] = [];
   private hit = 0;
   private hitCrit = false;
+  private hitDull = false;
   private killT = 0;
   private hurts: { a: number; t: number }[] = [];
   private readonly v = new THREE.Vector3();
@@ -63,6 +65,9 @@ export class Overlay {
   private h = 0;
   private dpr = 1;
   spread = 0;
+  /** The player's taste, from the settings. */
+  aim = { color: "#fff6e2", size: 1 };
+  showNumbers = true;
   private rem = 16;
   private openK = 0;
 
@@ -82,6 +87,7 @@ export class Overlay {
   }
 
   number(p: V3, dmg: number, crit: boolean, color: string, key: number) {
+    if (!this.showNumbers) return;
     // Rapid hits on one target merge, otherwise an SMG buries the screen in digits.
     const old = this.nums.find((n) => n.key === key && n.t < 0.22 && n.crit === crit && key >= 0);
     if (old) {
@@ -100,8 +106,10 @@ export class Overlay {
   word(p: V3, text: string, color: string) {
     this.nums.push({ p: { ...p, y: p.y + 1.2 }, text, color, crit: true, size: 21, t: 0, life: 1.1, vx: 0, key: -1, sum: 0 });
   }
-  hitmark(crit: boolean) {
+  /** `dull`: the blow landed, but a shell or a ward took most of it. */
+  hitmark(crit: boolean, dull = false) {
     this.hit = 1;
+    this.hitDull = dull;
     this.hitCrit = crit;
   }
   kill() {
@@ -131,12 +139,13 @@ export class Overlay {
     return { x: (x * 0.5 + 0.5) * this.w, y: (-y * 0.5 + 0.5) * this.h, behind, dist };
   }
 
-  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null }) {
+  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, this.w, this.h);
     c.textAlign = "center";
     c.textBaseline = "middle";
+    if (o.crosshair && o.aiming?.eye === "scope" && o.aiming.k > 0.7) this.scope(clamp01((o.aiming.k - 0.7) / 0.25), o.at);
     this.markers(cam, o.markers);
     this.numbers(dt, cam);
     const cx = this.w / 2;
@@ -232,11 +241,14 @@ export class Overlay {
     c.drawImage(m.map.img, -me.x, -me.y);
     c.restore();
     c.globalAlpha = 1;
-    c.strokeStyle = "rgba(244,236,222,.55)";
-    c.lineWidth = 2;
-    c.beginPath();
-    c.arc(cx, cy, R, 0, 7);
-    c.stroke();
+    // A blue rail between two gold lines, like every bar of the interface.
+    for (const [r, w, ink] of [[R + 3, 7, "#8a5c33"], [R + 2.5, 5, "#163b85"], [R, 2, "#e9c48a"]] as const) {
+      c.strokeStyle = ink;
+      c.lineWidth = w;
+      c.beginPath();
+      c.arc(cx, cy, r, 0, 7);
+      c.stroke();
+    }
     const cs = Math.cos(m.yaw);
     const sn = Math.sin(m.yaw);
     const place = (x: number, z: number) => {
@@ -314,10 +326,51 @@ export class Overlay {
     c.restore();
   }
 
-  private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean }) {
+  /** The spyglass: a round picture in a brass rim, everything else is dark. */
+  private scope(k: number, at = { x: 0, y: 0 }) {
+    const c = this.ctx;
+    // The tube lags behind the shot a little, the cross always shows where it goes.
+    const x = this.w / 2 + (at.x * this.w) / 2;
+    const y = this.h / 2 - (at.y * this.h) / 2;
+    const R = Math.min(this.w, this.h) * 0.43;
+    const mx = this.w / 2 + (x - this.w / 2) * 0.4;
+    const my = this.h / 2 + (y - this.h / 2) * 0.4;
+    c.globalAlpha = k;
+    c.fillStyle = "#070a12";
+    c.beginPath();
+    c.rect(0, 0, this.w, this.h);
+    c.arc(mx, my, R, 0, Math.PI * 2, true);
+    c.fill();
+    for (const [r, w, ink] of [[R + 5, 12, "#5d3b1e"], [R + 4, 7, "#c08b4a"], [R, 1.5, "#ffe2a8"]] as const) {
+      c.strokeStyle = ink;
+      c.lineWidth = w;
+      c.beginPath();
+      c.arc(mx, my, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.strokeStyle = "rgba(10,14,24,.8)";
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [from, to, w] of [[R * 0.04, R * 0.5, 1.2], [R * 0.5, R * 0.93, 4]]) {
+        c.lineWidth = w;
+        c.beginPath();
+        c.moveTo(x + dx * from, y + dy * from);
+        c.lineTo(x + dx * to, y + dy * to);
+        c.stroke();
+      }
+    }
+    c.fillStyle = "#ff5a48";
+    c.beginPath();
+    c.arc(x, y, 1.8, 0, 7);
+    c.fill();
+    c.globalAlpha = 1;
+  }
+
+  private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     this.spread += (o.spread - this.spread) * (1 - Math.exp(-18 * dt));
-    const g = 5 + this.spread * 420;
+    const { color: ink, size } = this.aim;
+    const g = 5 * size + this.spread * 420;
+    const len = 6 * size;
     c.lineCap = "round";
     const lines = (color: string, w: number) => {
       c.strokeStyle = color;
@@ -325,16 +378,24 @@ export class Overlay {
       c.beginPath();
       for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         c.moveTo(cx + x * g, cy + y * g);
-        c.lineTo(cx + x * (g + 6), cy + y * (g + 6));
+        c.lineTo(cx + x * (g + len), cy + y * (g + len));
       }
       c.stroke();
     };
-    lines("rgba(6,18,30,.65)", 4.5);
-    lines("#fff6e2", 2);
-    c.fillStyle = "#fff6e2";
+    // At the eye the sight itself shows where the shot goes: the lines on the glass step aside.
+    const free = 1 - clamp01((o.aiming?.k ?? 0) * 1.6);
+    c.globalAlpha = free;
+    if (free > 0.02) {
+      lines("rgba(6,18,30,.65)", 2.5 + 2 * size);
+      lines(ink, 2 * size);
+    }
+    // Open sights keep the point: a doll's front sight is too thick to aim small.
+    c.globalAlpha = o.aiming && o.aiming.eye !== "iron" ? free : 1;
+    c.fillStyle = ink;
     c.beginPath();
-    c.arc(cx, cy, 1.5, 0, 7);
+    c.arc(cx, cy, 1.5 * size, 0, 7);
     c.fill();
+    c.globalAlpha = 1;
     if (o.hookReady && o.hookAim) {
       c.strokeStyle = "rgba(120,240,220,.85)";
       c.lineWidth = 2;
@@ -357,7 +418,7 @@ export class Overlay {
       const k = this.killT > 0;
       const s = k ? 9 + (1 - this.killT) * 7 : 7 + this.hit * 3;
       c.globalAlpha = k ? this.killT : this.hit;
-      c.strokeStyle = k ? "#ff5c8a" : this.hitCrit ? "#ffd35c" : "#ffffff";
+      c.strokeStyle = k ? "#ff5c8a" : this.hitDull ? "#9aa6b8" : this.hitCrit ? "#ffd35c" : "#ffffff";
       c.lineWidth = k ? 3.4 : 2.4;
       c.beginPath();
       for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
@@ -495,6 +556,24 @@ export class Overlay {
         break;
       case "mailbox":
         c.rect(x - 6.5, y - 4.5, 13, 9); c.moveTo(x - 6.5, y - 4.5); c.lineTo(x, y + 1); c.lineTo(x + 6.5, y - 4.5); c.stroke();
+        break;
+      case "shrine":
+        c.moveTo(x, y - 7); c.lineTo(x + 6, y - 1); c.lineTo(x + 2.5, y + 6); c.lineTo(x - 2.5, y + 6); c.lineTo(x - 6, y - 1); c.closePath(); c.stroke();
+        c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill();
+        break;
+      case "font":
+        c.arc(x, y - 1, 6, 0, Math.PI); c.closePath(); c.moveTo(x, y + 5); c.lineTo(x, y + 7); c.moveTo(x, y - 7); c.lineTo(x, y - 3); c.stroke();
+        break;
+      case "rift":
+        c.arc(x, y - 1, 5, 0.6, 5.6); c.moveTo(x - 3, y + 3); c.lineTo(x, y + 7); c.lineTo(x + 3, y + 3); c.stroke();
+        break;
+      case "bot":
+        c.arc(x, y + 1, 5, 0, 7); c.moveTo(x, y - 4); c.lineTo(x, y - 7); c.stroke();
+        c.beginPath(); c.arc(x - 1.8, y, 1.1, 0, 7); c.arc(x + 1.8, y, 1.1, 0, 7); c.fill();
+        break;
+      case "hearth":
+        c.moveTo(x, y - 7); c.quadraticCurveTo(x + 6, y - 1, x + 4, y + 3); c.quadraticCurveTo(x, y + 6, x - 4, y + 3); c.quadraticCurveTo(x - 5, y, x, y - 7); c.fill();
+        c.beginPath(); c.moveTo(x - 6, y + 7); c.lineTo(x + 6, y + 7); c.stroke();
         break;
       case "haven":
         c.moveTo(x, y - 7); c.quadraticCurveTo(x + 7, y, x + 4, y + 5); c.lineTo(x - 4, y + 5); c.quadraticCurveTo(x - 7, y, x, y - 7); c.fill();

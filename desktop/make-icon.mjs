@@ -1,4 +1,4 @@
-// Redraws desktop/icon.ico and desktop/icon.png from src/app/icon.svg: node desktop/make-icon.mjs
+// Redraws desktop/icon.ico and desktop/icon.png from src/app/icon.png: node desktop/make-icon.mjs
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -6,7 +6,7 @@ import sharp from "sharp";
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
-const draw = (size) => sharp(here("../src/app/icon.svg"), { density: (72 * size) / 64 }).resize(size, size).ensureAlpha();
+const draw = (size) => sharp(here("../src/app/icon.png")).resize(size, size).ensureAlpha();
 
 /** Windows reads PNG entries reliably only at 256 px; smaller ones are bottom-up BGRA bitmaps. */
 async function bitmap(size) {

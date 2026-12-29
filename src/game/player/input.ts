@@ -1,12 +1,20 @@
+import { standsFor, type Layout } from "../data/binds";
+
 export type Action =
-  | "fire" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "skill" | "use" | "swap" | "w1" | "w2" | "perks" | "map"
-  | "up" | "down" | "left" | "right" | "pick1" | "pick2" | "pick3" | "reroll";
+  | "fire" | "aim" | "hook" | "jump" | "dash" | "slide" | "reload" | "spell1" | "spell2" | "skill" | "flare" | "use" | "swap" | "w1" | "w2" | "perks" | "map"
+  | "up" | "down" | "left" | "right" | "pick1" | "pick2" | "pick3" | "pick4" | "reroll" | "build" | "core" | "infuse" | "recall" | "ping" | "other";
 
 const KEYS: Record<string, Action[]> = {
   KeyW: ["up"], ArrowUp: ["up"], KeyS: ["down"], ArrowDown: ["down"], KeyA: ["left"], ArrowLeft: ["left"], KeyD: ["right"], ArrowRight: ["right"],
   Space: ["jump"], ShiftLeft: ["dash"], ShiftRight: ["dash"], KeyC: ["slide"], KeyR: ["reload", "reroll"], KeyQ: ["spell1"], KeyE: ["spell2"],
-  KeyV: ["skill"], KeyF: ["use"], KeyX: ["swap"], Digit1: ["w1", "pick1"], Digit2: ["w2", "pick2"], Digit3: ["pick3"], Tab: ["perks"], KeyM: ["map"],
+  KeyV: ["skill"], KeyG: ["flare", "core"], KeyF: ["use"], KeyX: ["swap"], Digit1: ["w1", "pick1"], Digit2: ["w2", "pick2"], Digit3: ["pick3"], Tab: ["perks"], KeyM: ["map"],
+  Mouse0: ["fire"], Mouse1: ["skill"], Mouse2: ["hook"], Mouse3: ["aim"],
+  // Only the lighthouse battle listens to these.
+  Digit4: ["pick4"], KeyB: ["build"], KeyH: ["infuse"], KeyT: ["recall"], KeyZ: ["other"], KeyN: ["ping"],
 };
+
+/** What an open window answers to. */
+const WINDOW: ReadonlySet<Action> = new Set<Action>(["use", "perks", "reroll"]);
 
 /** Keyboard and mouse state with edge detection; mouse deltas accumulate between frames. */
 export class Input {
@@ -15,6 +23,7 @@ export class Input {
   dx = 0;
   dy = 0;
   locked = false;
+  private layout: Layout = {};
   onLock: (locked: boolean) => void = () => {};
   onEscape: () => void = () => {};
   onLockFailed: () => void = () => {};
@@ -28,26 +37,29 @@ export class Input {
     on("keydown", (e) => {
       if (e.target instanceof HTMLInputElement) return;
       if (e.code === "Escape" && !this.locked) this.onEscape();
-      const a = KEYS[e.code];
+      const a = this.actions(e.code);
       if (!a) return;
-      if (e.code === "Tab" || e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+      if (this.locked || e.code === "Tab" || e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       if (e.repeat) return;
       for (const x of a) this.press(x);
     });
-    on("keyup", (e) => KEYS[e.code]?.forEach((x) => this.held.delete(x)));
+    on("keyup", (e) => this.actions(e.code)?.forEach((x) => this.held.delete(x)));
     on("mousedown", (e) => {
-      if (!this.locked) return;
-      if (e.button === 0) this.press("fire");
-      if (e.button === 2) this.press("hook");
-      if (e.button === 1) {
+      if (!this.locked) {
+        // In an open window the left button belongs to the page; the others may still close it or deal new cards.
+        const own = e.button ? this.actions(`Mouse${e.button}`)?.filter((x) => WINDOW.has(x)) : undefined;
+        if (!own?.length) return;
         e.preventDefault();
-        this.press("skill");
+        for (const x of own) this.pressed.add(x);
+        return;
       }
+      // The wheel button scrolls and the side ones leave the page.
+      if (e.button) e.preventDefault();
+      this.actions(`Mouse${e.button}`)?.forEach((x) => this.press(x));
     });
     on("mouseup", (e) => {
-      if (e.button === 0) this.held.delete("fire");
-      if (e.button === 2) this.held.delete("hook");
-      if (e.button === 1) this.held.delete("skill");
+      if (e.button > 2 && (this.locked || this.actions(`Mouse${e.button}`))) e.preventDefault();
+      this.actions(`Mouse${e.button}`)?.forEach((x) => this.held.delete(x));
     });
     on("mousemove", (e) => {
       if (!this.locked) return;
@@ -71,6 +83,14 @@ export class Input {
     this.off.push(() => document.removeEventListener("wheel", wheel), () => window.removeEventListener("blur", blur));
   }
 
+  private actions(code: string): Action[] | undefined {
+    return KEYS[standsFor(this.layout, code)];
+  }
+  setLayout(l: Layout) {
+    if (l === this.layout) return;
+    this.layout = l;
+    this.releaseAll();
+  }
   press(a: Action) {
     this.held.add(a);
     this.pressed.add(a);

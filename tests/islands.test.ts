@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ENEMIES, type EnemyId } from "../src/game/data/enemies";
 import { HOME } from "../src/game/data/levels";
-import { LETTERS, SCENES, type Moment, type Quest } from "../src/game/data/story";
-import { fitting } from "../src/game/story";
+import { DAWNS, LETTERS, RIVETS, RIVETS_PER_DAWN, SCENES, type Moment, type Quest } from "../src/game/data/story";
+import { chapter, fitting } from "../src/game/story";
 import { CLASS_IDS } from "../src/game/data/classes";
 import { HostSim } from "../src/game/sim/host";
 import { parseHostMsg } from "../src/game/sim/parse";
@@ -170,6 +170,30 @@ describe("story", () => {
       const present: readonly string[] = s.duo ?? (s.cls ? [s.cls] : []);
       for (const [who] of s.lines) if (heroes.includes(who)) expect(present, s.id).toContain(who);
     }
+  });
+});
+
+describe("the plot", () => {
+  it("has a chapter for every twenty rivets and an own victory for each but the first", () => {
+    expect(DAWNS.length * RIVETS_PER_DAWN).toBe(RIVETS);
+    for (const cls of CLASS_IDS) {
+      const wins = [2, 3, 4, 5, 6, 7].map((dawn) => fitting("win", { island: 2, crew: [cls], dawn }));
+      for (const w of wins) expect(w).toHaveLength(1);
+      expect(new Set(wins.map((w) => w[0].id)).size).toBe(6);
+      for (const dawn of [1, 8]) expect(fitting("win", { island: 2, crew: [cls], dawn })[0].cls).toBe(cls);
+      expect(fitting("coda", { island: 2, crew: [cls], dawn: 7 })).toHaveLength(1);
+      expect(chapter(7, cls).length).toBeGreaterThan(9);
+    }
+  });
+  it("lets the runner speak of nine letters only when they were found", () => {
+    const ids = (letters: number) => fitting("win", { island: 2, crew: ["runner"], dawn: 1, letters }).map((s) => s.id);
+    expect(ids(8)).toEqual(["win_r0"]);
+    expect(ids(9)).toContain("win_r");
+  });
+  it("brings Horn to the last fight and nowhere before", () => {
+    const boss = (dawn: number) => fitting("boss", { island: 2, crew: ["stoker"], dawn }).flatMap((s) => s.lines.map(([who]) => who));
+    expect(boss(6)).toContain("horn");
+    expect(boss(5)).not.toContain("horn");
   });
 });
 

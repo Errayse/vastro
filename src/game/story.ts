@@ -2,7 +2,7 @@ import type { AudioSys } from "./audio/audio";
 import { CLASSES, type ClassId } from "./data/classes";
 import type { Profile } from "./data/meta";
 import type { Talk } from "./data/talks";
-import { LETTERS, SCENES, type Letter, type Moment, type Quest, type Scene, type Speaker } from "./data/story";
+import { DAWNS, LETTERS, SCENES, type Letter, type Moment, type Quest, type Scene, type Speaker } from "./data/story";
 
 export const SPEAKERS: Record<Speaker, string> = {
   vera: "Вера", star: "Вастро", horn: "Мастер Горн",
@@ -38,11 +38,16 @@ interface Turn extends Said {
   then?: () => void;
 }
 
-/** The scenes that suit the moment, those for the hero's own class or pair before the common ones. */
-export function fitting(on: Moment, at: { island: number; quest?: Quest; crew: readonly ClassId[] }): readonly Scene[] {
+/** Moments where a chapter has the word alone, however often it repeats. */
+const PLOT: readonly Moment[] = ["win", "boss"];
+/** The scenes that suit the moment: the chapter first, then those for the hero's own class or pair, then the common ones. */
+export function fitting(on: Moment, at: { island: number; quest?: Quest; crew: readonly ClassId[]; dawn?: number; letters?: number }): readonly Scene[] {
   const fits = SCENES.filter((s) => s.on === on && (s.island === undefined || s.island === at.island) && s.quest === at.quest
+    && (s.dawn === undefined || s.dawn === at.dawn) && (s.letters ?? 0) <= (at.letters ?? 0)
     && (!s.cls || s.cls === at.crew[0]) && (!s.duo || s.duo.every((c) => at.crew.includes(c))));
-  return [...fits.filter((s) => s.duo), ...fits.filter((s) => s.cls), ...fits.filter((s) => !s.cls && !s.duo)];
+  const sorted = [...fits.filter((s) => s.duo), ...fits.filter((s) => s.cls), ...fits.filter((s) => !s.cls && !s.duo)];
+  const chapter = sorted.filter((s) => s.dawn !== undefined);
+  return PLOT.includes(on) && chapter.length ? chapter : [...chapter, ...sorted.filter((s) => s.dawn === undefined)];
 }
 
 /** Decides who says what and when: one voice at a time, new exchanges before old ones. */
@@ -76,9 +81,10 @@ export class Narrator {
   /** `island` picks the words of another chapter: the rule of this level may come from there. */
   say(on: Moment, quest?: Quest, island = this.stage()) {
     if (this.now && MINOR.includes(on)) return;
-    const fits = fitting(on, { island, quest, crew: this.crew() }).filter((s) => !this.said.has(s.id));
-    const heard = this.profile().heard;
-    const scene = fits.find((s) => !heard.includes(s.id)) ?? fits[Math.floor(Math.random() * fits.length)];
+    const { heard, dawn, letters } = this.profile();
+    const fits = fitting(on, { island, quest, crew: this.crew(), dawn, letters: letters.length }).filter((s) => !this.said.has(s.id));
+    const old = PLOT.includes(on) ? fits : fits.filter((s) => s.dawn === undefined);
+    const scene = fits.find((s) => !heard.includes(s.id)) ?? old[Math.floor(Math.random() * old.length)];
     if (!scene) return;
     this.said.add(scene.id);
     // Whoever is speaking finishes the sentence, and the small talk after it is dropped.
@@ -168,3 +174,9 @@ export class Narrator {
 
 /** The next letter of this island the player has not read; null when all of them are known. */
 export const nextLetter = (known: readonly string[], island: number) => LETTERS.find((l) => l.island === island && !known.includes(l.id)) ?? null;
+
+/** What was said at a dawn, to read again. The first one had words for every hero, so it shows those of the current one. */
+export function chapter(dawn: number, cls: ClassId): Scene["lines"] {
+  const at = { island: 2, crew: [cls], dawn };
+  return [...(fitting("win", at)[0]?.lines ?? []), ...(dawn === DAWNS.length ? fitting("coda", at)[0]?.lines ?? [] : [])];
+}

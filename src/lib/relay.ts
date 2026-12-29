@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "./db";
-import { ALIVE, HOST, parsePeerId, RoomError, sha256 } from "./rooms";
+import { ALIVE, HOST, MAX_ROOM, parsePeerId, RoomError, sha256 } from "./rooms";
 
 export const MAX_RELAY_BODY = 64 * 1024;
 /** Together these two cap the rate, because rows live for `KEEP_SECONDS`. */
@@ -43,7 +43,7 @@ function parseText(value: unknown): string {
 export function parseOutgoing(value: unknown): [to: string, body: string][] {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new RoomError("bad_request");
   const entries = Object.entries(value);
-  if (entries.length < 1 || entries.length > 3) throw new RoomError("bad_request");
+  if (entries.length < 1 || entries.length >= MAX_ROOM) throw new RoomError("bad_request");
   return entries.map(([to, body]) => [parsePeerId(to), parseText(body)]);
 }
 

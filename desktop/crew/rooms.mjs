@@ -7,6 +7,9 @@ export const HOST = "host";
 export const ROOM_CODE = "LOCAL";
 
 const MAX_PLAYERS = 4;
+/** Seats of the largest lighthouse battle. */
+const MAX_ROOM = 10;
+const seatsOf = ({ arena }) => (arena ? Number(arena[0]) + Number(arena[2]) : MAX_PLAYERS);
 export const MAX_BODY_BYTES = 16 * 1024;
 const MAX_QUEUED_PER_ROOM = 96;
 export const MAX_QUEUED_PER_ROUTE = 32;
@@ -62,7 +65,7 @@ export const parseRelayBody = (value) => parseText(value, MAX_RELAY_BODY);
 export function parseOutgoing(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return fail();
   const entries = Object.entries(value);
-  if (entries.length < 1 || entries.length >= MAX_PLAYERS) return fail();
+  if (entries.length < 1 || entries.length >= MAX_ROOM) return fail();
   return entries.map(([to, body]) => [parsePeerId(to), parseRelayBody(body)]);
 }
 
@@ -75,19 +78,23 @@ export function parseName(value) {
 const integer = (min, max) => (value) => (Number.isInteger(value) && value >= min && value <= max ? value : fail());
 const boolean = (value) => (typeof value === "boolean" ? value : fail());
 
-const META = { name: parseName, isPublic: boolean, players: integer(1, MAX_PLAYERS), stage: integer(0, 9999), inRun: boolean };
+const parseArena = (value) => (typeof value === "string" && /^[1-5]x[1-5]$/.test(value) ? value : fail());
+
+const META = { name: parseName, isPublic: boolean, players: integer(1, MAX_ROOM), stage: integer(0, 9999), inRun: boolean };
 
 export function parsePartialMeta(value) {
   if (value === undefined) return {};
   if (typeof value !== "object" || value === null || Array.isArray(value)) return fail();
   const meta = {};
   for (const [name, parse] of Object.entries(META)) if (value[name] !== undefined) meta[name] = parse(value[name]);
+  // Only battles have sides.
+  if (value.arena !== undefined) meta.arena = parseArena(value.arena);
   return meta;
 }
 
 export function parseMeta(value) {
   const meta = parsePartialMeta(value);
-  return Object.keys(meta).length === Object.keys(META).length ? meta : fail();
+  return Object.keys(META).every((name) => name in meta) && meta.players <= seatsOf(meta) ? meta : fail();
 }
 
 // --- room -----------------------------------------------------------------
@@ -145,12 +152,12 @@ export class CrewRoom {
     const room = this.#room;
     if (!room || !this.#within(room.heartbeat, ALIVE_MS) || !room.meta.isPublic) return [];
     const players = Math.max(room.meta.players, 1 + room.peers.size);
-    return players < MAX_PLAYERS ? [{ code: ROOM_CODE, ...room.meta, players }] : [];
+    return players < seatsOf(room.meta) ? [{ code: ROOM_CODE, ...room.meta, players }] : [];
   }
 
   join() {
     const room = this.#alive();
-    if (room.peers.size >= MAX_PLAYERS - 1) throw new RoomError("room_full");
+    if (room.peers.size >= seatsOf(room.meta) - 1) throw new RoomError("room_full");
     const peerToken = newToken();
     const peerId = newPeerId();
     room.peers.set(peerId, { id: peerId, hash: sha256(peerToken), reader: null });

@@ -1,4 +1,4 @@
-import type { HostNet, HostRoom, NetEvents, Payload, RoomMeta } from "./types";
+import { roomSize, type HostNet, type HostRoom, type NetEvents, type Payload, type RoomMeta } from "./types";
 import { openHost } from "./crew";
 import { PeerLink, type LinkEvents } from "./link";
 import { Relay } from "./relay";
@@ -14,7 +14,6 @@ import {
 } from "./signaling";
 import { after } from "./timers";
 
-const MAX_PEERS = 3;
 const POLL_NEGOTIATING = 700;
 const POLL_ACCEPTING = 2000;
 /** A full room still needs its heartbeat, but nobody is waiting for an answer. */
@@ -35,7 +34,7 @@ interface Peer {
 
 function cleanMeta(meta: RoomMeta): RoomMeta {
   const name = [...meta.name.replace(/\p{C}/gu, "").trim()].slice(0, NAME_LIMIT).join("").trim();
-  return { ...meta, name: name || "VASTRO", players: Math.min(Math.max(meta.players, 1), MAX_PEERS + 1) };
+  return { ...meta, name: name || "VASTRO", players: Math.min(Math.max(meta.players, 1), roomSize(meta.arena)) };
 }
 
 class Host implements HostNet {
@@ -64,6 +63,10 @@ class Host implements HostNet {
     return this.key.code;
   }
 
+  private get maxPeers(): number {
+    return roomSize(this.meta.arena) - 1;
+  }
+
   send(peerId: string, data: Payload, reliable: boolean): void {
     const peer = this.peers.get(peerId);
     if (peer?.joined) peer.link?.send(data, reliable);
@@ -82,6 +85,7 @@ class Host implements HostNet {
     if (next.players !== this.meta.players) this.pendingMeta.players = next.players;
     if (next.stage !== this.meta.stage) this.pendingMeta.stage = next.stage;
     if (next.inRun !== this.meta.inRun) this.pendingMeta.inRun = next.inRun;
+    if (next.arena !== this.meta.arena) this.pendingMeta.arena = next.arena;
     this.meta = next;
   }
 
@@ -120,7 +124,7 @@ class Host implements HostNet {
 
   private pollDelay(): number {
     if ([...this.peers.values()].some((peer) => !peer.joined)) return POLL_NEGOTIATING;
-    return this.peers.size >= MAX_PEERS ? POLL_FULL : POLL_ACCEPTING;
+    return this.peers.size >= this.maxPeers ? POLL_FULL : POLL_ACCEPTING;
   }
 
   private async poll(): Promise<void> {
@@ -208,7 +212,7 @@ class Host implements HostNet {
     // Bound to the key of this moment: a recreated room has a different mailbox.
     const key = this.key;
     const outbox = new SignalOutbox((body) => api.sendToPeer(key, peerId, body));
-    if (this.peers.size >= MAX_PEERS) {
+    if (this.peers.size >= this.maxPeers) {
       this.refuse(peerId, outbox, { t: "full" });
       return;
     }

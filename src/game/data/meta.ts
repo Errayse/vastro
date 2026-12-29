@@ -1,8 +1,13 @@
+import { soundLayout, type Layout } from "./binds";
 import { CLASS_IDS, CLASSES, isClass, type ClassId, type Kit } from "./classes";
 import type { CharmId, FitId, GunGear, SkinId } from "./gear";
 import type { SpellId } from "./spells";
+import { deepPoints } from "./abyss";
 import { pointsAt, rooted, settleOld, type Upgrades } from "./tree";
 import type { WeaponId } from "./weapons";
+
+export const AIMS = { cream: "#fff6e2", mint: "#5dffb0", sky: "#5fd8ff", rose: "#ff6fb5", sun: "#ffe14a" } as const;
+export type AimColor = keyof typeof AIMS;
 
 export interface Settings {
   sensitivity: number;
@@ -17,6 +22,17 @@ export interface Settings {
   autoQuality: boolean;
   shake: number;
   invertY: boolean;
+  /** Keys that the player has moved. */
+  keys: Layout;
+  aim: AimColor;
+  /** Size of the crosshair, 1 is the standard one. */
+  aimSize: number;
+  /** Damage numbers over enemies. */
+  numbers: boolean;
+  /** Size of everything on the screen during a run. */
+  hud: number;
+  /** Show the opening film at every launch, not only at the first one. */
+  intro: boolean;
 }
 
 export interface Profile {
@@ -26,6 +42,9 @@ export interface Profile {
   cls: ClassId;
   embers: number;
   xp: number;
+  /** Light carried out of the abyss, worth points of the tree, and the deepest floor ever reached. */
+  deep: number;
+  deepest: number;
   /** Roots: bought with embers, the same for every hero. */
   upgrades: Upgrades;
   /** Nodes each hero has taken on the tree. */
@@ -40,11 +59,15 @@ export interface Profile {
   maxDifficulty: number;
   stats: { runs: number; wins: number; kills: number; bosses: number; bestTime: number };
   settings: Settings;
+  /** The opening film has been shown. */
+  introSeen: boolean;
   /** Lines of the story already heard and letters already found. */
   heard: string[];
   letters: string[];
   /** Conversations finished in the camps. */
   talks: string[];
+  /** Dawns of the plot: one for every victory, 7 is the finale, 8 is any after it. */
+  dawn: number;
   /** How the last run ended, so that Vera has something to say about it. */
   last: { win: boolean; stage: number } | null;
   /** Brass parts for the workbench, and everything made of them. */
@@ -65,11 +88,11 @@ const NAMES = ["Фитиль", "Искра", "Копоть", "Заря", "Луч
 const any = (n: number) => Math.floor(Math.random() * n);
 /** A random name and flame, so a fresh crew can tell each other apart without any setup. */
 export const defaultProfile = (): Profile => ({
-  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, upgrades: {}, passives: {}, refund: 0, weapons: [], spells: ["fire", "frost"],
+  v: 1, name: NAMES[any(NAMES.length)], color: any(PLAYER_COLORS.length), cls: CLASS_IDS[0], embers: 0, xp: 0, deep: 0, deepest: 0, upgrades: {}, passives: {}, refund: 0, weapons: [], spells: ["fire", "frost"],
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
-  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false },
-  heard: [], letters: [], talks: [], last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
+  settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false, keys: {}, aim: "cream", aimSize: 1, numbers: true, hud: 1, intro: false },
+  introSeen: false, heard: [], letters: [], talks: [], dawn: 0, last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;
@@ -79,8 +102,10 @@ export const masteryLevel = (kills: number) => Math.min(10, Math.floor(Math.sqrt
 
 /** What the current hero has taken on the tree. */
 export const takenBy = (p: Profile): readonly string[] => p.passives[p.cls] ?? [];
+/** All the points a hero may have on the tree: from the level and from the abyss. */
+export const pointsOf = (p: Pick<Profile, "xp" | "deep">) => pointsAt(levelFromXp(p.xp)) + deepPoints(p.deep);
 /** Points the current hero can still place. */
-export const freePoints = (p: Profile) => pointsAt(levelFromXp(p.xp)) - takenBy(p).length;
+export const freePoints = (p: Profile) => pointsOf(p) - takenBy(p).length;
 
 export const kitOf = (p: Profile): Kit => p.kits[p.cls] ?? CLASSES[p.cls].kit;
 export const isNative = (cls: ClassId, id: WeaponId) => CLASSES[cls].kit.w.includes(id) || CLASSES[cls].arms.includes(id);
@@ -111,14 +136,17 @@ export function loadProfile(): Profile {
     const cls = isClass(p.cls) ? p.cls : base.cls;
     const old = settleOld(p.upgrades ?? {});
     const xp = Number(p.xp) || 0;
+    const deep = Number(p.deep) || 0;
     const passives: Profile["passives"] = {};
-    for (const c of CLASS_IDS) if (Array.isArray(p.passives?.[c])) passives[c] = rooted(c, p.passives[c], pointsAt(levelFromXp(xp)));
+    for (const c of CLASS_IDS) if (Array.isArray(p.passives?.[c])) passives[c] = rooted(c, p.passives[c], pointsOf({ xp, deep }));
     return {
-      ...base, ...p, cls, xp, passives,
+      ...base, ...p, cls, xp, deep, deepest: Number(p.deepest) || 0, passives,
       upgrades: old.upgrades, embers: (Number(p.embers) || 0) + old.embers, refund: (Number(p.refund) || 0) + old.embers,
+      // The plot is younger than the victories: old winners go on from the third dawn, where the new chapters begin.
+      dawn: p.dawn ?? Math.min(3, Number(p.stats?.wins) || 0),
       kits: p.kits ?? inherited(cls, loadout),
       stats: { ...base.stats, ...p.stats },
-      settings: { ...base.settings, ...p.settings },
+      settings: { ...base.settings, ...p.settings, keys: soundLayout(p.settings?.keys), aim: p.settings?.aim && Object.hasOwn(AIMS, p.settings.aim) ? p.settings.aim : base.settings.aim },
     };
   } catch {
     return base;

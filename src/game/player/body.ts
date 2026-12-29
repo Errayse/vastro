@@ -2,6 +2,10 @@ import { clamp, damp, type V3 } from "../core/util";
 import type { Stats } from "../data/perks";
 import { ABYSS_Y, type World } from "../world/world";
 import type { Input } from "./input";
+import { Recoil } from "./recoil";
+
+/** What legs need to know of the land. */
+export type Footing = Pick<World, "height" | "normal" | "resolve" | "ceiling" | "ground" | "pads" | "roof" | "vault" | "room">;
 
 export type BodyEvent =
   | { e: "jump"; air: boolean }
@@ -39,6 +43,8 @@ export class Body {
   v: V3 = { x: 0, y: 0, z: 0 };
   yaw = 0;
   pitch = 0;
+  /** What the weapon does to the aim. */
+  readonly recoil = new Recoil();
   grounded = false;
   sliding = false;
   dashT = 0;
@@ -78,6 +84,7 @@ export class Body {
     this.safe = { ...p };
     this.yaw = yaw;
     this.pitch = 0;
+    this.recoil.reset();
     this.hook = null;
     this.dashT = this.lungeT = 0;
     this.pound = null;
@@ -89,8 +96,10 @@ export class Body {
     return Math.hypot(this.v.x, this.v.z);
   }
   look(): V3 {
-    const c = Math.cos(this.pitch);
-    return { x: Math.sin(this.yaw) * c, y: Math.sin(this.pitch), z: Math.cos(this.yaw) * c };
+    const pitch = clamp(this.pitch + this.recoil.y, -1.55, 1.55);
+    const yaw = this.yaw + this.recoil.x;
+    const c = Math.cos(pitch);
+    return { x: Math.sin(yaw) * c, y: Math.sin(pitch), z: Math.cos(yaw) * c };
   }
   eyePos(): V3 {
     return { x: this.p.x, y: this.p.y + this.eye, z: this.p.z };
@@ -135,7 +144,7 @@ export class Body {
     this.events.push({ e: "hookEnd", arrived, enemy });
   }
 
-  update(dt: number, input: Input | null, stats: Stats, w: World) {
+  update(dt: number, input: Input | null, stats: Stats, w: Footing) {
     this.invuln -= dt;
     this.sinceDash += dt;
     this.slideCd -= dt;
@@ -335,7 +344,7 @@ export class Body {
     this.v.z += wz * a;
   }
 
-  private move(dt: number, w: World) {
+  private move(dt: number, w: Footing) {
     // Sub-steps keep a dash from tunnelling through a pillar.
     const n = Math.max(1, Math.ceil((Math.hypot(this.v.x, this.v.y, this.v.z) * dt) / 0.35));
     const h = dt / n;
@@ -400,7 +409,7 @@ export class Body {
   }
 
   /** Where the vault comes down to the floor there is a wall: slide along it. */
-  private squeeze(ox: number, oz: number, h: number, w: World) {
+  private squeeze(ox: number, oz: number, h: number, w: Footing) {
     const tight = () => w.room(this.p.x, this.p.z) < HEIGHT + 0.5;
     if (!tight()) return;
     const nx = w.room(ox + 0.8, oz) - w.room(ox - 0.8, oz);
@@ -422,7 +431,7 @@ export class Body {
     }
   }
 
-  private pads(w: World, stats: Stats) {
+  private pads(w: Footing, stats: Stats) {
     if (this.padCd > 0) return;
     for (const q of w.pads) {
       if (Math.hypot(q.x - this.p.x, q.z - this.p.z) > 1.7 || Math.abs(this.p.y - q.y) > 1) continue;
@@ -441,6 +450,6 @@ export class Body {
   turn(dx: number, dy: number, sens: number, invert: boolean) {
     const k = 0.0021 * sens;
     this.yaw -= dx * k;
-    this.pitch = clamp(this.pitch - dy * k * (invert ? -1 : 1), -1.54, 1.54);
+    this.pitch = clamp(this.pitch + this.recoil.absorb(-dy * k * (invert ? -1 : 1)), -1.54, 1.54);
   }
 }

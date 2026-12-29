@@ -40,7 +40,7 @@ export function Crew({ game, s, back }: { game: Game; s: UiState; back: () => vo
           <button className="secondary" disabled={busy || !code.trim()}>Войти</button>
         </form>
       </div>
-      {pc && <Rooms game={game} busy={busy} title="В твоей сети" list={s.nearby} empty="Рядом никого. Отряды из той же сети появятся здесь сами." />}
+      {pc && <Rooms game={game} busy={busy} title="В твоей сети" list={s.nearby && s.nearby.filter((r) => !r.arena)} empty="Рядом никого. Отряды из той же сети появятся здесь сами." />}
       <Rooms game={game} busy={busy} title="Открытые отряды на сайте" list={s.rooms} empty="Сейчас никто не ждёт. Создай свой отряд и позови друзей." />
     </Panel>
   );

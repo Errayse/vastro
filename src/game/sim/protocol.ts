@@ -1,4 +1,5 @@
 import { clamp, type V3 } from "../core/util";
+import type { BotPart, Way } from "../data/abyss";
 import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
 import type { ReactionId, SpellId } from "../data/spells";
@@ -51,7 +52,7 @@ export interface Snapshot {
 }
 
 /** `camp` is the rest between islands: no foes, no clock. */
-export type Phase = "camp" | "beacons" | "gate" | "boss" | "depart" | "delve";
+export type Phase = "camp" | "beacons" | "gate" | "boss" | "depart" | "delve" | "abyss";
 
 export interface LobbyPlayer {
   slot: number;
@@ -82,6 +83,30 @@ export interface HudState {
   used: number[];
   ready: number[];
   kills: number[];
+  /** Who stands ready to go down: at the rift, or at a door of the abyss. */
+  votes: number[];
+  abyss: AbyssState | null;
+}
+/** A floor of the abyss as everybody sees it. */
+export interface AbyssState {
+  depth: number;
+  way: Way;
+  /** The robot walks, is ambushed, drills, waits for its master to fall, or rests. */
+  st: "walk" | "trap" | "drill" | "lair" | "rest";
+  t: number;
+  /** Metres the robot has walked along its rail. */
+  s: number;
+  fuel: number;
+  light: number;
+  /** Levels in the order of `BOT_IDS`. */
+  bot: number[];
+  brass: number;
+  /** Coal and flares by slot. */
+  coal: number[];
+  flares: number[];
+  ways: [Way, Way];
+  items: [id: number, x: number, y: number, z: number][];
+  lights: [x: number, y: number, z: number, t: number][];
 }
 export interface QuestState {
   q: Quest;
@@ -104,12 +129,15 @@ export interface RunResult {
   bosses: number;
   quests: number;
   difficulty: number;
+  /** Deepest floor of the abyss reached, 0 without it. */
+  depth: number;
 }
 
 export type ProjKind = "orb" | "spit" | "queen" | "eclipse" | "spark" | "rock" | "blade";
 export type ZoneKind = "fire" | "shock" | "void";
 /** Short events that only need a sound and a puff on every screen. */
-export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow" | "bell" | "wrong" | "lantern" | "track";
+export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow" | "bell" | "wrong" | "lantern" | "track"
+  | "ambush" | "clear" | "drill" | "hush" | "coal" | "feed" | "tune" | "flare" | "zap";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
@@ -144,6 +172,8 @@ export type HostMsg =
   | { k: "phase"; phase: Phase; boss?: EnemyId }
   | { k: "revive"; slot: number; by: number }
   | { k: "respawn" }
+  /** A floor of the abyss is passed. */
+  | { k: "floor"; depth: number; way: Way }
   | { k: "end"; result: RunResult }
   | { k: "fx"; by: number; fx: PlayerFx }
   | { k: "leave"; slot: number };
@@ -171,6 +201,10 @@ export type ClientMsg =
   | { k: "take"; id: number }
   | { k: "revive"; slot: number }
   | { k: "ready" }
+  /** For the robot: coal, or a better part. */
+  | { k: "feed" }
+  | { k: "tune"; id: BotPart }
+  | { k: "flare"; p: V3 }
   /** The island here came out different from the host's: send it whole. */
   | { k: "chart" }
   | { k: "xp"; mul: number }

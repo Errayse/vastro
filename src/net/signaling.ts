@@ -15,7 +15,7 @@ export type SignalItem =
   | { t: "bye" };
 
 /** Both sides must speak the same version: an unknown one is refused with a clear message. */
-export const NET_VERSION = 9;
+export const NET_VERSION = 10;
 
 export interface SignalMessage {
   id: number;
@@ -99,7 +99,7 @@ export const api = {
     api: at,
     ...(await request<{ code: string; hostToken: string }>(at, { meta })),
   }),
-  list: async () => (await request<{ rooms: RoomInfo[] }>(SITE_API)).rooms,
+  list: async (arena?: string) => (await request<{ rooms: RoomInfo[] }>(arena ? `${SITE_API}?arena=${arena}` : SITE_API)).rooms,
   join: async (at: string, code: string): Promise<PeerKey> => ({
     api: at,
     code,

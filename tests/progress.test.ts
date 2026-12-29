@@ -36,11 +36,15 @@ describe("saved progress", () => {
     expect(p.settings.voice).toBe(1);
     expect(p.letters).toEqual([]);
     expect(p.heard).toEqual([]);
+    expect(p.dawn).toBe(2);
     expect(p.upgrades).toEqual({ spare: upgrades.spare });
     expect(spentOn(p.upgrades)).toBe(640);
     expect(p.embers).toBe(embers + back);
     expect(p.refund).toBe(back);
     expect(freePoints(p)).toBeGreaterThan(20);
+    // Nobody had been to the abyss yet; its light adds points on top of the level.
+    expect([p.deep, p.deepest]).toEqual([0, 0]);
+    expect(freePoints({ ...p, deep: 60 })).toBe(freePoints(p) + 2);
     // Only once.
     disk["vastro.profile"] = JSON.stringify(p);
     expect(loadProfile().embers).toBe(embers + back);

@@ -1,18 +1,23 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { freePoints, levelFromXp, takenBy } from "@/game/data/meta";
+import { DEEP_CAP } from "@/game/data/abyss";
+import { freePoints, pointsOf, takenBy } from "@/game/data/meta";
 import { baseStats, settle } from "@/game/data/perks";
 import {
-  applyTree, BRANCH_IDS, BRANCHES, EDGES, follow, linesOf, NODES, pathTo, PLANS, POINTS_PER_LEVEL, pointsAt, rooted, spentOn, START, treeOf, UPGRADES,
+  applyTree, BRANCH_IDS, BRANCHES, EDGES, follow, linesOf, NODES, pathTo, PLANS, POINTS_PER_LEVEL, rooted, spentOn, START, treeOf, UPGRADES, WIDE,
   type NodeDef, type Plan, type UpgradeDef,
 } from "@/game/data/tree";
+import { clamp } from "@/game/core/util";
 import type { Game } from "@/game/game";
+import { picture } from "@/lib/files";
 import { Art, Lamps } from "./art";
 import { Ember } from "./icons";
 
-const R: Record<NodeDef["kind"], number> = { small: 2.1, notable: 3.5, keystone: 4.5, craft: 3 };
+const R: Record<NodeDef["kind"], number> = { small: 2.8, notable: 4.6, keystone: 5.4, craft: 3.7 };
 const KIND: Record<NodeDef["kind"], string> = { small: "Узел", notable: "Большой узел", keystone: "Краеугольный камень", craft: "Ремесло героя" };
-const HALF = 103;
+/** Half of what the window shows at rest, sideways and up. */
+const HX = 146;
+const HY = 99;
 const plural = (n: number, one: string, few: string, many: string) => {
   const d = n % 10;
   const h = n % 100;
@@ -20,7 +25,14 @@ const plural = (n: number, one: string, few: string, many: string) => {
 };
 const points = (n: number) => `${n} ${plural(n, "очко", "очка", "очков")}`;
 
-/** The web every hero grows on, with ready builds and the ember roots beside it. */
+/** How far out the name of each branch stands: past the notable on its axis. */
+const NAME = [94, 100, 101, 101, 100];
+const ray = (i: number, r: number) => {
+  const a = ((-90 + 72 * i) * Math.PI) / 180;
+  return { x: Math.cos(a) * r * WIDE, y: Math.sin(a) * r };
+};
+
+/** The web every hero grows on, with a note over the node in question. Totals and ember roots stay folded away until asked for. */
 export function Tree({ game }: { game: Game }) {
   const p = game.profile;
   const taken = takenBy(p);
@@ -31,6 +43,8 @@ export function Tree({ game }: { game: Game }) {
   const [cam, setCam] = useState({ x: 0, y: 0, k: 1 });
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useState<"hero" | "roots" | null>(null);
 
   const free = freePoints(p);
   const shown = over ?? sel;
@@ -56,8 +70,8 @@ export function Tree({ game }: { game: Game }) {
     }
     set([...taken, ...way], "tree_buy");
   };
-  const plan = (it: Plan) => set(follow(p.cls, it, pointsAt(levelFromXp(p.xp))), "tree_buy");
-  const zoom = (k: number) => setCam((c) => ({ ...c, k: Math.min(3, Math.max(1, c.k * k)) }));
+  const plan = (it: Plan) => set(follow(p.cls, it, pointsOf(p)), "tree_buy");
+  const zoom = (k: number) => setCam((c) => ({ ...c, k: clamp(c.k * k, 1, 3) }));
   const move = (e: React.PointerEvent) => {
     const d = drag.current;
     const box = svg.current?.getBoundingClientRect();
@@ -65,29 +79,47 @@ export function Tree({ game }: { game: Game }) {
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
-    const s = (2 * HALF) / Math.min(box.width, box.height) / cam.k;
+    const s = Math.max((2 * HX) / box.width, (2 * HY) / box.height) / cam.k;
     drag.current = { x: e.clientX, y: e.clientY, moved: true };
-    setCam((c) => ({ ...c, x: Math.max(-HALF, Math.min(HALF, c.x - dx * s)), y: Math.max(-HALF, Math.min(HALF, c.y - dy * s)) }));
+    setCam((c) => ({ ...c, x: clamp(c.x - dx * s, -HX, HX), y: clamp(c.y - dy * s, -HY, HY) }));
   };
-  const h = HALF / cam.k;
+  const hx = HX / cam.k;
+  const hy = HY / cam.k;
   const lost = node && owned.has(node.id) && node.id !== START[p.cls] ? taken.length - rooted(p.cls, taken.filter((t) => t !== node.id)).length : 0;
+
+  // The note stands over its node, under it when there is no room above, and never leaves the window.
+  useLayoutEffect(() => {
+    const el = tip.current;
+    const box = svg.current?.getBoundingClientRect();
+    const at = svg.current?.querySelector(`[data-node="${shown}"] .rim`)?.getBoundingClientRect();
+    if (!el || !box || !at) return;
+    const x = at.x + at.width / 2 - box.x;
+    const up = at.y - box.y - el.offsetHeight - 12;
+    const left = clamp(x - el.offsetWidth / 2, 0, Math.max(0, box.width - el.offsetWidth));
+    el.style.left = `${left}px`;
+    el.style.top = `${up >= 0 ? up : Math.min(at.bottom - box.y + 12, box.height - el.offsetHeight)}px`;
+    // Too tall for either place: beside the node, so that it is never covered.
+    if (up < 0 && at.bottom - box.y + 12 + el.offsetHeight > box.height) el.style.left = `${x + at.width + el.offsetWidth < box.width ? x + at.width : Math.max(0, x - at.width - el.offsetWidth)}px`;
+  });
 
   return (
     <div className="web-wrap">
       <div className="web">
         <svg
-          ref={svg} viewBox={`${cam.x - h} ${cam.y - h} ${2 * h} ${2 * h}`} role="group" aria-label="Дерево прокачки"
+          ref={svg} viewBox={`${cam.x - hx} ${cam.y - hy} ${2 * hx} ${2 * hy}`} role="group" aria-label="Дерево прокачки"
           onWheel={(e) => zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15)}
           onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, moved: false }; }}
           onPointerMove={move} onPointerLeave={() => { drag.current = null; }}
+          onClick={() => { if (!drag.current?.moved) setSel(null); }}
           onPointerUp={() => { setTimeout(() => { drag.current = null; }); }}
         >
-          <defs><clipPath id="round" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.5" /></clipPath></defs>
-          <circle className="web-ring" r="25" />
-          {BRANCH_IDS.map((b, i) => {
-            const a = ((-90 + 72 * i) * Math.PI) / 180;
-            return <text key={b} className="web-name" x={Math.cos(a) * 98} y={Math.sin(a) * 98 + 1.5} fill={BRANCHES[b].color}>{BRANCHES[b].name}</text>;
-          })}
+          <defs>
+            {BRANCH_IDS.map((b) => <radialGradient key={b} id={`glow-${b}`}><stop offset="0" stopColor={BRANCHES[b].color} stopOpacity="0.2" /><stop offset="1" stopColor={BRANCHES[b].color} stopOpacity="0" /></radialGradient>)}
+            <clipPath id="round" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.5" /></clipPath>
+          </defs>
+          {BRANCH_IDS.map((b, i) => <ellipse key={b} cx={ray(i, 58).x} cy={ray(i, 58).y} rx={44 * WIDE} ry="44" fill={`url(#glow-${b})`} />)}
+          {[25, 45, 63, 84].map((r) => <ellipse key={r} className="web-ring" rx={r * WIDE} ry={r} />)}
+          {BRANCH_IDS.map((b, i) => <text key={b} className="web-name" x={ray(i, NAME[i]).x} y={ray(i, NAME[i]).y + (i ? 2 : 0.5)} fill={BRANCHES[b].color}>{BRANCHES[b].name}</text>)}
           {EDGES.map(([a, b]) => {
             const from = NODES.get(a);
             const to = NODES.get(b);
@@ -98,47 +130,54 @@ export function Tree({ game }: { game: Game }) {
           })}
           {nodes.map((n) => {
             const start = n.id === START[p.cls];
-            const r = start ? 4 : R[n.kind];
+            const r = start ? 5 : R[n.kind];
             const state = owned.has(n.id) ? "on" : ahead.has(n.id) ? (road.length <= free ? "next" : "far") : "shut";
             return (
               <g
                 key={n.id} className={`knot knot-${state} knot-${n.kind}`} transform={`translate(${n.x} ${n.y})`} style={{ "--c": BRANCHES[n.branch].color } as React.CSSProperties}
                 role="button" tabIndex={0} aria-label={`${n.name}: ${linesOf(n).join(", ")}`} aria-pressed={owned.has(n.id)} data-node={n.id}
                 onPointerEnter={() => setOver(n.id)} onPointerLeave={() => setOver(null)} onFocus={() => setSel(n.id)}
-                onClick={() => { if (!drag.current?.moved) press(n.id); }}
+                onClick={(e) => { e.stopPropagation(); if (!drag.current?.moved) press(n.id); }}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); press(n.id); } }}
               >
                 {n.kind === "keystone" ? <rect className="rim" x={-r} y={-r} width={2 * r} height={2 * r} rx="1" transform="rotate(45)" /> : <circle className="rim" r={r} />}
-                <image href={start ? `/ui/face_${p.cls}.webp` : `/ui/art/${n.art}.webp`} x={-r * 0.86} y={-r * 0.86} width={r * 1.72} height={r * 1.72} clipPath="url(#round)" />
+                <image href={start ? picture(`face_${p.cls}.webp`) : picture(`art/${n.art}.webp`)} x={-r * 0.86} y={-r * 0.86} width={r * 1.72} height={r * 1.72} clipPath="url(#round)" />
               </g>
             );
           })}
         </svg>
+        {node && (
+          <div ref={tip} className="plate web-tip" role="status" style={{ "--c": BRANCHES[node.branch].color } as React.CSSProperties}>
+            <small>{node.id === START[p.cls] ? `Начало пути: ${CLASSES[p.cls].name}` : KIND[node.kind]}</small>
+            <b>{node.name}</b>
+            <ul>{linesOf(node).map((t) => <li key={t}>{t}</li>)}</ul>
+            {road.length > 0 && <em className={road.length > free ? "bad" : ""}>{road.length > free ? `Нужно ${points(road.length)}, есть ${free}` : `Взять за ${points(road.length)}${road.length > 1 ? " вместе с дорогой" : ""}`}</em>}
+            {lost > 0 && <em>Нажми, чтобы вернуть {points(lost)}</em>}
+          </div>
+        )}
+        <div className="web-points"><b>{free}</b><span>{plural(free, "свободное очко", "свободных очка", "свободных очков")}<small>+{POINTS_PER_LEVEL} за уровень, до {DEEP_CAP} за свет бездны</small></span></div>
+        <div className="web-tools">
+          <div className="seg">
+            <button aria-pressed={side === "hero"} onClick={() => setSide(side === "hero" ? null : "hero")}>Герой</button>
+            <button aria-pressed={side === "roots"} onClick={() => setSide(side === "roots" ? null : "roots")}>Корни</button>
+          </div>
+          {side === "hero" && <div className="plate web-drawer"><Total cls={p.cls} taken={taken} /></div>}
+          {side === "roots" && (
+            <div className="plate web-drawer">
+              <h3>Корни <span>за угли, для всех героев</span></h3>
+              <div className="roots">{UPGRADES.map((u) => <Root key={u.id} game={game} u={u} />)}</div>
+              <Uproot game={game} />
+            </div>
+          )}
+        </div>
         <div className="web-zoom"><button className="secondary" aria-label="Ближе" onClick={() => zoom(1.3)}>+</button><button className="secondary" aria-label="Дальше" onClick={() => zoom(1 / 1.3)}>−</button></div>
       </div>
-      <aside className="web-side">
-        <div className="web-points"><b>{free}</b><span>{plural(free, "свободное очко", "свободных очка", "свободных очков")}<small>Ещё {POINTS_PER_LEVEL} за каждый уровень игрока. У каждого героя своё дерево.</small></span></div>
-        {p.refund > 0 && <p className="plate web-news">Дерево стало другим. За старое вернулось {p.refund} <Ember /><button className="secondary" onClick={() => game.updateProfile((q) => { q.refund = 0; })}>Понятно</button></p>}
-        <div className="plate web-leaf" style={{ "--c": node ? BRANCHES[node.branch].color : undefined } as React.CSSProperties}>
-          {node ? (
-            <>
-              <small>{node.id === START[p.cls] ? `Начало пути: ${CLASSES[p.cls].name}` : KIND[node.kind]}</small>
-              <b>{node.name}</b>
-              <ul>{linesOf(node).map((t) => <li key={t}>{t}</li>)}</ul>
-              {road.length > 0 && <em className={road.length > free ? "bad" : ""}>{road.length > 1 ? `Вместе с дорогой: ${points(road.length)}` : points(1)}</em>}
-              {lost > 0 && <em>Нажми, чтобы вернуть {points(lost)}</em>}
-            </>
-          ) : <Total cls={p.cls} taken={taken} />}
-        </div>
-        <h3>Готовые сборки <span>займут все очки заново</span></h3>
-        <div className="plans">
-          {PLANS.map((it) => <button key={it.id} className="plan" title={it.desc} onClick={() => plan(it)}><Art id={it.art} /><span><b>{it.name}</b><small>{it.desc}</small></span></button>)}
-        </div>
+      {p.refund > 0 && <p className="plate web-news">Дерево стало другим. За старое вернулось {p.refund} <Ember /><button className="secondary" onClick={() => game.updateProfile((q) => { q.refund = 0; })}>Понятно</button></p>}
+      <div className="plans">
+        <h3>Готовые сборки</h3>
+        {PLANS.map((it) => <button key={it.id} className="plan" onClick={() => plan(it)}><Art id={it.art} /><b>{it.name}</b><small>{it.desc}. Займёт все очки заново</small></button>)}
         {taken.length > 0 && <button className="secondary" onClick={() => set([], "tree_refund")}>Вернуть все очки</button>}
-        <h3>Корни <span>за угли, для всех героев</span></h3>
-        <div className="roots">{UPGRADES.map((u) => <Root key={u.id} game={game} u={u} />)}</div>
-        <Uproot game={game} />
-      </aside>
+      </div>
     </div>
   );
 }

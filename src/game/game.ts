@@ -1,23 +1,30 @@
 import * as THREE from "three";
+import { Arena } from "../arena/arena";
 import { pc, type CrewState } from "../lib/platform";
 import { codePlace, DEFAULT_PLACE, setHostPlace, type HostPlace } from "../net/crew";
 import { listRooms } from "../net/room";
 import type { LinkState } from "../net/types";
+import { closePacks, openPacks, openPictures } from "../lib/files";
 import { AudioSys } from "./audio/audio";
 import { SnapClock } from "./core/clock";
+import { Stalls } from "./core/stalls";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
+import { deepPoints, FLARES, giftAt, lightFor, WAYS, type BotPart, type Way } from "./data/abyss";
 import { BIOMES } from "./data/biomes";
+import { foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./data/boons";
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
-import { QUEST_INFO, type Letter } from "./data/story";
+import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
+import { DAWNS, QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { keyOf, label, walkKeys, type Bind } from "./data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
 import { applyTree, flagsOf, UPGRADES, type Flag } from "./data/tree";
 import { ELEMENT_COLOR, ELEMENTS, isFlying, WEAPONS, type Element, type WeaponId } from "./data/weapons";
+import { AbyssView } from "./player/abyss";
 import { Body } from "./player/body";
 import { CampView, type Use } from "./player/camp";
 import { center, Combat, hex, spellScale, type Slot } from "./player/combat";
@@ -27,15 +34,17 @@ import { IslandView } from "./player/island";
 import { Meter } from "./player/meter";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
-import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
+import { Avatars, Enemies, jolt, makeKeeper, type Keeper } from "./render/actors";
 import { loadModels, PROP_MODELS } from "./render/assets";
 import { drawChart, type ChartImage } from "./render/chart";
 import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
 import { Phials } from "./render/props";
+import { leave, wait } from "./render/wings";
 import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
 import { View } from "./render/view";
+import { onScreen, slowed, steadied, zoomed } from "./render/aim";
 import { ViewModel } from "./render/viewmodel";
 import { ClientSession, HostSession, type Me, type Session } from "./session";
 import {
@@ -60,6 +69,8 @@ interface Pick {
   style?: boolean;
   /** Offers sealed weapons. */
   arms?: Trophy[];
+  /** Offers gifts of the underground instead of shards. */
+  boons?: Tier;
 }
 /** Sparks that make the shop worth opening before the first island. */
 const PURSE = 45;
@@ -77,6 +88,12 @@ const WARMTH = 0.09;
 const GIFTS = ["purse", "reroll", "spare", "kit"] as const;
 const SEALS: readonly Element[] = ["fire", "frost", "shock", "void", "light"];
 const QUEST_EMBERS = 25;
+/** Embers for a floor of the abyss, times its depth. */
+const FLOOR_EMBERS = 9;
+/** Sparks for a gift that nobody dared to take. */
+const NO_GIFT = 40;
+/** Metres a flare flies at most. */
+const THROW = 24;
 /** Seconds of silence before the crew starts to chat. */
 const CHAT_AFTER = 28;
 /** How far the menu camera stands to the side of the tram door, radians. */
@@ -93,7 +110,7 @@ const DOWN_TIME = 40;
 const DENSITY = { low: 0.45, medium: 0.75, high: 1 } as const;
 /** Milliseconds before asking the host for the same drop again. */
 const TAKE_AGAIN = 500;
-const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, lock: null, used: [], ready: [], kills: [] };
+const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, lock: null, used: [], ready: [], kills: [], votes: [], abyss: null };
 
 /** Owns the frame loop and glues session, simulation views, player and UI together. */
 export class Game {
@@ -110,8 +127,12 @@ export class Game {
   readonly avatars: Avatars;
   readonly voice: Narrator;
   readonly island: IslandView;
+  /** The mode for two teams; while it is live, the voyage stands aside. */
+  readonly arena: Arena;
   readonly camp: CampView;
+  readonly abyss: AbyssView;
   readonly meter = new Meter();
+  readonly stalls = new Stalls();
   enemies!: Enemies;
   combat: Combat | null = null;
   skills: Skills;
@@ -171,6 +192,10 @@ export class Game {
   /** What this run has already paid out, and how much of the gifts it has given. */
   private paid = { embers: 0, xp: 0, kills: 0, bosses: 0 };
   private runParts = 0;
+  /** Embers and light the abyss has given in this run, and whether the font here has already sanctified something. */
+  private delved = { embers: 0, light: 0, points: 0 };
+  private blessedHere = false;
+  private flareT = 0;
   private startLevel = 1;
   private readonly gifts: Record<(typeof GIFTS)[number], number> = { purse: 0, reroll: 0, spare: 0, kit: 0 };
   /** The hands as they were on arrival: a weapon taken on trial goes back to the rack. */
@@ -201,6 +226,8 @@ export class Game {
   private mateHook = new Map<number, V3>();
   private toastId = 0;
   private bannerT = 0;
+  /** Since the waiting shards were last heard. */
+  private nagT = 0;
   private hint = 0;
   private hintT = 0;
   private bossBar = 0;
@@ -208,11 +235,12 @@ export class Game {
   private lastT = 0;
   private worker: Worker | null = null;
   private stopCrew = () => {};
-  private warnedPicks = false;
   private rng = makeRng(randomSeed());
   private disposed = false;
   private frames = 0;
   private slowT = -4;
+  /** Steps of quality given up in a fight and not applied yet. */
+  private owed = 0;
   private fpsT = 0;
   fps = 0;
 
@@ -223,7 +251,9 @@ export class Game {
     this.input = new Input(gl);
     this.overlay = new Overlay(hud);
     this.fx = new Fx(this.view.scene);
-    this.vm = new ViewModel(this.view.gunScene, (id) => ({ finish: finishFor(this.profile, id), gear: this.profile.gear[id] }));
+    this.vm = new ViewModel(this.view.gunScene, (id) => ({ finish: finishFor(this.profile, id), gear: this.profile.gear[id] }), (cls) => ({ cls: cls ?? this.profile.cls, skin: skinFor(this.profile, cls ?? undefined) }));
+    this.fx.onSolid = (p, n) => this.knock(p, n, 0.6);
+    this.fx.onBlast = (p, r) => this.env?.blast(p, r);
     this.fx.density = DENSITY[this.profile.settings.quality];
     this.fx.casings.onTouch = (p) => this.audio.play(Math.random() < 0.5 ? "casing_1" : "casing_2", { at: p, vol: 0.4, vary: 0.15, gap: 0.05 });
     this.fx.shards.onTouch = (p) => this.audio.play("shard_break", { at: p, vol: 0.3, vary: 0.25, gap: 0.09 });
@@ -232,11 +262,28 @@ export class Game {
     this.hazards = new Hazards(this);
     this.avatars = new Avatars(this.view.scene, this.profile.settings.quality !== "low");
     this.audio.setVolumes(this.profile.settings);
+    this.applyTaste();
     this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, () => this.crewClasses(), (line) => this.store.set({ line }));
     this.island = new IslandView(this);
+    this.arena = new Arena({
+      stage: () => ({ view: this.view, audio: this.audio, input: this.input, fx: this.fx, vm: this.vm, overlay: this.overlay, canvas: hud, enemies: this.enemies, settings: () => this.profile.settings }),
+      me: () => ({ name: this.profile.name, cls: this.profile.cls, color: this.profile.color }),
+      hide: () => this.hideMenuScene(),
+      back: () => {
+        this.loadWorld(new World(20261, 0, HOME[0]));
+        this.showMenuScene();
+        this.audio.setMusic("menu");
+      },
+      invite: () => {
+        const codes = this.store.state.crew?.codes;
+        return codes?.internet ?? codes?.lan ?? "";
+      },
+    });
     this.camp = new CampView(this);
+    this.abyss = new AbyssView(this);
     this.input.onLock = (locked) => {
       this.store.set({ locked });
+      this.arena.onLock(locked);
       if (!locked && this.playing && this.store.state.modal === "none" && !document.hidden) this.setModal("pause");
     };
     this.input.onLockFailed = () => {
@@ -245,6 +292,7 @@ export class Game {
     };
     this.input.onEscape = () => {
       if (this.playing && this.store.state.modal !== "none") this.resume();
+      this.arena.onEscape();
     };
     window.addEventListener("resize", this.onResize);
     window.addEventListener("beforeunload", this.onUnload);
@@ -262,26 +310,58 @@ export class Game {
     void this.audio.unlock();
   };
   private readonly onUnload = (e: BeforeUnloadEvent) => {
-    if (this.playing) e.preventDefault();
+    if (this.playing || this.arena.live) e.preventDefault();
   };
 
   async boot() {
     let m = 0;
     let a = 0;
-    const report = () => this.store.set({ loading: m * 0.75 + a * 0.2 });
+    let d = 0;
+    let packs = false;
+    // With packs the wait is the download, without them each model and sound downloads on its own.
+    const report = () => this.store.set({ loading: packs ? d * 0.85 + m * 0.07 + a * 0.03 : m * 0.75 + a * 0.2 });
+    packs = await openPacks((f) => { d = f; report(); });
     await Promise.all([
+      openPictures(),
       loadModels((f) => { m = f; report(); }),
       this.audio.preload((f) => { a = f; report(); }),
       document.fonts.load("700 20px 'Golos Text'").catch(() => []),
     ]);
+    closePacks();
     if (this.disposed) return;
     this.enemies = new Enemies(this.view.scene, this.profile.settings.quality !== "low");
+    this.island.prepare();
+    this.phial = wait(this.phials.make());
+    this.view.scene.add(this.phial);
     this.loadWorld(new World(20261, 0, HOME[0]));
     this.showMenuScene();
-    this.store.set({ loading: 1, screen: "menu" });
-    this.audio.setMusic("menu");
+    // A friend's invitation is not kept waiting by the film.
+    const query = new URLSearchParams(window.location.search);
+    const invited = query.has("room") || query.has("battle");
+    const intro = !invited && (!this.profile.introSeen || this.profile.settings.intro);
+    // The shaders are built here, while the loading screen is still up.
+    this.view.render(0);
+    this.store.set({ loading: 1, screen: "menu", intro });
+    if (!intro) this.audio.setMusic("menu");
     this.lastT = performance.now();
+    document.addEventListener("visibilitychange", this.onHide);
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** The opening film; the menu and its music wait until it ends. */
+  playIntro() {
+    this.voice.stop();
+    this.audio.setMusic("none");
+    this.store.set({ intro: true });
+  }
+  endIntro() {
+    if (!this.store.state.intro) return;
+    if (!this.profile.introSeen) {
+      this.profile.introSeen = true;
+      saveProfile(this.profile);
+    }
+    this.store.set({ intro: false });
+    this.audio.setMusic("menu");
   }
 
   /** A worker clock keeps the host simulating while its tab is in the background. */
@@ -300,8 +380,44 @@ export class Game {
 
   private readonly frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
+    const { stalls, view } = this;
+    stalls.begin(now, () => this.whereabouts());
+    const load = view.cold;
+    const was = view.tally();
+    const from = performance.now();
     this.step(now, true);
+    const is = view.tally();
+    const all = performance.now() - from;
+    const { host, draw } = this.spent;
+    stalls.end(now, {
+      host, draw, rules: Math.max(0, all - host - draw),
+      shaders: Math.max(0, is.shaders - was.shaders), textures: Math.max(0, is.textures - was.textures), shapes: Math.max(0, is.shapes - was.shapes),
+    }, load || this.loaded);
+    this.loaded = false;
   };
+  /** Frames stop while the window is hidden, so the pause around it is not the game's. */
+  private readonly onHide = () => this.stalls.skip();
+  /** The sample that keeps the shaders of a phial ready. */
+  private phial: THREE.Object3D | null = null;
+  /** Milliseconds of the current frame that went to the simulation and to drawing. */
+  private readonly spent = { host: 0, draw: 0 };
+  /** A place was built in this frame. */
+  private loaded = false;
+
+  private whereabouts() {
+    const { quality } = this.profile.settings;
+    if (this.arena.match) return `битва маяков, графика ${quality}`;
+    if (!this.playing) return `экран ${this.store.state.screen}, графика ${quality}`;
+    const p = this.body.p;
+    return `${this.world.level.id || this.world.biome.name} (зерно ${this.world.seed}), ${this.hud.phase}, врагов ${this.enemies.views.size}, игроков ${this.avatars.list.size + 1}, графика ${quality}, окно ${this.store.state.modal}, место ${p.x.toFixed(0)} ${p.z.toFixed(0)}`;
+  }
+  /** Everything needed to find the reason of the pauses, as text for a file. */
+  stallReport() {
+    return this.stalls.report({
+      "Вастро": pc?.version ?? "сайт", "Видеокарта": this.view.card, "Система": navigator.userAgent, "Ядер процессора": navigator.hardwareConcurrency,
+      "Экран": `${window.innerWidth}×${window.innerHeight}, масштаб ${window.devicePixelRatio}`, "Графика": this.profile.settings.quality, "FPS сейчас": this.fps, "Игра открыта, с": Math.round(performance.now() / 1000),
+    });
+  }
 
   private step(now: number, render: boolean) {
     const wall = (now - this.lastT) / 1000;
@@ -314,31 +430,56 @@ export class Game {
       this.frames = this.fpsT = 0;
       if (render) this.tuneQuality();
     }
-    const paused = this.isPaused();
+    const paused = this.isPaused() || this.arena.paused;
     if (this.session instanceof HostSession) this.session.paused = paused;
     this.slowmo = Math.max(0, this.slowmo - real);
     // Hit-stop only bends local time when nobody else shares the clock.
     const dt = paused ? 0 : real * (this.slowmo > 0 && this.session?.solo ? 0.35 : 1);
     shared.uTime.value += paused ? 0 : dt;
+    let t = performance.now();
     this.session?.update(dt);
-    if (this.playing) this.play(dt, real);
+    this.arena.update(real);
+    this.spent.host = performance.now() - t;
+    if (this.arena.match) this.arena.match.update(dt, real);
+    else if (this.playing) this.play(dt, real);
     else this.menu(real);
-    if (render) this.view.render(real);
+    // Nothing of the island shows under the opening film or the title painting, but a new place still prepares there.
+    const { intro, title, screen } = this.store.state;
+    const covered = intro || (title && screen === "menu" && this.arena.store.state.screen === "off");
+    t = performance.now();
+    if (render && (this.view.cold || !covered)) this.view.render(real);
+    this.spent.draw = performance.now() - t;
     this.input.endFrame();
   }
 
   /** Steps quality down after five slow seconds in a row, ignoring the first moments of an island. */
   private tuneQuality() {
     const { autoQuality, quality } = this.profile.settings;
-    if (!autoQuality || !this.playing || quality === "low" || this.isPaused() || document.hidden) {
+    if (!autoQuality || !(this.playing || this.arena.live) || quality === "low" || this.isPaused() || document.hidden) {
       this.slowT = -4;
       return;
     }
     this.slowT = this.fps < 45 ? this.slowT + 0.5 : Math.min(this.slowT, 0);
     if (this.slowT < 5) return;
     this.slowT = -4;
-    this.setSettings({ quality: quality === "high" ? "medium" : "low" });
+    this.profile.settings = { ...this.profile.settings, quality: quality === "high" ? "medium" : "low" };
+    saveProfile(this.profile);
+    this.stalls.note("графика упрощена");
+    // Building the island anew would stop the picture in the middle of a fight. Fewer pixels help at once, the rest waits for a pause or the next island.
+    this.owed++;
+    this.view.relieve(0.8 ** this.owed);
+    this.store.set({ profileRev: this.store.state.profileRev + 1 });
     this.toast("Графика упрощена ради плавности", "info", "Вернуть можно в настройках");
+  }
+
+  /** Applies the quality that was put off in a fight. Answers whether there was any. */
+  private settleQuality() {
+    if (!this.owed) return false;
+    this.owed = 0;
+    const { quality } = this.profile.settings;
+    this.view.setQuality(QUALITY[quality]);
+    this.fx.density = DENSITY[quality];
+    return true;
   }
 
   private isPaused() {
@@ -348,7 +489,10 @@ export class Game {
   // ---------------------------------------------------------------- world
 
   private loadWorld(w: World) {
-    this.env?.dispose(this.view.scene);
+    this.env?.dispose(this.view.scene, this.view.afterWarm);
+    this.view.cold = this.loaded = true;
+    this.stalls.note("новое место");
+    this.settleQuality();
     this.world = w;
     this.stage = w.stage;
     this.fx.clear();
@@ -371,9 +515,17 @@ export class Game {
     this.body.gravity = w.biome.gravity;
     this.island.load();
     this.camp.load();
+    this.abyss.load();
     this.meter.reset();
   }
 
+  private hideMenuScene() {
+    this.clearKeepers();
+    this.voice.stop();
+    this.env?.dispose(this.view.scene);
+    this.env = null;
+    this.vm.root.visible = true;
+  }
   private showMenuScene() {
     this.vm.root.visible = false;
     this.overlay.clear();
@@ -383,7 +535,7 @@ export class Game {
 
   private clearKeepers() {
     for (const k of this.keepers) {
-      this.view.scene.remove(k.root, k.gun);
+      this.view.scene.remove(k.root, k.gun, ...k.lamps);
       k.dispose();
     }
     this.keepers = [];
@@ -410,7 +562,7 @@ export class Game {
       k.root.position.set(x, this.world.ground(x, z, t.y + 2, 1), z);
       k.root.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)) + 0.25;
       k.play(won ? "cheer" : "idle");
-      this.view.scene.add(k.root, k.gun);
+      this.view.scene.add(k.root, k.gun, ...k.lamps);
       this.keepers.push(k);
     });
   }
@@ -511,13 +663,14 @@ export class Game {
 
   async refreshRooms() {
     await Promise.all([
-      listRooms().then((rooms) => this.store.set({ rooms }), () => this.store.set({ rooms: [] })),
+      listRooms().then((rooms) => this.store.set({ rooms: rooms.filter((r) => !r.arena) }), () => this.store.set({ rooms: [] })),
       pc?.crew.nearby().then((nearby) => this.store.set({ nearby }), () => this.store.set({ nearby: [] })),
     ]);
   }
 
   private onCrew(crew: CrewState | null) {
     this.store.set({ crew });
+    this.arena.refreshInvite();
     const { lobby } = this.store.state;
     if (lobby) this.store.set({ lobby: { ...lobby, code: this.inviteCode() } });
   }
@@ -563,7 +716,7 @@ export class Game {
     this.leave();
     this.stopPlaying();
     this.loadWorld(new World(20261, 0, HOME[0]));
-    this.store.set({ screen: "menu", modal: "none", lobby: null, hud: null, end: null, banner: null, toasts: [], error: "" });
+    this.store.set({ screen: "menu", modal: "none", lobby: null, hud: null, end: null, banner: null, toasts: [], grown: null, error: "" });
     this.showMenuScene();
     this.audio.setMusic("menu");
   }
@@ -602,8 +755,9 @@ export class Game {
     this.store.set({ profileRev: this.store.state.profileRev + 1 });
     // On an island the crew has other things to do than to watch somebody change.
     if (this.session && (!this.playing || this.world.camp)) this.session.setMe(this.me());
-    if (!this.playing) this.refreshKeepers();
-    else this.refit();
+    this.arena.refreshMe();
+    if (this.playing) this.refit();
+    else if (!this.arena.live) this.refreshKeepers();
   }
   /** Something was bought or put on during a run: it counts from this moment. */
   private refit() {
@@ -627,21 +781,36 @@ export class Game {
       else this.picks.push({ floor: "rare", title: "Дорожный сундучок", list: null });
     }
   }
+  private applyTaste() {
+    const { keys, aim, aimSize, numbers } = this.profile.settings;
+    this.input.setLayout(keys);
+    this.overlay.aim = { color: AIMS[aim], size: aimSize };
+    this.overlay.showNumbers = numbers;
+  }
   setSettings(p: Partial<Settings>) {
     const q = this.profile.settings.quality;
     this.profile.settings = { ...this.profile.settings, ...p };
     saveProfile(this.profile);
     this.audio.setVolumes(this.profile.settings);
-    if (p.quality && p.quality !== q) {
-      this.view.setQuality(QUALITY[p.quality]);
-      this.fx.density = DENSITY[p.quality];
-      const used = this.hud.used;
-      this.env?.dispose(this.view.scene);
-      this.env = new Environment(this.world, this.view.scene, QUALITY[p.quality]);
-      for (const id of used) this.env.setPoiUsed(id);
-      this.env.setGate(this.hud.phase === "gate");
+    this.applyTaste();
+    if (p.quality && (p.quality !== q || this.owed)) {
+      this.owed = 1;
+      this.rebuild();
     }
     this.store.set({ profileRev: this.store.state.profileRev + 1 });
+  }
+  /** Puts the quality from the settings to work right now; the picture stops for a moment. */
+  private rebuild() {
+    if (this.settleQuality()) {
+      if (this.arena.match) this.arena.match.setQuality();
+      else {
+        const used = this.hud.used;
+        this.env?.dispose(this.view.scene);
+        this.env = new Environment(this.world, this.view.scene, QUALITY[this.profile.settings.quality]);
+        for (const id of used) this.env.setPoiUsed(id);
+        this.env.setGate(this.hud.phase === "gate");
+      }
+    }
   }
 
   // ---------------------------------------------------------------- run lifecycle
@@ -653,6 +822,7 @@ export class Game {
     if (first) {
       this.paid = { embers: 0, xp: 0, kills: 0, bosses: 0 };
       this.runParts = 0;
+      this.delved = { embers: 0, light: 0, points: 0 };
       this.startLevel = levelFromXp(this.profile.xp);
       for (const id of GIFTS) this.gifts[id] = 0;
       this.voice.reset();
@@ -680,10 +850,11 @@ export class Game {
       const got = this.settle(m.stage * 3, m.stage, false);
       if (got > 0) this.later(3, () => this.toast(`+${got} углей в мастерскую`, "gold", "Они твои, чем бы ни кончился рейс"));
     }
-    // Through the mouth of a dungeon, down or back up: the same island goes on.
-    const passage = !first && (m.delve || m.at !== null);
+    // Through the mouth of a dungeon, down or back up, or from floor to floor of the abyss: nothing starts anew.
+    const deep = m.isle.depth !== undefined;
+    const passage = !first && (m.delve || m.at !== null || deep);
     const fell = this.downed || this.dead;
-    this.hud = { ...EMPTY_HUD, beacons: passage ? this.hud.beacons : EMPTY_HUD.beacons, phase: m.camp ? "camp" : m.delve ? "delve" : "beacons", kills: first ? [] : this.hud.kills, level: m.level, time: first ? 0 : this.hud.time };
+    this.hud = { ...EMPTY_HUD, beacons: passage ? this.hud.beacons : EMPTY_HUD.beacons, phase: m.camp ? "camp" : m.delve ? "delve" : deep ? "abyss" : "beacons", kills: first ? [] : this.hud.kills, level: m.level, time: first ? 0 : this.hud.time };
     this.playing = true;
     this.clearKeepers();
     this.parts = [];
@@ -699,20 +870,26 @@ export class Game {
     if (!m.camp && this.world.sum !== m.sum) this.send({ k: "chart" });
     this.snaps = [];
     this.snapClock.reset();
-    this.avatars.clear();
+    this.avatars.muster(this.lobbyPlayers.filter((p) => p.slot !== this.slot).map((p) => ({ slot: p.slot, color: this.colorOf(p.slot), cls: this.clsOf(p.slot), skin: p.skin ?? 0, weapon: p.weapons[0] })));
+    this.vm.ready((this.combat?.slots ?? []).map((slot) => slot.id));
     this.downed = this.dead = false;
     if (!passage) this.phoenix = true;
     this.shop = null;
+    this.blessedHere = false;
     if (!passage || fell) this.hp = Math.max(this.hp, this.stats.maxHp * (m.camp ? 1 : passage ? 0.3 : 0.7));
     this.hands = m.camp && this.combat ? [{ ...this.combat.slots[0] }, { ...this.combat.slots[1] }] : null;
     this.stepOff(m.at);
     const b = this.world.biome;
     this.store.set({ screen: "game", modal: "none", end: null, shop: null, cards: null, toasts: [] });
-    if (!passage || m.delve) this.banner(b.name, b.lore, "stage", passage ? 4 : 6.5);
+    if (!passage || m.delve || deep) this.banner(b.name, b.lore, "stage", passage ? 4 : 6.5);
     this.audio.stopLoops();
     this.audio.play(passage ? "altar" : "tram_arrive");
-    this.audio.setMusic("run", m.stage);
+    this.audio.setMusic("run", deep ? 2 : m.stage);
     this.sendXp();
+    if (deep) {
+      if ((m.isle.depth ?? 0) <= 2) this.later(6.5, () => this.toast("Не выходите из света", "bad", `Тьма жжёт сильнее с каждой секундой. ${label(this.profile.settings.keys, "flare")}: бросить факел`));
+      return;
+    }
     if (m.camp) {
       if (m.stage === 0) this.later(2.4, () => this.voice.say("run"));
       return;
@@ -799,6 +976,7 @@ export class Game {
     this.shots.clear();
     this.hazards.clear();
     this.island.clear();
+    this.abyss.clear();
     this.voice.stop();
     this.audio.stopLoops();
     this.input.unlock();
@@ -812,7 +990,7 @@ export class Game {
     const kills = Math.min(MAX_PAID_KILLS, (r?.kills ?? this.hud.kills)[this.session?.slot ?? 0] ?? 0);
     const time = Math.min(MAX_PAID_TIME, r?.time ?? this.hud.time);
     const k = DIFFICULTIES[this.difficulty]?.reward ?? 1;
-    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (r?.quests ?? this.quests) * QUEST_EMBERS + (win ? 180 : 0)) * k);
+    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (r?.quests ?? this.quests) * QUEST_EMBERS + (win ? 180 : 0) + this.delved.embers) * k);
     const xp = Math.round(embers * 1.5 + time * 0.15);
     const { paid, profile: p } = this;
     const more = Math.max(0, embers - paid.embers);
@@ -837,11 +1015,12 @@ export class Game {
     }
     if (win) {
       p.stats.wins++;
+      p.dawn = Math.min(DAWNS.length + 1, p.dawn + 1);
       p.stats.bestTime = p.stats.bestTime ? Math.min(p.stats.bestTime, r?.time ?? 0) : (r?.time ?? 0);
       p.maxDifficulty = Math.max(p.maxDifficulty, Math.min(DIFFICULTIES.length, this.difficulty + 2));
     }
-    this.settle(r?.beacons ?? this.stage * 3 + this.hud.beacons.filter((b) => b >= 1).length, r?.bosses ?? this.stage, win, r);
-    return { embers: this.paid.embers, xp: this.paid.xp, parts: this.runParts, levelUp: levelFromXp(p.xp) - this.startLevel };
+    this.settle(r?.beacons ?? this.stage * 3 + this.lit, r?.bosses ?? this.stage, win, r);
+    return { embers: this.paid.embers, xp: this.paid.xp, parts: this.runParts, levelUp: levelFromXp(p.xp) - this.startLevel, light: this.delved.light, points: this.delved.points };
   }
 
   /** Brass parts for the bench. They are saved at once. */
@@ -873,7 +1052,8 @@ export class Game {
     this.vm.root.visible = false;
     this.audio.setMusic(r.win ? "victory" : "defeat");
     this.voice.say(r.win ? "win" : "lose");
-    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, names } });
+    if (r.win && this.profile.dawn === DAWNS.length) this.voice.say("coda");
+    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, dawn: this.profile.dawn, names } });
     this.refreshKeepers();
   }
 
@@ -903,6 +1083,9 @@ export class Game {
   }
   private get slot() {
     return this.session?.slot ?? 0;
+  }
+  get seat() {
+    return this.slot;
   }
 
   private onMsg(m: HostMsg) {
@@ -939,12 +1122,14 @@ export class Game {
 
   private onRunMsg(m: Exclude<HostMsg, { k: "welcome" | "lobby" | "stage" | "chart" | "leave" }>) {
     const { fx, audio, overlay } = this;
+    if (m.k !== "hud" && m.k !== "dn") this.stalls.note(m.k === "die" ? `погиб ${m.t}` : m.k === "cast" ? `заклинание ${m.s}` : m.k);
     switch (m.k) {
       case "hud": {
         this.onLock(m.lock);
         for (const id of m.used) if (!this.hud.used.includes(id)) this.env?.setPoiUsed(id);
         this.hud = m;
         this.island.hud(m);
+        this.abyss.hud(m);
         this.env?.setGate(m.phase === "gate");
         break;
       }
@@ -983,6 +1168,8 @@ export class Game {
           const v = this.enemies.views.get(id);
           if (!v) continue;
           v.flash = Math.max(v.flash, 0.7);
+          // A mate's shot: nobody says where it came from, so it pushes the enemy back.
+          jolt(v, { x: -Math.sin(v.yaw), z: -Math.cos(v.yaw) }, clamp(0.3 + dmg / 70, 0.3, 1.1));
           if (this.world.camp) this.meter.add(this.clock, dmg, crit === 1);
           overlay.number(center(v), dmg, crit === 1, hex(ELEMENT_COLOR[ELEMENTS[el] ?? "none"]), id + 1e5);
         }
@@ -1012,9 +1199,7 @@ export class Game {
       }
       case "level":
         this.picks.push({ floor: "common", title: `Уровень ${m.level}`, list: null });
-        audio.play("level_up");
-        this.flashFx = Math.max(this.flashFx, 0.35);
-        fx.shell({ ...this.body.p, y: this.body.p.y + 1 }, 0.5, 6, 0.7, 0xffd98a);
+        this.showLevel(m.level);
         this.heal(this.stats.maxHp * 0.12);
         break;
       case "used":
@@ -1042,12 +1227,45 @@ export class Game {
       case "fx":
         if (m.by !== this.slot) this.onMateFx(m.by, m.fx);
         break;
+      case "floor":
+        this.onFloor(m.depth, m.way);
+        break;
       case "end":
         this.finish(m.result);
         break;
       default:
         assertNever(m);
     }
+  }
+
+  /** A floor of the abyss is behind: its light is saved at once, so not even death takes it back. */
+  private onFloor(depth: number, way: Way) {
+    const p = this.profile;
+    const light = lightFor(depth, way);
+    const before = deepPoints(p.deep);
+    p.deep += light;
+    p.deepest = Math.max(p.deepest, depth);
+    const points = deepPoints(p.deep) - before;
+    this.delved.light += light;
+    this.delved.points += points;
+    this.delved.embers += FLOOR_EMBERS * depth;
+    this.settle(this.stage * 3 + this.lit, this.stage, false);
+    this.sparks += 20 + depth * 4;
+    const kind = giftAt(depth);
+    for (const tier of [kind, WAYS[way].gift]) if (tier) this.picks.push({ floor: "epic", title: TIER[tier].name, list: null, boons: tier });
+    this.audio.setMusic("run", 2);
+    this.audio.play("beacon_done");
+    this.flashFx = Math.max(this.flashFx, 0.5);
+    this.hazards.clear();
+    this.shots.clear();
+    this.banner(`Ярус ${depth} пройден`, points > 0 ? `Свет глубины: +${light}. Очков большого дерева: +${points}` : `Свет глубины: +${light}. Он останется с тобой`, "good", 5);
+    this.later(2.2, () => {
+      if (this.store.state.modal === "none" && !this.downed) this.openPicks();
+    });
+  }
+  /** Beacons lit on this island. */
+  private get lit() {
+    return this.hud.beacons.filter((b) => b >= 1).length;
   }
 
   private onQuest(m: Extract<HostMsg, { k: "quest" }>) {
@@ -1365,10 +1583,29 @@ export class Game {
         this.fx.burst(p, { n: 14, color: 0xffffff, color2: 0xffd98a, speed: 3, up: 3, size: 0.25, life: 0.8 });
         this.onLetter(by);
         break;
+      case "shrine":
+        this.audio.play("altar", { at: p });
+        this.fx.explosion(p, 4, 0xa040ff);
+        this.shakeAt(p, 0.5);
+        this.picks.push({ floor: "epic", title: "Осквернённый алтарь", list: null, boons: "corrupt" });
+        if (mine) this.later(0.6, () => {
+          if (this.store.state.modal === "none" && !this.downed) this.openPicks();
+        });
+        break;
+      case "cache":
+        this.audio.play("chest_open", { at: p });
+        this.fx.explosion(p, 2, 0xffb45c);
+        if (mine) this.toast("Тайник старателя", "gold", "Уголь, факел и две латуни для Крохи");
+        this.sparks += 15;
+        break;
       case "quest":
       case "beacon":
       case "gate":
       case "tram":
+      case "font":
+      case "rift":
+      case "door":
+      case "hearth":
       case "cave":
       case "haven":
         break;
@@ -1443,6 +1680,14 @@ export class Game {
       case "camp":
       case "delve":
         break;
+      case "abyss":
+        if (!m.boss) break;
+        this.banner(ENEMIES[m.boss].name, "Хозяин яруса. Света хватит только на одну схватку", "boss", 4.2);
+        this.audio.play("boss_intro");
+        this.later(1.1, () => this.audio.play("boss_roar"));
+        this.audio.setMusic("boss");
+        this.shake(0.8);
+        break;
       case "gate":
         this.env?.setGate(true);
         this.voice.say("beacons");
@@ -1495,6 +1740,7 @@ export class Game {
   }
 
   heal(v: number, quiet = false) {
+    v *= this.stats.heal;
     if (this.downed || this.dead || v <= 0) return;
     const before = this.hp;
     this.hp = Math.min(this.stats.maxHp, this.hp + v);
@@ -1532,6 +1778,14 @@ export class Game {
     return (m === "perks" || m === "trophy" || m === "letter") && this.pickOpen < 8;
   }
 
+  /** The dark takes a share of health; armor and shields know nothing about it. */
+  scorch(share: number) {
+    if (!this.standing || this.shielded) return;
+    this.hp -= share * this.stats.maxHp * this.stats.dark;
+    this.lastHurt = 0;
+    if (this.hp <= 0) this.fallDown();
+    else this.weak();
+  }
   /** Small repeated harm: it neither pushes nor gives a moment of safety. */
   chip(dmg: number) {
     if (this.downed || this.dead || dmg <= 0 || this.shielded) return;
@@ -1571,6 +1825,7 @@ export class Game {
     this.hurtFx = Math.min(1, this.hurtFx + 0.35 + dmg / stats.maxHp);
     this.shake(clamp(dmg / 40, 0.25, 0.8));
     this.audio.play("hurt", { vary: 0.1 });
+    this.vm.flinch(clamp(dmg / 30, 0.4, 1.3));
     const dx = from.x - body.p.x;
     const dz = from.z - body.p.z;
     this.overlay.hurtFrom(Math.atan2(dx, dz));
@@ -1638,8 +1893,15 @@ export class Game {
     if (d < 34) this.shake(v * (1 - d / 34) * 0.8);
   }
   kick(k: number) {
-    this.punch.vy += k * 0.85;
-    this.punch.vx += (Math.random() - 0.5) * k * 0.5;
+    // The aim itself is moved by `Recoil`; this is only the shudder on top, the same for every hero.
+    const m = 1 - 0.45 * this.vm.aiming.k;
+    this.punch.vy += k * 0.42 * m;
+    this.punch.vx += (Math.random() - 0.5) * k * 0.4 * m;
+  }
+  /** Something solid was hit: things on the island sway, trees drop leaves. */
+  knock(p: V3, n: V3, power: number) {
+    const what = this.env?.knock(p, n, power);
+    if (what?.startsWith("tree")) this.fx.burst({ ...p, y: p.y + 2.2 }, { n: Math.ceil(3 * power), color: this.world.biome.grassB, color2: this.world.biome.tip, speed: 1.6, size: 0.16, life: 1.5, gravity: 2.4, drag: 1.6, add: 0, spread: 1.3, shape: SHAPE.shard });
   }
   get runTime() {
     return this.hud.time;
@@ -1659,7 +1921,8 @@ export class Game {
     const set = this.profile.settings;
     const control = input.locked && modal === "none" && !this.downed && !this.dead;
     const look = input.locked && modal === "none";
-    if (look) body.turn(input.dx, input.dy, set.sensitivity, set.invertY);
+    if (look) body.turn(input.dx, input.dy, slowed(set.sensitivity, this.vm.aiming), set.invertY);
+    if (dt > 0) body.recoil.update(dt);
     this.interpolate(dt);
 
     if (dt > 0) {
@@ -1684,6 +1947,9 @@ export class Game {
         this.skills.update(dt, control);
       }
       this.island.update(dt);
+      this.abyss.update(dt);
+      this.flareT -= dt;
+      if (control && input.hit("flare")) this.throwFlare();
       this.scout(dt);
       combat.update(dt, control);
       this.zones(dt);
@@ -1721,7 +1987,7 @@ export class Game {
     for (const v of this.enemies.views.values()) if (Math.hypot(v.x - body.p.x, v.z - body.p.z) < 34) near += ENEMIES[v.type].cost;
     // Under the ground the drums fall silent only by the fire.
     const fire = this.world.haven?.line;
-    const drums = this.hud.phase !== "delve" || (fire && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < HAVEN_R) ? 0 : this.hud.lock ? 1 : 0.7;
+    const drums = (this.hud.phase !== "delve" && this.hud.phase !== "abyss") || this.abyss.calm || (fire && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < HAVEN_R) ? 0 : this.hud.lock ? 1 : 0.7;
     audio.setHeat(clamp01(near / 7 + (this.hud.active >= 0 ? 0.6 : 0) + drums), clamp01((near - 9) / 9 + (this.hud.lock ? 0.6 : 0) + (this.skills.barrage > 0 ? 0.6 : 0) + this.wounds * 0.3), real);
     audio.mood(this.downed ? 1 : clamp01((0.3 - this.hp / stats.maxHp) * 2.6), this.slowmo > 0.1 && this.session?.solo ? 1 : 0);
     audio.loop("low_health_loop", !this.downed && !this.dead && this.hp / stats.maxHp < 0.3 ? 0.8 : 0);
@@ -1729,16 +1995,24 @@ export class Game {
     const b = this.hud.active >= 0 ? this.world.pois.filter((p) => p.kind === "beacon")[this.hud.active] : null;
     const bd = b ? Math.hypot(b.x - body.p.x, b.z - body.p.z) : 99;
     audio.loop("beacon_loop", b && bd < 40 ? 0.7 * (1 - bd / 40) : 0, 0.8 + (this.hud.beacons[this.hud.active] ?? 0) * 0.6);
+    const at = onScreen(cam, body.look());
     this.vm.update(dt || real * 0.0001, {
+      aim: control && input.down("aim") && !body.hook, at, aspect: cam.aspect,
       speed: body.speed, grounded: body.grounded, sliding: body.sliding, dx: look ? input.dx : 0, dy: look ? input.dy : 0,
       reload: combat.reloadT > 0 ? 1 - combat.reloadT / combat.reloadDur : 0, vy: body.v.y, charge: combat.charge,
       visible: !this.downed && !this.dead && !posing,
     });
     this.post(real);
     this.overlay.draw(dt, cam, {
-      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
-      spread: combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
+      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" && !this.abyss.here ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
+      spread: (combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom) * steadied(this.vm.aiming), hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(), aiming: this.vm.aiming, at,
     });
+    // Shards nobody has looked at call again every now and then.
+    this.nagT = this.picks.length && modal === "none" ? this.nagT + real : 0;
+    if (this.nagT > 14) {
+      this.nagT = 0;
+      this.audio.play("card_open", { vol: 0.45 });
+    }
     this.uiT -= real;
     if (this.uiT <= 0) {
       this.uiT = 0.07;
@@ -1765,6 +2039,7 @@ export class Game {
   }
   private throwHook() {
     this.audio.play("grapple_fire");
+    this.vm.toss();
     const h = this.hookTarget();
     if (!h) {
       this.body.hookCd = 0.4;
@@ -1875,7 +2150,9 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 && !this.build.berserk ? 5 : 0)) * s.regenMul * dt);
+    const rest = this.lastHurt > 5 && !this.build.berserk && !s.drain ? 5 : 0;
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen + rest) * s.regenMul * s.heal * dt);
+    if (s.drain && !this.world.camp && this.hp > s.maxHp * 0.25) this.hp -= s.drain * s.maxHp * dt;
     if (this.shield > s.shield) this.shield = Math.max(s.shield, this.shield - (this.lastHurt > 3 ? 12 : 4) * dt);
     else if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * s.shieldRate * dt);
   }
@@ -2057,13 +2334,13 @@ export class Game {
       const eye = this.downed ? 0.45 : body.eye;
       cam.position.set(body.p.x, body.p.y + eye - this.dip, body.p.z);
       cam.rotation.set(
-        body.pitch + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + Math.PI + p.x * 0.35 + n(27) * sh * 0.05,
+        body.pitch + body.recoil.y + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + body.recoil.x + Math.PI + p.x * 0.35 + n(27) * sh * 0.05,
         this.tilt + n(23) * sh * 0.05 + (this.downed ? 0.35 : 0), "YXZ",
       );
     }
     const boost = clamp((body.speed - 9) * 0.55, 0, 13) + (body.dashT > 0 ? 6 : 0) + (body.lungeT > 0 ? 16 : 0) + (body.gliding ? 4 : 0) + (this.skills.barrage > 0 ? 3 : 0);
     this.fov = damp(this.fov, this.profile.settings.fov + (dt > 0 ? boost : 0), 9, real);
-    view.setFov(this.fov);
+    view.setFov(zoomed(this.fov, this.vm.aiming));
     cam.updateMatrixWorld();
   }
 
@@ -2100,7 +2377,7 @@ export class Game {
         return { key: `r${slot}`, text: `Вернуть огонь: ${this.name(slot)}`, hold: 2, run: () => this.send({ k: "revive", slot }) };
       }
     }
-    const here = this.camp.use(b);
+    const here = this.camp.use(b) ?? this.abyss.use(b);
     if (here) return here;
     const beacons = this.world.pois.filter((p) => p.kind === "beacon");
     for (const p of this.world.pois) {
@@ -2155,11 +2432,54 @@ export class Game {
         }
         case "mailbox":
           return { key: `p${p.id}`, text: "Открыть почтовый ящик", hold: 0.3, run: use };
+        case "shrine":
+          return { key: `p${p.id}`, text: "Коснуться осквернённого алтаря: сила и расплата", hold: 0.7, run: use };
+        case "font":
+          return { key: `p${p.id}`, text: "Купель: смыть или освятить скверну", hold: 0.25, run: () => this.openFont() };
+        case "cache":
+          return { key: `p${p.id}`, text: "Открыть тайник старателя", hold: 0.4, run: use };
+        case "hearth":
+          if (this.abyss.now?.st !== "rest") break;
+          return { key: `p${p.id}`, text: "Присесть у костра: лавка", hold: 0.2, run: () => this.openShop() };
+        case "rift":
+          if (this.hud.votes.includes(this.slot) || this.hud.phase === "boss") break;
+          return { key: `p${p.id}`, text: "Шагнуть в бездну. Пути назад не будет", hold: 1.4, run: use };
+        case "door": {
+          const a = this.abyss.now;
+          const way = a?.st === "rest" ? a.ways[this.doorOf(p)] : undefined;
+          if (!way) break;
+          const w = WAYS[way];
+          return { key: `p${p.id}`, text: `${w.name}. ${w.risk}. ${w.gain}`, hold: 0.9, run: use };
+        }
         default:
           assertNever(p.kind);
       }
     }
     return null;
+  }
+
+  private doorOf(p: Poi) {
+    return this.world.pois.filter((q) => q.kind === "door").indexOf(p);
+  }
+  private throwFlare() {
+    const a = this.abyss.now;
+    if (!a || this.flareT > 0) return;
+    if ((a.flares[this.slot] ?? 0) <= 0) {
+      this.audio.play("denied");
+      this.toast("Факелы кончились", "info", `Они лежат в тайниках, и ещё один даёт каждый ярус. С собой помещается ${FLARES}`);
+      return;
+    }
+    this.flareT = 0.6;
+    this.vm.toss();
+    const eye = this.body.eyePos();
+    const d = this.body.look();
+    const t = Math.max(1, (this.world.raycast(eye, d, THROW)?.t ?? THROW) - 0.6);
+    const x = eye.x + d.x * t;
+    const z = eye.z + d.z * t;
+    const p = { x, y: this.world.ground(x, z, eye.y + d.y * t + 0.5, 1) + 0.15, z };
+    this.fx.beam(eye, p, 0xff6a4a, 0.08, 0.25);
+    this.audio.play("dash", { vol: 0.5, rate: 1.4 });
+    this.send({ k: "flare", p });
   }
 
   /** This player is in the tram already and the others are not. */
@@ -2194,8 +2514,9 @@ export class Game {
       if (this.input.hit("use")) this.audio.play("denied");
       return;
     }
+    // One press does one thing: at the bottom of the rift the same key would wake the robot at once.
+    if (this.use && this.use.t < 0) return;
     if (this.use?.key !== u.key) this.use = { key: u.key, t: 0 };
-    if (this.use.t < 0) return;
     this.use.t += dt;
     if (this.prompt) this.prompt.hold = clamp01(this.use.t / u.hold);
     if (this.use.t >= u.hold) {
@@ -2211,11 +2532,12 @@ export class Game {
       else if (modal === "perks" || modal === "trophy") this.resume();
       else if (modal === "none") this.toast("Осколков для выбора пока нет", "info");
     }
-    if (input.hit("map") && modal === "none") {
+    if (input.hit("map") && modal === "none" && this.abyss.here) this.toast("Карт бездны не бывает", "info", "Кроха помнит дорогу сам");
+    else if (input.hit("map") && modal === "none") {
       this.showMap(!this.mapOpen);
       this.audio.play(this.mapOpen ? "map_open" : "map_close");
     }
-    if (modal === "camp" && input.hit("use")) this.resume();
+    if ((modal === "camp" || modal === "bot" || modal === "font") && input.hit("use")) this.resume();
     if (modal === "letter") {
       this.pickOpen += 1 / 60;
       if (input.hit("use") || input.hit("perks")) this.resume();
@@ -2230,6 +2552,8 @@ export class Game {
   // ---------------------------------------------------------------- modals
 
   private setModal(m: Modal) {
+    this.stalls.note(`окно ${m}`);
+    if (m === "pause" && this.owed && this.env) this.rebuild();
     this.showMap(false);
     if (m === "letter") this.pickOpen = 0;
     this.store.set({ modal: m, build: this.buildList() });
@@ -2289,14 +2613,14 @@ export class Game {
       this.store.set({ modal: "trophy", cards: null, trophy: { list: p.arms, left: this.picks.length } });
       return;
     }
-    p.list ??= p.style ? rollStyles(this.rng, this.build, 3) : rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor, this.profile.cls);
+    p.list ??= p.boons ? rollBoons(this.rng, this.build, p.boons) : p.style ? rollStyles(this.rng, this.build, 3) : rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor, this.profile.cls);
     if (!p.list.length) {
       this.picks.shift();
       this.sparks += 50;
       this.showPick();
       return;
     }
-    this.store.set({ modal: "perks", trophy: null, cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
+    this.store.set({ modal: "perks", trophy: null, cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, tier: p.boons ?? null, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
   }
   choose(i: number) {
     const p = this.picks[0];
@@ -2308,7 +2632,7 @@ export class Game {
     if (!perk) return;
     this.gain(perk);
     this.picks.shift();
-    this.audio.play(p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
+    this.audio.play(p.boons === "corrupt" ? "altar" : p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
     this.pickOpen = 0;
     this.showPick();
   }
@@ -2329,6 +2653,62 @@ export class Game {
     this.audio.play("buy");
     this.showPick();
   }
+  /** Not everybody wants to pay the price of a corrupted gift. */
+  skipBoon() {
+    if (!this.picks[0]?.boons) return;
+    this.picks.shift();
+    this.sparks += NO_GIFT;
+    this.audio.play("buy");
+    this.pickOpen = 0;
+    this.showPick();
+  }
+  openFont() {
+    this.setModal("font");
+    this.showFont();
+    this.audio.play("heal", { vol: 0.7 });
+    this.input.unlock();
+  }
+  private showFont() {
+    this.store.set({ font: { list: foulIn(this.build), price: holyPrice(this.build, this.stage), sparks: this.sparks, spent: this.blessedHere }, build: this.buildList() });
+  }
+  /** Washes a corrupted gift off with everything it gave. */
+  wash(id: string) {
+    if (this.store.state.modal !== "font" || !foulIn(this.build).some((b) => b.id === id)) return;
+    delete this.build[id];
+    this.changed("heal");
+  }
+  /** Keeps the strength of a corrupted gift and takes the price off it. */
+  sanctify(id: string) {
+    const price = holyPrice(this.build, this.stage);
+    if (this.store.state.modal !== "font" || this.blessedHere || this.sparks < price || !foulIn(this.build).some((b) => b.id === id)) {
+      this.audio.play("denied");
+      return;
+    }
+    this.sparks -= price;
+    this.blessedHere = true;
+    delete this.build[id];
+    this.build[holyOf(id)] = 1;
+    this.flashFx = 0.8;
+    this.changed("card_legendary");
+  }
+  private changed(sound: string) {
+    this.recalc();
+    this.sendXp();
+    this.audio.play(sound);
+    this.showFont();
+  }
+  openBot() {
+    this.setModal("bot");
+    this.audio.play("ui_click");
+    this.input.unlock();
+  }
+  tune(id: BotPart) {
+    this.send({ k: "tune", id });
+  }
+  feed() {
+    this.send({ k: "feed" });
+  }
+
   reroll() {
     const p = this.picks[0];
     if (!p || this.rerolls <= 0) {
@@ -2349,7 +2729,7 @@ export class Game {
 
   /** The shop stands in the camp before an island and asks the prices of the one behind. */
   private price(base: number) {
-    return Math.round(base * (1 + Math.max(0, this.stage - (this.world.camp ? 1 : 0)) * 0.35));
+    return Math.round(base * (1 + Math.max(0, this.stage - (this.world.camp ? 1 : 0)) * 0.35) * (1 + 0.06 * (this.world.level.depth ?? 0)));
   }
   openShop() {
     this.shop ??= [
@@ -2401,6 +2781,7 @@ export class Game {
 
   toast(text: string, tone: "info" | "good" | "bad" | "gold", sub?: string) {
     const id = ++this.toastId;
+    this.stalls.note(text);
     this.store.set({ toasts: [...this.store.state.toasts.slice(-3), { id, text, sub, tone }] });
     setTimeout(() => this.store.set({ toasts: this.store.state.toasts.filter((t) => t.id !== id) }), 3600);
   }
@@ -2410,6 +2791,21 @@ export class Game {
     setTimeout(() => {
       if (this.store.state.banner?.id === id) this.store.set({ banner: null });
     }, time * 1000);
+  }
+
+  /** A new level is for the whole squad: everyone flares up, and the medal stands on the screen for a while. */
+  private showLevel(level: number) {
+    const { fx } = this;
+    this.audio.play("level_up");
+    this.flashFx = Math.max(this.flashFx, 0.6);
+    fx.levelUp(this.body.p, true);
+    for (const a of this.avatars.list.values()) if (!(a.snap.flags & (PF.down | PF.dead))) fx.levelUp(a.snap, false);
+    const id = ++this.toastId;
+    this.nagT = 0;
+    this.store.set({ grown: { id, level } });
+    setTimeout(() => {
+      if (this.store.state.grown?.id === id) this.store.set({ grown: null });
+    }, 3400);
   }
 
   private markers(): Marker[] {
@@ -2462,11 +2858,34 @@ export class Game {
         case "mailbox":
           if (!used) out.push({ p: at(2.2), label: "", color: "#f4ecde", icon: "mailbox", clampEdge: false, maxDist: 42 });
           break;
+        case "shrine":
+          if (!used) out.push({ p: at(2.8), label: "Скверна", color: "#c04dff", icon: "shrine", clampEdge: false, maxDist: 60 });
+          break;
+        case "font":
+          if (!this.abyss.here || this.abyss.now?.st === "rest") out.push({ p: at(2.8), label: "Купель", color: "#8fe8ff", icon: "font", clampEdge: false, maxDist: 60 });
+          break;
+        case "rift":
+          out.push({ p: at(2.4), label: this.hud.votes.length ? `Бездна ${this.hud.votes.length}/${this.avatars.list.size + 1}` : "Бездна", color: "#a88aff", icon: "rift", clampEdge: this.hud.votes.length > 0, maxDist: this.hud.votes.length ? undefined : 70 });
+          break;
+        // In the dark a store shows itself only to those who come close.
+        case "cache":
+          if (!used) out.push({ p: at(2), label: "Тайник", color: "#ffb45c", icon: "chest", clampEdge: false, maxDist: 34 });
+          break;
+        case "door": {
+          const a = this.abyss.now;
+          const i = this.doorOf(p);
+          if (a?.st !== "rest" || !a.ways[i]) break;
+          out.push({ p: at(2.6), label: WAYS[a.ways[i]].name, color: "#e6dcff", icon: "rift", clampEdge: true });
+          break;
+        }
+        case "hearth":
+          if (this.abyss.now?.st === "rest") out.push({ p: at(2.8), label: "Привал", color: "#ffb45c", icon: "hearth", clampEdge: false, maxDist: 60 });
+          break;
         default:
           assertNever(p.kind);
       }
     }
-    out.push(...this.camp.markers());
+    out.push(...this.camp.markers(), ...this.abyss.markers());
     for (const g of this.island.goals()) out.push({ p: { ...g.p, y: g.p.y + 2.4 }, label: "", color: "#8ff0ff", icon: "goal", clampEdge: true, progress: g.k });
     for (const [slot, a] of this.avatars.list) {
       const s = a.snap;
@@ -2510,6 +2929,12 @@ export class Game {
         case "cave": if (!used) add("#b8a0ff", "cave", phase === "delve" ? "Выход" : "Подземелье", phase === "delve"); break;
         case "well": if (known) add("#6fffe0", "well", "Источник"); break;
         case "mailbox": if (known) add("#f4ecde", "mailbox", "Почта"); break;
+        case "shrine": if (known) add("#c04dff", "shrine", "Осквернённый алтарь"); break;
+        case "font": if (known) add("#8fe8ff", "font", "Купель"); break;
+        case "rift": if (known) add("#a88aff", "rift", "Спуск в бездну"); break;
+        case "cache":
+        case "door":
+        case "hearth": break;
         case "quest": if (!used && p.quest && p.id !== this.island.questId) add("#8ff0ff", "quest", QUEST_INFO[p.quest].name); break;
         default: assertNever(p.kind);
       }
@@ -2525,17 +2950,21 @@ export class Game {
   }
 
   private objective() {
-    const lit = this.hud.beacons.filter((b) => b >= 1).length;
+    const { lit } = this;
     const { ready } = this.hud;
     if (ready.length && this.avatars.list.size) return `${this.hud.phase === "camp" || this.hud.phase === "depart" ? "В вагоне" : "У входа"}: ${ready.length} из ${this.avatars.list.size + 1}`;
+    const { votes } = this.hud;
+    if (votes.length && this.avatars.list.size) return `${this.abyss.here ? "Выбрали ход" : "У спуска в бездну"}: ${votes.length} из ${this.avatars.list.size + 1}`;
     switch (this.hud.phase) {
+      case "abyss":
+        return this.abyss.objective();
       case "camp":
         return `Дальше: ${HOME[this.stage].name}`;
       case "beacons":
         return this.hud.active >= 0 ? "Держитесь у маяка, пока он разгорается" : `Разожгите маяки: ${lit} из 3`;
       case "delve":
         if (this.hud.lock) return `Зал заперт. Осталось врагов: ${this.hud.lock.left}`;
-        return "Найдите сокровище на дне и вернитесь к выходу";
+        return "Сокровище лежит на дне. Там же спуск в бездну";
       case "gate":
         return "Сломайте печать в центре острова";
       case "boss":
@@ -2548,19 +2977,22 @@ export class Game {
   }
 
   private hintText(): string {
-    if (this.hint === 0) return "";
+    if (this.hint === 0 || this.abyss.here) return "";
     // The beacons are explained where they stand.
-    if (this.world.camp && this.hint > 6) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
+    if (this.world.camp && this.hint > 7) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
     this.hintT += 0.07;
+    const { keys } = this.profile.settings;
+    const k = (id: Bind) => label(keys, id);
     const steps: [string, () => boolean][] = [
-      ["WASD: бег. Мышь: обзор. Пробел: прыжок, ещё раз в воздухе", () => this.hintT > 5],
-      ["Shift: рывок. Во время рывка ты неуязвим", () => this.hintT > 5],
-      ["Правая кнопка мыши: гарпун. Цепляется за всё, даже за врагов", () => this.hintT > 6],
-      ["C: подкат. Со склона он разгоняет, прыжок сохранит скорость", () => this.hintT > 5],
-      ["V или колесо мыши: способность класса", () => this.hintT > 6],
-      ["Q и E: заклинания. Огонь по льду даёт паровой взрыв", () => this.hintT > 6],
-      ["Найди маяк по оранжевой метке и удерживай F", () => this.hintT > 7],
-      ["M: карта острова. Восклицательный знак отмечает поручения с хорошей наградой", () => this.hintT > 7],
+      [`${walkKeys(keys)}: бег. Мышь: обзор. ${k("jump")}: прыжок, ещё раз в воздухе`, () => this.hintT > 5],
+      [`${k("dash")}: рывок. Во время рывка ты неуязвим`, () => this.hintT > 5],
+      [`${keyOf(keys, "hook") === "Mouse2" ? "Правая кнопка мыши" : k("hook")}: гарпун. Цепляется за всё, даже за врагов`, () => this.hintT > 6],
+      [`${k("aim")}: прицелиться. Коллиматор с верстака почти гасит отдачу. Кнопку можно сменить в настройках`, () => this.hintT > 6],
+      [`${k("slide")}: подкат. Со склона он разгоняет, прыжок сохранит скорость`, () => this.hintT > 5],
+      [`${k("skill")}: способность героя`, () => this.hintT > 6],
+      [`${k("spell1")} и ${k("spell2")}: заклинания. Огонь по льду даёт паровой взрыв`, () => this.hintT > 6],
+      [`Найди маяк по оранжевой метке и удерживай ${k("use")}`, () => this.hintT > 7],
+      [`${k("map")}: карта острова. Восклицательный знак отмечает поручения с хорошей наградой`, () => this.hintT > 7],
     ];
     const s = steps[this.hint - 1];
     if (!s) {
@@ -2577,10 +3009,6 @@ export class Game {
   private pushHud() {
     const { combat, body, stats } = this;
     if (!combat) return;
-    if (this.picks.length && !this.warnedPicks) {
-      this.warnedPicks = true;
-      if (this.profile.stats.runs < 2) this.toast("Осколок ждёт", "gold", "Tab: выбрать усиление");
-    }
     const slot = combat.slots[combat.cur];
     this.store.set({
       hud: {
@@ -2593,7 +3021,7 @@ export class Game {
         skill: { cls: this.profile.cls, cd: Math.max(0, this.skills.cd), max: this.skills.max, active: this.skills.active, pips: this.skills.pips },
         down: this.downed || this.dead ? { t: this.dead ? 0 : this.spareT > 0 ? this.spareT : this.downT, spare: this.spareT > 0, dead: this.dead } : null,
         team: [...this.avatars.list].map(([s, a]) => ({ slot: s, name: this.name(s), color: this.colorOf(s), hp: a.snap.hp, down: !!(a.snap.flags & PF.down), dead: !!(a.snap.flags & PF.dead) })),
-        parts: this.profile.parts, meter: this.world.camp ? this.meter.read(this.clock) : null, objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), seal: slot.seal ?? null, hint: this.hintText(),
+        parts: this.profile.parts, meter: this.world.camp ? this.meter.read(this.clock) : null, objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), abyss: this.abyss.ui(), seal: slot.seal ?? null, hint: this.hintText(),
       },
     });
   }
@@ -2607,6 +3035,14 @@ export class Game {
       sparks: (n: number) => { this.sparks += n; },
       /** Takes a running solo game to the camp before island `n`. */
       camp: (n: number) => { if (this.session instanceof HostSession) this.session.sim?.loadCamp(n); },
+      /** Throws a running solo game down the abyss, `n` floors deep. */
+      dive: (n = 1, way: Way = "calm") => {
+        const sim = this.session instanceof HostSession ? this.session.sim : null;
+        if (!sim) return;
+        sim.dive(way);
+        for (let i = 1; i < n; i++) sim.dive(way);
+      },
+      boon: (tier: Tier) => { this.picks.unshift({ floor: "epic", title: TIER[tier].name, list: null, boons: tier }); this.openPicks(); },
       /** Takes a running solo game to a level by its id. */
       level: (id: string) => {
         const l = LEVELS.find((v) => v.id === id);
@@ -2619,21 +3055,28 @@ export class Game {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.worker?.terminate();
+    document.removeEventListener("visibilitychange", this.onHide);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("beforeunload", this.onUnload);
     window.removeEventListener("pointerup", this.onGesture, true);
     window.removeEventListener("keydown", this.onGesture, true);
     this.leave();
+    this.arena.leave();
     this.stopCrew();
     this.voice.stop();
     this.island.dispose();
     this.camp.dispose();
+    this.abyss.dispose();
     this.input.dispose();
     this.shots.dispose();
     this.enemies?.dispose(this.view.scene);
     this.avatars.dispose();
     this.clearKeepers();
     this.fx.dispose(this.view.scene);
+    if (this.phial) {
+      leave(this.phial);
+      this.phial.removeFromParent();
+    }
     this.phials.dispose();
     this.env?.dispose(this.view.scene);
     this.vm.dispose();

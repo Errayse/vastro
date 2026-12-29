@@ -16,7 +16,8 @@ export class Water {
     this.ground.needsUpdate = true;
     const b = world.biome;
     this.mesh = new THREE.Mesh(new THREE.CircleGeometry(Math.max(620, world.half * 1.7), 96).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      // The picture keeps `opacity * (1 - opacity)` where the sea is, so its surface counts as a mirror; its own depth is needed for that.
+      transparent: true, depthWrite: true, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneMinusSrcAlphaFactor, blendDstAlpha: THREE.ZeroFactor,
       uniforms: {
         uTime: shared.uTime, uMist: surfaces.uMist, uGround: { value: this.ground }, uHalf: { value: world.half }, uSun: shared.uSunDir,
         uDeep: { value: new THREE.Color(b.skyMid).multiplyScalar(0.55) }, uShoal: { value: new THREE.Color(b.aurora) },
@@ -44,7 +45,7 @@ export class Water {
           float band = sin(deep * 7.0 - uTime * 1.7 + w * 5.0);
           // Lace: foam is thick at the very edge and breaks into threads as the wave runs back.
           float lace = texture2D(uMist, vW.xz * 0.21 + n.xz * 0.05 + uTime * 0.012).w, net = texture2D(uMist, vW.xz * 0.09 - uTime * 0.01).z;
-          float thick = (1.0 - smoothstep(0.0, 0.5, deep)) * 1.1 + (1.0 - smoothstep(0.2, 1.7, deep)) * smoothstep(0.35, 0.95, band) * 0.75;
+          float thick = (1.0 - smoothstep(0.0, 0.3, deep)) * 0.72 + (1.0 - smoothstep(0.2, 1.7, deep)) * smoothstep(0.35, 0.95, band) * 0.75;
           float foam = smoothstep(0.62, 0.78, thick * 0.75 + net * 0.35 + lace * 0.3) * inside * smoothstep(0.0, 0.12, thick);
           // Light gathered by the ripples dances on the shallow floor.
           float caustic = pow(1.0 - abs(texture2D(uMist, vW.xz * 0.11 + uTime * 0.02).x - texture2D(uMist, vW.xz * 0.13 - uTime * 0.017).y), 14.0);
@@ -54,7 +55,7 @@ export class Water {
           float f = 1.0 - exp(-uDens * uDens * d * d * 1.4);
           c = mix(c, uFog, f);
           float a = mix(0.5, 0.9, smoothstep(0.0, 2.6, deep)) + foam * 0.4 + fres * 0.2;
-          gl_FragColor = vec4(c, clamp(a, 0.0, 0.96) * smoothstep(620.0, 420.0, length(vW.xz)));
+          gl_FragColor = vec4(c, clamp(a, 0.0, 0.96) * mix(1.0, smoothstep(0.0, 0.14, deep), inside) * smoothstep(620.0, 420.0, length(vW.xz)));
         }`,
     }));
     this.mesh.visible = false;

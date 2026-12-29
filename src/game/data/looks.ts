@@ -33,11 +33,20 @@ const underground = (b: Biome): Partial<Biome> => {
   };
 };
 
+/** The abyss has only the light that the crew brings along. */
+const abyss = (b: Biome): Partial<Biome> => ({
+  skyTop: 0x010104, skyMid: 0x010104, skyLow: 0x020208, fog: 0x010105, fogDensity: 0.03, moonIntensity: 0,
+  grassA: mix(b.grassA, 0x2c2a34, 0.8), grassB: mix(b.grassB, 0x4a4650, 0.8), dirt: mix(b.dirt, 0x6a6470, 0.6), rock: mix(b.rock, 0x3a3644, 0.6), rockHi: mix(b.rockHi, 0x6e6878, 0.6),
+  hemiSky: 0x141a30, hemiGround: 0x06060e, tip: 0x1c2434, mote: 0x3a4a78, trees: ["mushroom", "crystal"], props: ["rock_a", "rock_a", "rock_b", "rock_b", "pillar", "statue"],
+  landmarks: [["shellbig"], ["gear"], ["face", "hand"]][BIOMES.indexOf(b)], air: { x: 0.1, y: -0.18, size: 0.7, density: 260 },
+});
+
 /** The chapter's colours and models under the name, mood and rule of a level. */
 export function levelLook(l: Level): Biome {
   const b = BIOMES[l.chapter];
   const look = { ...b, ...MOOD[l.mood ?? "clear"](b) };
   if (l.land === "cave") Object.assign(look, underground(b));
+  if (l.depth) return { ...look, ...abyss(b), name: l.name, lore: l.lore };
   // Over a wide land one sees farther, or it would not look wide.
   return { ...look, fogDensity: look.fogDensity / scaleOf(l) ** 0.4, name: l.name, lore: l.lore, power: BIOMES[RULES.indexOf(l.rule)].power };
 }

@@ -42,8 +42,8 @@ describe("the web", () => {
       expect(rooted(cls, all).length).toBe(all.length - 1);
     }
     for (const n of NODES.values()) expect(linesOf(n).length, n.id).toBeGreaterThan(0);
-    // 27 nodes in each of five branches and four for each hero: nothing has overwritten a namesake.
-    expect(NODES.size).toBe(5 * 27 + 4 * 4);
+    // 31 nodes in each of five branches and four for each hero: nothing has overwritten a namesake.
+    expect(NODES.size).toBe(5 * 31 + 4 * 4);
     expect(new Set(EDGES.map(String)).size).toBe(EDGES.length);
     for (const [a, b] of EDGES) expect(NODES.has(a) && NODES.has(b), `${a}-${b}`).toBe(true);
   });
