@@ -78,7 +78,7 @@ export class Fx {
   readonly shards = new Bits("shard", 170);
   readonly casings = new Bits("casing", 46);
   readonly ripples: Ripple[] = [];
-  world: World | null = null;
+  world: Pick<World, "height" | "normal"> | null = null;
   density = 1;
 
   constructor(scene: THREE.Scene) {

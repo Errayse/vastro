@@ -37,7 +37,7 @@ interface Swarm {
   move: THREE.InstancedBufferAttribute;
   n: number;
 }
-interface Rig {
+export interface Rig {
   root: THREE.Group;
   mixer: THREE.AnimationMixer;
   actions: Map<string, THREE.AnimationAction>;
@@ -45,7 +45,7 @@ interface Rig {
   uFx: { value: THREE.Vector4 };
 }
 
-function makeRig(name: string, glow: number, scale: number, shadow: boolean, tint = 0xffffff): Rig {
+export function makeRig(name: string, glow: number, scale: number, shadow: boolean, tint = 0xffffff): Rig {
   const src = model(name);
   const root = new THREE.Group();
   const inner = cloneSkinned(src.scene);
@@ -64,7 +64,7 @@ function makeRig(name: string, glow: number, scale: number, shadow: boolean, tin
   return { root, mixer, actions, current: "", uFx };
 }
 
-function play(r: Rig, clip: string, opts: { once?: boolean; speed?: number; fade?: number; restart?: boolean } = {}) {
+export function play(r: Rig, clip: string, opts: { once?: boolean; speed?: number; fade?: number; restart?: boolean } = {}) {
   const a = r.actions.get(clip);
   if (!a) return;
   a.timeScale = opts.speed ?? 1;
@@ -538,7 +538,7 @@ function lanterns(rig: Rig, color: number): THREE.PointLight {
   return lamp;
 }
 
-function handOf(rig: Rig): THREE.Object3D | null {
+export function handOf(rig: Rig): THREE.Object3D | null {
   const hands: THREE.Object3D[] = [];
   rig.root.traverse((o) => { if (/right.?hand$/i.test(o.name)) hands.push(o); });
   return hands[0] ?? null;

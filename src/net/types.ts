@@ -21,7 +21,13 @@ export interface RoomMeta {
   players: number;
   stage: number;
   inRun: boolean;
+  /** Sides of a lighthouse battle, such as "5x5"; absent for a co-op crew. */
+  arena?: string;
 }
+
+export const CREW_SIZE = 4;
+/** How many players a room seats, the host included. */
+export const roomSize = (arena?: string | null) => (arena ? Number(arena[0]) + Number(arena[2]) : CREW_SIZE);
 
 export interface RoomInfo extends RoomMeta {
   code: string;
@@ -47,4 +53,5 @@ export interface ClientNet {
 
 export type HostRoom = (meta: RoomMeta, events: NetEvents) => Promise<HostNet>;
 export type JoinRoom = (code: string, events: NetEvents) => Promise<ClientNet>;
-export type ListRooms = () => Promise<RoomInfo[]>;
+/** Open co-op crews, or battles of one format. */
+export type ListRooms = (arena?: string) => Promise<RoomInfo[]>;
