@@ -80,6 +80,8 @@ interface Zone {
 
 const DOWN_TIME = 40;
 const DENSITY = { low: 0.45, medium: 0.75, high: 1 } as const;
+/** Milliseconds before asking the host for the same drop again. */
+const TAKE_AGAIN = 500;
 const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, used: [], ready: [], kills: [] };
 
 /** Owns the frame loop and glues session, simulation views, player and UI together. */
@@ -122,6 +124,8 @@ export class Game {
   private quests = 0;
   private env: Environment | null = null;
   private session: Session | null = null;
+  /** Grows with every session begun or left, so that a slow connection cannot pull the player out of what came after it. */
+  private turn = 0;
   private place: HostPlace = DEFAULT_PLACE;
   /** The code this guest came with. */
   private invite = "";
@@ -174,7 +178,7 @@ export class Game {
   private timers: { t: number; f: () => void }[] = [];
   private orbitT = 0;
   private orbs: V3[] = [];
-  private drops = new Map<number, { p: V3; mesh: THREE.Mesh }>();
+  private drops = new Map<number, { p: V3; mesh: THREE.Mesh; asked: number }>();
   private readonly dropGeo = new THREE.IcosahedronGeometry(0.28, 1);
   private readonly dropMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x7dffc8).multiplyScalar(1.6) });
   private rope: V3 | null = null;
@@ -454,29 +458,37 @@ export class Game {
 
   /** `place` says who keeps the room: this PC, the default in the Windows app, or the site. */
   async createRoom(isPublic: boolean, place = DEFAULT_PLACE) {
+    this.leave();
+    const { turn } = this;
     this.store.set({ busy: "Готовим вагон", error: "" });
     try {
-      this.leave();
       this.place = place;
       setHostPlace(place);
-      this.session = await HostSession.open(this.me(), isPublic, this.events);
+      const s = await HostSession.open(this.me(), isPublic, this.events);
+      if (turn !== this.turn) return s.close();
+      this.session = s;
       this.store.set({ screen: "lobby", busy: "" });
       this.refreshLobby();
     } catch (e) {
+      if (turn !== this.turn) return;
       this.store.set({ busy: "", error: e instanceof Error ? e.message : "Не удалось создать отряд" });
     }
   }
 
   async joinRoom(code: string) {
+    this.leave();
+    const { turn } = this;
     this.store.set({ busy: "Ищем вагон", error: "" });
     try {
-      this.leave();
       this.invite = code.trim().toUpperCase();
       this.place = codePlace(code);
-      this.session = await ClientSession.open(this.invite, this.me(), this.events);
+      const s = await ClientSession.open(this.invite, this.me(), this.events);
+      if (turn !== this.turn) return s.close();
+      this.session = s;
       this.store.set({ screen: "lobby", busy: "" });
       this.refreshLobby();
     } catch (e) {
+      if (turn !== this.turn) return;
       this.store.set({ busy: "", error: e instanceof Error ? e.message : "Не удалось войти" });
     }
   }
@@ -505,6 +517,10 @@ export class Game {
   setDifficulty(d: number) {
     this.session?.setDifficulty(d);
   }
+  /** The host sends a player away. */
+  expel(slot: number) {
+    this.session?.kick(slot);
+  }
   startRun() {
     if (!this.session?.isHost) return;
     this.session.start();
@@ -518,11 +534,13 @@ export class Game {
     if (!this.playing) this.refreshKeepers();
   }
 
+  /** Also calls off a connection that is still being made. */
   leave() {
+    this.turn++;
     this.session?.close();
     this.session = null;
     this.lobbyPlayers = [];
-    this.store.set({ link: null });
+    this.store.set({ link: null, busy: "" });
   }
   toMenu() {
     if (this.playing) this.bank(false);
@@ -722,9 +740,18 @@ export class Game {
     const dump = readDump(this.parts.join(""), PROP_MODELS);
     this.parts = [];
     if (!dump) return;
+    const drops = [...this.drops];
     this.loadWorld(new World(this.world.seed, this.world.stage, this.world.level, dump));
+    for (const [id, d] of drops) this.showDrop(id, d.p);
     for (const id of this.hud.used) this.env?.setPoiUsed(id);
     this.stepOff();
+  }
+
+  private showDrop(id: number, p: V3) {
+    const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
+    mesh.position.set(p.x, p.y, p.z);
+    this.view.scene.add(mesh);
+    this.drops.set(id, { p, mesh, asked: -Infinity });
   }
 
   /** Every island opens with a card that changes how the character fights. */
@@ -871,6 +898,7 @@ export class Game {
       case "leave":
         if (this.playing) this.toast(`${this.name(m.slot)} сошёл с рейса`, "info");
         this.avatars.remove(m.slot);
+        this.mateHook.delete(m.slot);
         return;
       default:
         if (this.playing) this.onRunMsg(m);
@@ -934,13 +962,9 @@ export class Game {
         audio.play("reaction", { at: m.p, vary: 0.1 });
         break;
       }
-      case "drop": {
-        const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
-        mesh.position.set(m.p.x, m.p.y, m.p.z);
-        this.view.scene.add(mesh);
-        this.drops.set(m.id, { p: m.p, mesh });
+      case "drop":
+        this.showDrop(m.id, m.p);
         break;
-      }
       case "taken": {
         const d = this.drops.get(m.id);
         if (!d) break;
@@ -1244,6 +1268,8 @@ export class Game {
       case "chest":
         this.audio.play("chest_open", { at: p });
         this.fx.explosion(p, 2, 0xffc860);
+        // Paid only now: a friend may have opened it a moment earlier.
+        if (mine) this.sparks = Math.max(0, this.sparks - this.cost(poi));
         this.picks.push({ floor: "common", title: mine ? "Сундук звездочётов" : `Сундук открывает ${this.name(by)}`, list: null });
         break;
       case "nest":
@@ -1819,7 +1845,12 @@ export class Game {
       d.mesh.position.y = d.p.y + Math.sin(shared.uTime.value * 3 + id) * 0.15 + 0.1;
       if (Math.random() < dt * 5) this.fx.burst(d.p, { n: 1, color: 0x7dffc8, speed: 0.6, up: 1.2, size: 0.2, life: 0.6 });
       const need = this.hp < this.stats.maxHp - 3;
-      if (need && !this.downed && !this.dead && Math.hypot(b.x - d.p.x, b.y + 0.8 - d.p.y, b.z - d.p.z) < 2.4) this.send({ k: "take", id });
+      if (!need || this.downed || this.dead || Math.hypot(b.x - d.p.x, b.y + 0.8 - d.p.y, b.z - d.p.z) >= 2.4) continue;
+      // The answer takes a round trip: asking in every frame until then would only flood a slow route.
+      const now = performance.now();
+      if (now - d.asked < TAKE_AGAIN) continue;
+      d.asked = now;
+      this.send({ k: "take", id });
     }
   }
 
@@ -1954,7 +1985,7 @@ export class Game {
         case "chest": {
           const c = this.cost(p);
           const bad = this.sparks < c;
-          return { key: `p${p.id}`, text: bad ? `Сундук: нужно ${c} искр` : `Открыть сундук за ${c} искр`, hold: 0.35, bad, run: () => { this.sparks -= c; use(); } };
+          return { key: `p${p.id}`, text: bad ? `Сундук: нужно ${c} искр` : `Открыть сундук за ${c} искр`, hold: 0.35, bad, run: use };
         }
         case "nest": {
           const guarded = [...this.enemies.views.values()].some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 26 && e.status & 8);
