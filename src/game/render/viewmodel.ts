@@ -98,8 +98,9 @@ export class ViewModel {
             } else {
               // Seen from behind: uneven petals around a hard heart.
               float r = length(vU), a = atan(vU.y, vU.x) + uR; float n = texture2D(uMist, vec2(a * 0.32, uR)).x;
-              float star = pow(abs(cos(a * 2.5)), 5.0) * (0.55 + 0.9 * n);
-              heat = 1.0 - r / (0.26 + 0.7 * star) - (1.0 - uA) * 0.5;
+              float k = a * 1.114, id = floor(k), own = fract(sin(id * 57.3 + floor(uR * 9.0) * 3.7) * 911.7);
+              float star = pow(1.0 - abs(fract(k) - 0.5) * 2.0, 2.6) * (0.35 + 0.95 * own) + (n - 0.6) * 0.25;
+              heat = 1.0 - r / (0.24 + 0.85 * star) - (1.0 - uA) * 0.5;
             }
             float body = smoothstep(0.0, 0.14, heat), hot = smoothstep(0.3, 0.7, heat);
             gl_FragColor = vec4((uC * body * 1.5 + hot * vec3(1.2, 1.1, 0.95)) * smoothstep(0.0, 0.3, uA), 1.0); }`,

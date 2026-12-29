@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { World } from "../world/world";
 import { shared } from "./materials";
+import { surfaces } from "./surface";
 
 /** The sea of the first island: a sheet that knows the ground under it, so foam gathers along the shore. */
 export class Water {
@@ -17,12 +18,12 @@ export class Water {
     this.mesh = new THREE.Mesh(new THREE.CircleGeometry(Math.max(620, world.half * 1.7), 96).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       uniforms: {
-        uTime: shared.uTime, uGround: { value: this.ground }, uHalf: { value: world.half }, uSun: shared.uSunDir,
+        uTime: shared.uTime, uMist: surfaces.uMist, uGround: { value: this.ground }, uHalf: { value: world.half }, uSun: shared.uSunDir,
         uDeep: { value: new THREE.Color(b.skyMid).multiplyScalar(0.55) }, uShoal: { value: new THREE.Color(b.aurora) },
         uSky: { value: new THREE.Color(b.skyLow) }, uFog: { value: new THREE.Color(b.fog) }, uDens: { value: b.fogDensity },
       },
       vertexShader: "varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }",
-      fragmentShader: `varying vec3 vW; uniform float uTime, uHalf, uDens; uniform sampler2D uGround; uniform vec3 uDeep, uShoal, uSky, uFog, uSun;
+      fragmentShader: `varying vec3 vW; uniform float uTime, uHalf, uDens; uniform sampler2D uGround, uMist; uniform vec3 uDeep, uShoal, uSky, uFog, uSun;
         float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
@@ -41,9 +42,14 @@ export class Water {
           c = mix(c, uSky, 0.12 + 0.62 * fres);
           c += vec3(1.0, 0.86, 0.62) * pow(max(dot(reflect(-v, n), normalize(uSun)), 0.0), 90.0) * 1.6;
           float band = sin(deep * 7.0 - uTime * 1.7 + w * 5.0);
-          float foam = smoothstep(0.55, 0.0, deep) * 0.9 + smoothstep(1.7, 0.2, deep) * smoothstep(0.35, 0.95, band) * 0.6;
-          foam *= inside * (0.55 + 0.45 * n2(vW.xz * 3.1 + uTime * 0.4));
-          c = mix(c, vec3(0.92, 1.0, 0.97), clamp(foam, 0.0, 1.0));
+          // Lace: foam is thick at the very edge and breaks into threads as the wave runs back.
+          float lace = texture2D(uMist, vW.xz * 0.21 + n.xz * 0.05 + uTime * 0.012).w, net = texture2D(uMist, vW.xz * 0.09 - uTime * 0.01).z;
+          float thick = (1.0 - smoothstep(0.0, 0.5, deep)) * 1.1 + (1.0 - smoothstep(0.2, 1.7, deep)) * smoothstep(0.35, 0.95, band) * 0.75;
+          float foam = smoothstep(0.62, 0.78, thick * 0.75 + net * 0.35 + lace * 0.3) * inside * smoothstep(0.0, 0.12, thick);
+          // Light gathered by the ripples dances on the shallow floor.
+          float caustic = pow(1.0 - abs(texture2D(uMist, vW.xz * 0.11 + uTime * 0.02).x - texture2D(uMist, vW.xz * 0.13 - uTime * 0.017).y), 14.0);
+          c += uShoal * caustic * (1.0 - smoothstep(0.3, 3.0, deep)) * inside * 0.35;
+          c = mix(c, mix(vec3(0.92, 1.0, 0.97), uSky, 0.35), clamp(foam, 0.0, 1.0) * 0.9);
           float d = length(cameraPosition - vW);
           float f = 1.0 - exp(-uDens * uDens * d * d * 1.4);
           c = mix(c, uFog, f);

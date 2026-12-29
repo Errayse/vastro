@@ -85,7 +85,8 @@ function patchLight() {
 export const LAMP_PARS = `uniform vec4 uLamp[6]; uniform vec3 uLampC[6];
   vec3 lamplight(vec3 w, vec3 n){ vec3 s = vec3(0.0);
     for (int i = 0; i < 6; i++) { vec3 d = uLamp[i].xyz - w; float l = length(d); float f = max(0.0, 1.0 - l / (uLamp[i].w * 1.7));
-      s += uLampC[i] * f * f * (0.35 + 0.65 * max(0.0, dot(n, d / max(l, 0.01)))); }
+      // A lamp must not burn out the paint of its own post.
+      s += uLampC[i] * f * f * min(1.0, l * l * 0.12 + 0.12) * (0.35 + 0.65 * max(0.0, dot(n, d / max(l, 0.01)))); }
     return s; }`;
 export const lampUniforms = { uLamp: shared.uLamp, uLampC: shared.uLampC };
 
@@ -237,7 +238,11 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         }` : ""}
         float closeUp = smoothstep(34.0, 6.0, length(vViewPosition));
         vec4 skin = vec4(0.5, 0.5, 0.5, 0.5);
+        #ifdef FLAT_SHADED
+        vec3 worldN = normalize(inverseTransformDirection(cross(dFdx(vViewPosition), dFdy(vViewPosition)), viewMatrix));
+        #else
         vec3 worldN = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
+        #endif
         ${fine && grain ? `{
           vec3 an = abs(vStyleN);
           vec2 q = an.y > max(an.x, an.z) ? vStyleP.xz : an.x > an.z ? vStyleP.zy : vStyleP.xy;

@@ -37,6 +37,8 @@ export interface Biome {
   air: { x: number; y: number; size: number; density: number };
   power: { name: string; warn: string; act: string };
   ambience: string;
+  /** Sounds of the place that are heard now and then. */
+  calls: readonly string[];
 }
 
 export const BIOMES: readonly Biome[] = [
@@ -50,7 +52,7 @@ export const BIOMES: readonly Biome[] = [
     vein: 0x4fae9c, bloom: 0xff9ed2, drift: { kind: "petal", color: 0xffb8dc, color2: 0xbff5e6 }, tint: { low: 0x18466a, high: 0xffe6c4 },
     trees: ["tree_a", "tree_a", "mushroom"], props: ["rock_a", "rock_a", "rock_b", "pillar", "statue", "lamp", "arch"], mote: 0x9affe0,
     landmarks: ["boat", "shellbig"], land: { amp: 19, step: 4.8, freq: 0.0115, bump: 1.6, craters: 0 }, gravity: 1, air: { x: 0.5, y: 0.35, size: 1, density: 420 },
-    power: { name: "Прилив", warn: "Море возвращается", act: "Вода замедляет, но заклинания в ней готовы вдвое быстрее" }, ambience: "amb_tide",
+    power: { name: "Прилив", warn: "Море возвращается", act: "Вода замедляет, но заклинания в ней готовы вдвое быстрее" }, ambience: "amb_tide", calls: ["isle_drip", "isle_drip", "isle_bird", "isle_leaves"],
   },
   {
     name: "Янтарные террасы", subtitle: "Остров второй",
@@ -62,7 +64,7 @@ export const BIOMES: readonly Biome[] = [
     vein: 0x3fa08e, bloom: 0xfff0b8, drift: { kind: "leaf", color: 0xf2a03c, color2: 0xc8452e }, tint: { low: 0x3a2a68, high: 0xffdca0 },
     trees: ["tree_b", "tree_b"], props: ["gear", "rock_b", "rock_a", "gear", "pillar", "lamp", "arch"], mote: 0xffcf7a,
     landmarks: ["boiler", "clock"], land: { amp: 31, step: 7.4, freq: 0.0125, bump: 1.7, craters: 0 }, gravity: 1, air: { x: 1.4, y: 1.7, size: 0.72, density: 620 },
-    power: { name: "Гейзеры", warn: "Котлы дышат", act: "Встань на решётку, и пар подбросит тебя" }, ambience: "amb_gears",
+    power: { name: "Гейзеры", warn: "Котлы дышат", act: "Встань на решётку, и пар подбросит тебя" }, ambience: "amb_gears", calls: ["amber_creak", "amber_creak", "amber_steam", "amber_bell"],
   },
   {
     name: "Фарфоровая пустошь", subtitle: "Остров последний",
@@ -74,6 +76,6 @@ export const BIOMES: readonly Biome[] = [
     vein: 0xe0b45c, bloom: 0x9fd8ff, drift: { kind: "flake", color: 0xffffff, color2: 0xcfc6ff }, tint: { low: 0x2a2c78, high: 0xffeadc },
     trees: ["tree_c", "tree_c", "crystal"], props: ["crystal", "rock_b", "statue", "pillar", "arch", "crystal", "lamp"], mote: 0xd0c0ff,
     landmarks: ["face", "hand"], land: { amp: 23, step: 0, freq: 0.0145, bump: 2.6, craters: 9 }, gravity: 0.74, air: { x: 0.9, y: -1.1, size: 0.62, density: 760 },
-    power: { name: "Взгляд", warn: "Затмение открывает глаз", act: "Спрячься за камень так, чтобы не видеть звезду" }, ambience: "amb_void",
+    power: { name: "Взгляд", warn: "Затмение открывает глаз", act: "Спрячься за камень так, чтобы не видеть звезду" }, ambience: "amb_void", calls: ["waste_crack", "waste_crack", "waste_sigh", "waste_glass"],
   },
 ];

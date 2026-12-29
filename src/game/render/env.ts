@@ -698,13 +698,21 @@ export class Environment {
     const g = this.track(new THREE.CircleGeometry(4.2, 48).rotateX(-Math.PI / 2));
     const m = this.track(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: shared.uTime, uOn: { value: 0 } },
+      uniforms: { uTime: shared.uTime, uOn: { value: 0 }, uMist: surfaces.uMist },
       vertexShader: "varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: `varying vec2 vU; uniform float uTime, uOn;
+      fragmentShader: `varying vec2 vU; uniform float uTime, uOn; uniform sampler2D uMist;
+        float line(float d, float w){ return 1.0 - smoothstep(w, w + 0.012, abs(d)); }
         void main(){ float r = length(vU), a = atan(vU.y, vU.x);
-          float rings = smoothstep(0.03, 0.0, abs(r - 0.94)) + smoothstep(0.02, 0.0, abs(r - 0.78)) + smoothstep(0.015, 0.0, abs(r - 0.4));
-          float rays = smoothstep(0.93, 1.0, cos(a * 8.0 + uTime * 0.5)) * smoothstep(0.4, 0.45, r) * smoothstep(0.78, 0.75, r);
-          float sw = smoothstep(0.4, 0.0, r) * (0.6 + 0.4 * sin(a * 3.0 - uTime * 4.0 + r * 14.0));
+          float rings = line(r - 0.95, 0.012) + line(r - 0.8, 0.004) + line(r - 0.77, 0.004) + line(r - 0.42, 0.007);
+          // The scale of an old instrument: marks between the hoops, every fifth one longer.
+          float k = (a + uTime * 0.12) * 60.0 / 6.2832, id = floor(k), tick = 1.0 - smoothstep(0.1, 0.22, abs(fract(k) - 0.5));
+          float mark = tick * step(r, 0.93) * step(mod(id, 5.0) < 0.5 ? 0.82 : 0.88, r);
+          // An eight-pointed star of two squares turns the other way.
+          float b = a - uTime * 0.2, q = 0.7854, s1 = r * cos(mod(b, q * 2.0) - q) - 0.545, s2 = r * cos(mod(b + q, q * 2.0) - q) - 0.545;
+          float rays = (line(s1, 0.004) + line(s2, 0.004)) * step(0.43, r);
+          float n = texture2D(uMist, vec2(a * 0.955 + r * 1.2 - uTime * 0.12, r * 1.4 - uTime * 0.25)).x;
+          float sw = (1.0 - smoothstep(0.1, 0.42, r)) * (0.35 + smoothstep(0.45, 0.65, n) * 0.9) + (1.0 - smoothstep(0.42, 0.95, r)) * smoothstep(0.5, 0.8, n) * 0.25;
+          rings += mark;
           vec3 c = mix(vec3(1.0, 0.35, 0.75), vec3(1.0, 0.75, 0.35), r);
           float v = (rings + rays + sw) * uOn;
           gl_FragColor = vec4(c * v * 1.6, v); }`,

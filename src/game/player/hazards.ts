@@ -312,7 +312,7 @@ export class Hazards {
       if (this.beat <= 0 && d < 45) {
         const a = Math.random() * 6.28;
         const r = Math.sqrt(Math.random()) * p.r;
-        fx.burst({ x: p.p.x + Math.cos(a) * r, y: p.p.y + 0.15, z: p.p.z + Math.sin(a) * r }, { n: 1, color: 0xffe0a0, color2: POOL_COLOR[p.kind], speed: 0.4, up: 2.2, size: 0.5, grow: -0.2, life: 0.55, shape: SHAPE.puff });
+        fx.burst({ x: p.p.x + Math.cos(a) * r, y: p.p.y + 0.15, z: p.p.z + Math.sin(a) * r }, { n: 1, color: 0xffe0a0, color2: POOL_COLOR[p.kind], speed: 0.4, up: 2.2, size: 0.5, grow: -0.2, life: 0.55, shape: SHAPE.fire });
       }
       if (d < p.r && body.p.y - p.p.y < 0.9 && body.p.y - p.p.y > -2) this.chip(p.dmg);
     }
