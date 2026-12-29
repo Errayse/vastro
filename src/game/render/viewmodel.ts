@@ -605,6 +605,7 @@ export class ViewModel {
     left.reach(P, Q, SL, flat);
     left.close(grip, quick);
     if (this.shell.visible) {
+      this.shell.scale.setScalar(1);
       left.palm(this.shell.position);
       this.shell.position.y += 0.025;
       this.shell.rotation.set(0.3, 0, 0.35);
