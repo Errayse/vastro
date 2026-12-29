@@ -13,8 +13,13 @@ export const PROP_MODELS = [
 ] as const;
 export const CHAR_MODELS = [
   "c_gunner", "c_runner", "c_stoker", "c_stargazer",
-  "keeper", "brute", "ringer", "shade", "moth", "mourner", "wick", "mothqueen", "eclipse", "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor",
+  "vera", "keeper", "brute", "ringer", "shade", "moth", "mourner", "wick", "mothqueen", "eclipse", "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor",
   "w_revolver", "w_smg", "w_shotgun", "w_rail", "w_launcher", "w_tesla", "w_bow", "w_flame", "w_disc", "w_needle",
+] as const;
+
+/** Furniture of the camps. */
+export const CAMP_MODELS = [
+  "camp_dummy", "camp_tent", "camp_campfire", "camp_bench", "camp_rack", "camp_mirror", "camp_seat", "camp_table", "camp_crates", "camp_map", "camp_gramophone",
 ] as const;
 
 const cache = new Map<string, Model>();
@@ -22,7 +27,7 @@ const cache = new Map<string, Model>();
 /** Loads every model once. A broken file is replaced by a simple shape so the game stays playable. */
 export async function loadModels(onProgress: (f: number) => void) {
   const loader = new GLTFLoader();
-  const names = [...PROP_MODELS, ...CHAR_MODELS].filter((n) => !cache.has(n));
+  const names = [...PROP_MODELS, ...CHAR_MODELS, ...CAMP_MODELS].filter((n) => !cache.has(n));
   let done = 0;
   await Promise.all(
     names.map(async (n) => {

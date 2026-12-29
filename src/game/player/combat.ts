@@ -2,16 +2,17 @@ import * as THREE from "three";
 import { assertNever, clamp, clamp01, lerp, type V3 } from "../core/util";
 import { ENEMIES, FROZEN_DOLL, PLATE, WARD } from "../data/enemies";
 import { NATIVE } from "../data/classes";
+import { FAR, gunDef, type GunDef } from "../data/gear";
 import { isNative, masteryLevel } from "../data/meta";
 import { SPELLS, type SpellId } from "../data/spells";
-import { ELEMENT_COLOR, ELEMENTS, WEAPONS, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
+import { ELEMENT_COLOR, ELEMENTS, type Element, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { weakPoint, type EnemyView } from "../render/actors";
 import { DECAL } from "../render/decals";
 import { SHAPE } from "../render/fx";
 import { ES, SF, type HitTuple } from "../sim/protocol";
 
-interface Slot {
+export interface Slot {
   id: WeaponId;
   ammo: number;
   /** The mark of master Horn: an element and a quarter more damage. */
@@ -50,6 +51,7 @@ export class Combat {
   private draw = 1;
   private burning = 0;
   private readonly tmp = new THREE.Vector3();
+  private readonly defs = new Map<WeaponId, GunDef>();
 
   constructor(private readonly g: Game, weapons: [WeaponId, WeaponId], spells: [SpellId, SpellId]) {
     this.slots = [{ id: weapons[0], ammo: 0 }, { id: weapons[1], ammo: 0 }];
@@ -58,8 +60,19 @@ export class Combat {
     g.vm.setWeapon(this.slots[0].id);
   }
 
-  get weapon(): WeaponDef {
-    return WEAPONS[this.slots[this.cur].id];
+  get weapon(): GunDef {
+    return this.def(this.slots[this.cur].id);
+  }
+  /** The weapon with everything the workbench did to it. */
+  def(id: WeaponId): GunDef {
+    let d = this.defs.get(id);
+    if (!d) this.defs.set(id, (d = gunDef(id, this.g.profile.gear[id])));
+    return d;
+  }
+  /** The bench or the character changed: magazines keep what fits into them. */
+  refit() {
+    this.defs.clear();
+    for (const s of this.slots) s.ammo = Math.min(s.ammo, this.magOf(s.id));
   }
   /** Puts a found weapon into the hand in use, for the rest of the run. */
   equip(id: WeaponId, seal: Element) {
@@ -70,8 +83,23 @@ export class Combat {
     this.reloadT = this.charge = 0;
     this.swapT = 0.24;
   }
+  /** Lays a weapon into a slot; one that is already in the other slot trades places. */
+  hold(i: 0 | 1, id: WeaponId, seal?: Element) {
+    const other = this.slots[1 - i];
+    if (other.id === id) {
+      this.slots = [this.slots[1], this.slots[0]];
+      this.slots[i].seal = seal;
+    } else this.slots[i] = { id, ammo: this.magOf(id), seal };
+    this.cur = i;
+    this.g.vm.setWeapon(id);
+    this.reloadT = this.charge = 0;
+    this.swapT = 0.24;
+  }
+  loadAll() {
+    for (const s of this.slots) s.ammo = this.magOf(s.id);
+  }
   magOf(id: WeaponId) {
-    return Math.max(1, Math.round(WEAPONS[id].mag * this.g.stats.mag));
+    return Math.max(1, Math.round(this.def(id).mag * this.g.stats.mag));
   }
 
   update(dt: number, active: boolean) {
@@ -84,7 +112,8 @@ export class Combat {
     this.bloom = Math.max(0, this.bloom - dt * 0.09);
     for (const s of this.spells) {
       if (s.cd <= 0) continue;
-      s.cd -= dt;
+      // Nobody wants to wait at the range.
+      s.cd -= this.g.world.camp ? dt * 4 : dt;
       if (s.cd <= 0) audio.play("spell_ready", { vol: 0.5 });
     }
     for (const [id, p] of this.pins) if ((p.t -= dt) <= 0) this.pins.delete(id);
@@ -210,7 +239,7 @@ export class Combat {
     return m + this.g.skills.damage();
   }
 
-  private fire(def: WeaponDef, slot: Slot) {
+  private fire(def: GunDef, slot: Slot) {
     const { body, stats, build, audio, vm, fx, skills } = this.g;
     const last = slot.ammo === 1 && !!build.last;
     if (!skills.shot(body.look(), def.kick)) slot.ammo--;
@@ -247,7 +276,7 @@ export class Combat {
   }
 
   /** Spent brass and a wisp of smoke. */
-  private eject(def: WeaponDef) {
+  private eject(def: GunDef) {
     const { body, fx } = this.g;
     const m = this.muzzle();
     const look = body.look();
@@ -260,7 +289,7 @@ export class Combat {
     fx.casings.add({ x: eye.x + right.x * 0.24 + look.x * 0.45, y: eye.y - 0.16 + look.y * 0.45, z: eye.z + right.z * 0.24 + look.z * 0.45 }, { x: right.x * k + body.v.x, y: 2 + Math.random() + Math.max(body.v.y, 0), z: right.z * k + body.v.z }, def.id === "shotgun" ? 0.075 : 0.045, def.id === "shotgun" ? 0xff7a5c : 0xffc46a, 1.5);
   }
 
-  private volley(def: WeaponDef, mul: number, extra: number, muzzle: V3, ends: V3[]) {
+  private volley(def: GunDef, mul: number, extra: number, muzzle: V3, ends: V3[]) {
     const { body, fx } = this.g;
     const eye = body.eyePos();
     const look = body.look();
@@ -275,7 +304,8 @@ export class Combat {
         break;
       case "grenade": {
         const d = jitter(look, def.spread + extra * 2);
-        const v = { x: d.x * 40 + body.v.x * 0.3, y: d.y * 40 + 3.5, z: d.z * 40 + body.v.z * 0.3 };
+        const sp = 40 * def.speed;
+        const v = { x: d.x * sp + body.v.x * 0.3, y: d.y * sp + 3.5, z: d.z * sp + body.v.z * 0.3 };
         this.g.shots.own({ kind: "nade", p: muzzle, v, grav: 17, r: def.aoe * this.g.stats.aoe, dmg: def.dmg * mul * this.situational(12), el: this.rollElement(def), life: 4, home: 0 });
         this.g.send({ k: "fx", fx: { f: "nade", p: round(muzzle), v: round(v) } });
         break;
@@ -286,18 +316,19 @@ export class Combat {
       case "arrow": {
         const d = jitter(look, extra * 1.6);
         const k = this.draw;
-        const v = { x: d.x * lerp(55, 118, k), y: d.y * lerp(55, 118, k) + 1, z: d.z * lerp(55, 118, k) };
+        const sp = lerp(55, 118, k) * def.speed;
+        const v = { x: d.x * sp, y: d.y * sp + 1, z: d.z * sp };
         this.launch(def, eye, look, v, mul * lerp(0.3, 1, k ** 1.4) * this.situational(16), k >= 0.98 ? def.pierce : 0, k >= 0.98 ? def.aoe * this.g.stats.aoe : 0, 9);
         break;
       }
       case "disc": {
         const d = jitter(look, def.spread + extra * 2);
-        this.launch(def, eye, look, { x: d.x * 50, y: d.y * 50, z: d.z * 50 }, mul * this.situational(12), def.pierce, 0, 0);
+        this.launch(def, eye, look, { x: d.x * 50 * def.speed, y: d.y * 50 * def.speed, z: d.z * 50 * def.speed }, mul * this.situational(12), def.pierce, 0, 0);
         break;
       }
       case "needle": {
         const d = jitter(look, def.spread + this.bloom + extra);
-        this.launch(def, eye, look, { x: d.x * 46, y: d.y * 46, z: d.z * 46 }, mul * this.situational(12), 0, 0, 0);
+        this.launch(def, eye, look, { x: d.x * 46 * def.speed, y: d.y * 46 * def.speed, z: d.z * 46 * def.speed }, mul * this.situational(12), 0, 0, 0);
         break;
       }
       case "cone":
@@ -309,7 +340,7 @@ export class Combat {
   }
 
   /** A shot with a body of its own: it leaves from the eye line, so it lands where the crosshair points. */
-  private launch(def: WeaponDef, eye: V3, look: V3, v: V3, mul: number, pierce: number, r: number, grav: number) {
+  private launch(def: GunDef, eye: V3, look: V3, v: V3, mul: number, pierce: number, r: number, grav: number) {
     const m = this.muzzle();
     const p = { x: eye.x + look.x * 0.7, y: eye.y + look.y * 0.7, z: eye.z + look.z * 0.7 };
     const kind = def.kind === "arrow" ? "arrow" : def.kind === "disc" ? "disc" : "needle";
@@ -318,7 +349,7 @@ export class Combat {
   }
 
   /** A breath of fire: everyone close and in front burns, walls stop it. */
-  private cone(def: WeaponDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
+  private cone(def: GunDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
     const { world, fx, body } = this.g;
     const reach = def.range * Math.min(1.35, this.g.stats.aoe);
     for (const v of [...this.g.enemies.views.values()]) {
@@ -341,7 +372,7 @@ export class Combat {
   }
 
   /** A needle stuck: the eighth sets all of them off. */
-  pin(v: EnemyView, def: WeaponDef, mul: number, p: V3) {
+  pin(v: EnemyView, def: GunDef, mul: number, p: V3) {
     const s = this.pins.get(v.id) ?? { n: 0, t: 0 };
     s.n++;
     s.t = 3.5;
@@ -352,13 +383,14 @@ export class Combat {
     this.g.boom(p, def.aoe, def.dmg * 9 * mul, "void", 3);
   }
 
-  private rollElement(def: WeaponDef): Element {
+  private rollElement(def: GunDef): Element {
     const s = this.g.stats;
     const k = clamp(def.dmg / 26, 0.45, 1.6);
     const forced = this.g.skills.element();
     if (forced && forced !== "none") return forced;
     const { seal } = this.slots[this.cur];
     if (seal && Math.random() < 0.3 * k) return seal;
+    if (def.procK && Math.random() < def.procK * k) return def.proc;
     if (def.kind === "cone" && Math.random() < 0.14) return "fire";
     if (Math.random() < s.burn * k) return "fire";
     if (Math.random() < s.frost * k) return "frost";
@@ -385,7 +417,7 @@ export class Combat {
     return out.sort((a, b) => a.t - b.t);
   }
 
-  private ray(o: V3, d: V3, def: WeaponDef, mul: number): V3 {
+  private ray(o: V3, d: V3, def: GunDef, mul: number): V3 {
     const { world, fx, audio } = this.g;
     const wall = world.raycast(o, d, def.range);
     const max = wall?.t ?? def.range;
@@ -410,7 +442,7 @@ export class Combat {
   }
 
   /** `el` is what the shot carries. Shots that take time to arrive get it when they leave. */
-  strike(v: EnemyView, def: WeaponDef, mul: number, weak: boolean, p: V3, el = this.rollElement(def)) {
+  strike(v: EnemyView, def: GunDef, mul: number, weak: boolean, p: V3, el = this.rollElement(def)) {
     const s = this.g.stats;
     if (v.type === "crab" && plated(v, this.g.body.p)) {
       this.g.audio.play("crab_block", { at: p, vol: 0.8, vary: 0.12, gap: 0.06 });
@@ -419,11 +451,13 @@ export class Combat {
       return;
     }
     const crit = weak || Math.random() < def.crit + s.crit;
-    const dmg = def.dmg * mul * (crit ? s.critMul : 1);
+    const body = this.g.body.p;
+    const far = def.far !== 1 && Math.hypot(v.x - body.x, v.z - body.z) > FAR ? def.far : 1;
+    const dmg = def.dmg * mul * far * (crit ? s.critMul : 1) * (weak ? def.weak : 1);
     this.hit(v, dmg, crit, el, p, true);
   }
 
-  private arc(def: WeaponDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
+  private arc(def: GunDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
     const { fx, world } = this.g;
     let best: EnemyView | null = null;
     let score = Math.cos(def.spread);
@@ -483,6 +517,7 @@ export class Combat {
     const boss = ENEMIES[v.type].boss;
     dmg *= (v.status & SF.ward ? WARD : 1) * (v.type === "doll" && v.state === ES.idle ? FROZEN_DOLL : 1);
     this.hits.push([v.id, Math.round(dmg * 10) / 10 + (build.snuffer && !boss && v.hp < 0.14 ? 9e4 : 0), crit ? 1 : 0, ELEMENTS.indexOf(el)]);
+    this.g.meter.add(this.g.simTime, dmg, crit);
     v.flash = 1;
     overlay.number(p, dmg, crit, el !== "none" ? hex(ELEMENT_COLOR[el]) : crit ? "#ffd35c" : "#fff6e8", v.id);
     overlay.hitmark(crit);

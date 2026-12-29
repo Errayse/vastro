@@ -3,6 +3,7 @@ import type { Biome } from "../data/biomes";
 import { levelLook } from "../data/looks";
 import { planRun, type Level } from "../data/levels";
 import type { Quest } from "../data/story";
+import type { Camp } from "./camp";
 import type { Dump } from "./dump";
 import { Flow } from "./flow";
 import { ARENA_R, CELL, CLIMB, GRID, HALF, LAND, layGround, type Place } from "./lands";
@@ -78,7 +79,7 @@ export interface RayHit {
 }
 
 /** Collision size per model at scale 1: ground radius and height of the solid part. */
-const SOLID: Record<string, { r: number; h: number } | undefined> = {
+export const SOLID: Record<string, { r: number; h: number } | undefined> = {
   tree_a: { r: 0.55, h: 6 }, tree_b: { r: 0.5, h: 5.5 }, tree_c: { r: 0.45, h: 6 }, mushroom: { r: 0.9, h: 3.4 },
   rock_a: { r: 1.7, h: 2.5 }, rock_b: { r: 1.4, h: 5 }, pillar: { r: 0.8, h: 4.6 }, crystal: { r: 1, h: 2.3 },
   lamp: { r: 0.2, h: 4 }, gear: { r: 1.8, h: 4 }, statue: { r: 1.25, h: 4 }, beacon: { r: 1.45, h: 9 },
@@ -113,6 +114,8 @@ export class World {
   tramYaw = 0;
   /** Zones kept free of grass and trees: the arena, the tram and the beacons first. */
   clearings: { x: number; z: number; r: number }[] = [];
+  /** Set only in a camp. */
+  camp: Camp | null = null;
   /** Walking distances from the tram. */
   walk!: Flow;
   /** Layouts thrown away before this one, and what is still wrong with it. */
@@ -140,6 +143,11 @@ export class World {
       }
     }
     this.sum = this.checksum();
+  }
+
+  /** The island's own power; a camp has none. */
+  get rule() {
+    return this.camp ? null : this.level.rule;
   }
 
   private build(rng: Rng) {

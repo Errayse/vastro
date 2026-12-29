@@ -140,8 +140,8 @@ export function planRun(seed: number): readonly Level[] {
 }
 
 const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "rule", "enemies", "events"];
-/** Foes the errands bring themselves. */
-const GUESTS: readonly EnemyId[] = ["anchor", "duelist"];
+/** Foes the errands bring themselves, and the target of the camp range. */
+const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy"];
 export const ROAMERS: readonly EnemyId[] = ENEMY_IDS.filter((id) => !ENEMIES[id].boss && !GUESTS.includes(id));
 
 /** What is wrong with a description, in words that say how to mend it. Empty when it is fine. Descriptions also come from other players. */

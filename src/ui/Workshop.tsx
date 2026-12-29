@@ -6,6 +6,7 @@ import { ELEMENT_COLOR, WEAPON_IDS, WEAPONS, type WeaponId } from "@/game/data/w
 import type { Game } from "@/game/game";
 import { Art, Face, Gun, Lamps, hex, tone } from "./art";
 import { Ember } from "./icons";
+import { Wardrobe } from "./Camp";
 import { Panel } from "./Menu";
 import { Tree } from "./Tree";
 
@@ -174,6 +175,7 @@ function Look({ game }: { game: Game }) {
           {PLAYER_COLORS.map((c, i) => <button key={c} role="radio" aria-checked={p.color === i} aria-label={`Цвет ${i + 1}`} style={{ background: hex(c) }} onClick={() => game.updateProfile((q) => { q.color = i; })} />)}
         </div>
       </section>
+      <section className="look-skins"><Wardrobe game={game} /></section>
       <dl className="stats">
         <div><dt>Рейсы</dt><dd>{p.stats.runs}</dd></div>
         <div><dt>Рассветы</dt><dd>{p.stats.wins}</dd></div>

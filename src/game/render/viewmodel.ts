@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { clamp, damp, lerp } from "../core/util";
 import { WEAPONS, type WeaponId } from "../data/weapons";
+import type { GunGear, SkinId } from "../data/gear";
 import { weaponMesh } from "./actors";
+import { disposeGun } from "./dress";
 
 interface Pose {
   x: number;
@@ -42,7 +44,8 @@ export class ViewModel {
   private castColor = new THREE.Color();
   private lift = 0;
 
-  constructor(private readonly scene: THREE.Scene) {
+  /** `look` tells how a weapon left the bench. */
+  constructor(private readonly scene: THREE.Scene, private readonly look: (id: WeaponId) => { finish?: SkinId; gear?: GunGear }) {
     scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x5a4a60, 2.2));
     const key = new THREE.DirectionalLight(0xfff0d8, 2.3);
     key.position.set(-0.6, 1, 0.7);
@@ -72,13 +75,24 @@ export class ViewModel {
 
   setWeapon(id: WeaponId) {
     if (!this.guns.has(id)) {
-      const m = weaponMesh(id, true);
+      const { finish, gear } = this.look(id);
+      const m = weaponMesh(id, true, finish, gear);
       this.guns.set(id, m);
       this.root.add(m);
     }
     if (id !== this.cur) this.swapT = 0;
     this.cur = id;
     for (const [k, m] of this.guns) m.visible = k === id;
+  }
+
+  /** The bench changed something: the weapons are put together anew. */
+  refit() {
+    for (const m of this.guns.values()) {
+      this.root.remove(m);
+      disposeGun(m);
+    }
+    this.guns.clear();
+    this.setWeapon(this.cur);
   }
 
   shot(kick: number, color: number) {
@@ -150,9 +164,6 @@ export class ViewModel {
 
   dispose() {
     this.scene.clear();
-    for (const g of this.guns.values()) {
-      g.geometry.dispose();
-      (g.material as THREE.Material).dispose();
-    }
+    for (const g of this.guns.values()) disposeGun(g);
   }
 }
