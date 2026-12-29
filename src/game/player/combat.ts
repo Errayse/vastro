@@ -337,7 +337,7 @@ export class Combat {
     const m = this.muzzle();
     const look = body.look();
     if (def.kind === "beam") return;
-    fx.burst(m, { n: def.auto ? 1 : 3, color: 0xb9c0d8, color2: 0x7d84a4, speed: 0.5, up: 0.7, size: 0.14, grow: 0.7, life: 0.55, drag: 2, add: 0, shape: SHAPE.puff, dir: { x: look.x * 1.6 + body.v.x * 0.8, y: look.y * 1.6, z: look.z * 1.6 + body.v.z * 0.8 } });
+    fx.burst(m, { n: def.auto ? 1 : 3, color: 0xc8c2bc, color2: 0x8d8790, speed: 0.5, up: 0.7, size: 0.14, grow: 0.7, life: 0.55, drag: 2, add: 0, shape: SHAPE.puff, dir: { x: look.x * 1.6 + body.v.x * 0.8, y: look.y * 1.6, z: look.z * 1.6 + body.v.z * 0.8 } });
     fx.burst(m, { n: def.auto ? 2 : 6, color: 0xffffff, color2: def.color, speed: 3, size: 0.05, life: 0.22, streak: 1, gravity: 9, dir: { x: look.x * 9 + body.v.x, y: look.y * 9, z: look.z * 9 + body.v.z } });
     if (def.kind !== "hitscan" || def.id === "revolver" || def.id === "rail" || def.id === "hopper") return;
     const eye = body.eyePos();

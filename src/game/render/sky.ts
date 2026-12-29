@@ -47,7 +47,7 @@ export class Sky {
           vec2 id = floor(g); float r = h21(id);
           vec2 off = vec2(h21(id + 3.1), h21(id + 7.7)) * 0.7 + 0.15;
           float st = smoothstep(0.09, 0.0, length(fract(g) - off)) * step(0.86, r);
-          col += st * (0.4 + 0.6 * sin(uTime * (1.0 + r * 3.0) + r * 90.0)) * smoothstep(0.02, 0.35, y) * 1.4;
+          col += st * (0.55 + 0.45 * sin(uTime * (1.0 + r * 3.0) + r * 90.0)) * smoothstep(0.02, 0.35, y) * 1.4;
           // aurora
           float band = fbm(vec2(sp.x * 0.7 + uTime * 0.015, sp.y * 0.7));
           float ribbon = smoothstep(0.075, 0.0, abs(band - 0.5 + 0.06 * sin(sp.x * 1.4 + uTime * 0.12)));

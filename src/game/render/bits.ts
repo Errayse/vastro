@@ -14,6 +14,24 @@ interface Bit {
   hits: number;
 }
 
+/** A shard of a broken shell: a bent plate with a sharp uneven edge. */
+function splinter() {
+  const rim = [[1, 0], [0.45, 0.72], [-0.3, 0.6], [-0.95, 0.1], [-0.4, -0.66], [0.5, -0.5]];
+  const p: number[] = [];
+  const at = (k: number, up: number) => { const [x, z] = rim[k % rim.length]; return [x, up - (x * x + z * z) * 0.22, z]; };
+  for (let k = 0; k < rim.length; k++) {
+    p.push(0, 0.16, 0, ...at(k + 1, 0.16), ...at(k, 0.16), 0, -0.02, 0, ...at(k, -0.02), ...at(k + 1, -0.02));
+    p.push(...at(k, 0.16), ...at(k + 1, 0.16), ...at(k, -0.02), ...at(k + 1, 0.16), ...at(k + 1, -0.02), ...at(k, -0.02));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A spent case with a rim and a neck. */
+const casing = () => new THREE.LatheGeometry([[0.0001, -0.5], [0.34, -0.5], [0.34, -0.42], [0.27, -0.4], [0.3, -0.34], [0.3, 0.28], [0.22, 0.4], [0.22, 0.5], [0.17, 0.5], [0.17, 0.2]].map(([r, y]) => new THREE.Vector2(r, y)), 12);
+
 /** Small solid pieces with weight: porcelain shards, stones and spent casings that bounce on the ground. */
 export class Bits {
   readonly mesh: THREE.InstancedMesh;
@@ -27,10 +45,10 @@ export class Bits {
   private readonly colors: THREE.Color[] = [];
 
   constructor(private readonly kind: Kind, private readonly cap: number) {
-    const geo = kind === "shard" ? new THREE.TetrahedronGeometry(1, 0).scale(1, 0.55, 0.8) : new THREE.CylinderGeometry(0.3, 0.3, 1, 7);
+    const geo = kind === "shard" ? splinter() : casing();
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, flatShading: true, roughness: kind === "shard" ? 0.55 : 0.3, metalness: kind === "shard" ? 0.05 : 0.7,
-      emissive: kind === "shard" ? 0x20243a : 0x5a3a14, emissiveIntensity: 0.8,
+      color: 0xffffff, flatShading: kind === "shard", roughness: kind === "shard" ? 0.35 : 0.28, metalness: kind === "shard" ? 0.05 : 0.9,
+      emissive: kind === "shard" ? 0x20243a : 0x5a3a14, emissiveIntensity: 0.3,
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, cap);
     this.mesh.setColorAt(0, new THREE.Color(1, 1, 1));

@@ -5,11 +5,16 @@ import type { World } from "../world/world";
 import { Bits } from "./bits";
 import { DECAL, Decals, type DecalKind } from "./decals";
 import { shared } from "./materials";
+import { Spikes } from "./spikes";
+import { surfaces } from "./surface";
 
 const MAX = 3600;
 const BEAMS = 260;
 /** Particle looks understood by the shader. */
-export const SHAPE = { glow: 0, puff: 1, glint: 2, shard: 3 } as const;
+export const SHAPE = { glow: 0, puff: 1, glint: 2, shard: 3, fire: 4, wisp: 5 } as const;
+/** Smoke is painted by the light of the island, so it only needs to be darker or paler. */
+const SOOT = 0x7d7680;
+const DUST = 0xa79f98;
 
 export interface ParticleOpts {
   n: number;
@@ -47,7 +52,8 @@ export class Fx {
   private readonly vel = new Float32Array(MAX * 3);
   private readonly col = new Float32Array(MAX * 4);
   private readonly dat = new Float32Array(MAX * 4);
-  private readonly ext = new Float32Array(MAX * 2);
+  /** Look, share of life left, height of the ground below. */
+  private readonly ext = new Float32Array(MAX * 3);
   private readonly life = new Float32Array(MAX);
   private readonly max = new Float32Array(MAX);
   private readonly grav = new Float32Array(MAX);
@@ -77,6 +83,7 @@ export class Fx {
   readonly decals = new Decals();
   readonly shards = new Bits("shard", 170);
   readonly casings = new Bits("casing", 46);
+  readonly spikes = new Spikes();
   readonly ripples: Ripple[] = [];
   world: World | null = null;
   density = 1;
@@ -92,15 +99,15 @@ export class Fx {
     this.geo.setAttribute("iVel", dyn(this.vel, 3));
     this.geo.setAttribute("iCol", dyn(this.col, 4));
     this.geo.setAttribute("iDat", dyn(this.dat, 4));
-    this.geo.setAttribute("iExt", dyn(this.ext, 2));
+    this.geo.setAttribute("iExt", dyn(this.ext, 3));
     this.geo.instanceCount = MAX;
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `
-        attribute vec3 iPos, iVel; attribute vec4 iCol, iDat; attribute vec2 iExt; varying vec2 vU; varying vec4 vC; varying float vAdd; varying vec3 vE;
+        attribute vec3 iPos, iVel; attribute vec4 iCol, iDat; attribute vec3 iExt; varying vec2 vU; varying vec4 vC; varying float vAdd; varying vec3 vE; varying float vTail; varying float vLift; varying vec2 vSun; uniform vec3 uSun;
         void main(){
-          vU = uv * 2.0 - 1.0; vC = iCol; vAdd = iDat.y; vE = vec3(iExt, iDat.w);
+          vU = uv * 2.0 - 1.0; vC = iCol; vAdd = iDat.y; vE = vec3(iExt.xy, iDat.w); vTail = iDat.z;
           float s = iDat.x;
           if (s <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
@@ -112,48 +119,82 @@ export class Fx {
                                 : vec2(position.x * cos(a) - position.y * sin(a), position.x * sin(a) + position.y * cos(a)) * s;
           // Big puffs thin out when they would cover the whole view.
           vC.a *= s > 0.5 ? mix(0.08, 1.0, smoothstep(s * 0.6, s * 2.6, -mv.z)) : 1.0;
+          // How far above the ground this corner is: puffs melt into the ground instead of being cut by it.
+          vLift = (iPos.y + dot(vec3(q, 0.0), viewMatrix[1].xyz) - iExt.z) / max(s * 0.45, 0.05);
+          vSun = (viewMatrix * vec4(uSun, 0.0)).xy;
           mv.xy += q;
           gl_Position = projectionMatrix * mv;
         }`,
+      uniforms: { uMist: surfaces.uMist, uKey: shared.uKey, uFill: shared.uFill, uSun: shared.uSunDir },
       fragmentShader: `
-        varying vec2 vU; varying vec4 vC; varying float vAdd; varying vec3 vE;
-        float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + 1.0), f.x), f.y); }
+        varying vec2 vU; varying vec4 vC; varying float vAdd; varying vec3 vE; varying float vTail; varying float vLift; varying vec2 vSun;
+        uniform sampler2D uMist; uniform vec3 uKey, uFill;
         void main(){
           float r = length(vU);
           float age = 1.0 - vE.y;
+          if (vE.x > 3.5) {
+            // Fire: hard tongues eaten from the outside in, white heart, own colour, dark red rim; a wisp is the same without the heart.
+            vec2 q = vU * 0.3 + vec2(vE.z * 0.37, vE.z * 0.61);
+            vec4 m = texture2D(uMist, q + vec2(age * 0.12, -age * 0.25)), k = texture2D(uMist, q * 2.3 - age * 0.2);
+            float n = m.x * 0.5 + m.z * 0.3 + k.y * 0.35;
+            float body = 1.0 - r * r;
+            float heat = body * 0.95 + (n - 0.52) * 1.5 - age * 0.95;
+            float a = smoothstep(0.0, 0.1, heat) * smoothstep(1.0, 0.8, r) * smoothstep(-0.1, 0.6, vLift);
+            if (a < 0.01) discard;
+            if (vE.x > 4.5) { float e = smoothstep(0.0, 0.1, heat) * (1.0 - smoothstep(0.12, 0.5, heat) * 0.75); gl_FragColor = vec4(vC.rgb * a * e * 1.5 * vC.a, a * e * 0.25 * vC.a); return; }
+            vec3 rim = vC.rgb * vec3(0.55, 0.16, 0.14) + vC.brg * 0.05;
+            vec3 c = mix(rim, vC.rgb * 1.25, smoothstep(0.06, 0.3, heat));
+            c = mix(c, mix(vC.rgb, vec3(1.0, 0.93, 0.75), 0.7) * 2.1, smoothstep(0.34, 0.72, heat));
+            gl_FragColor = vec4(c * a, a * mix(0.92, 0.55, smoothstep(0.2, 0.7, heat)));
+            return;
+          }
           if (vE.x > 0.5 && vE.x < 1.5) {
-            // Rolling puff: noise eats the edge away as it ages, fire cools from white to its own colour.
-            vec2 q = vU * 1.7 + vE.z * 9.0;
-            float n = n2(q + age * 0.9) * 0.65 + n2(q * 2.3 - age * 1.4) * 0.35;
-            float body = smoothstep(1.0, 0.15, r);
-            float a = smoothstep(age * 0.85, age * 0.85 + 0.32, n * 0.75 + body * 0.55) * smoothstep(1.0, 0.7, r) * vC.a;
+            // Smoke is a round thing in the light of the star, with folds; it tears apart when it is old.
+            vec2 q = vU * 0.32 + vE.z * vec2(0.31, 0.47);
+            vec2 flow = vec2(age * 0.07, -age * 0.12);
+            float n = texture2D(uMist, q + flow).z * 0.6 + texture2D(uMist, q * 2.1 - flow).x * 0.5;
+            float nx = texture2D(uMist, q + flow + vec2(0.02, 0.0)).z, ny = texture2D(uMist, q + flow + vec2(0.0, 0.02)).z, n0 = texture2D(uMist, q + flow).z;
+            float body = 1.0 - r * r;
+            float a = smoothstep(age * 0.75, age * 0.75 + 0.3, n * 0.8 + body * 0.5 - 0.12) * smoothstep(1.0, 0.72, r) * smoothstep(-0.05, 0.9, vLift) * vC.a;
+            vec3 nn = normalize(vec3(vU * 0.9 - vec2(nx - n0, ny - n0) * 5.0, sqrt(max(0.05, body))));
+            float sun = smoothstep(-0.35, 0.9, dot(nn, normalize(vec3(vSun, 0.45))));
+            vec3 lit = vC.rgb * (uFill * (0.45 + 0.35 * nn.y) + uKey * sun * 0.95) * (0.65 + 0.5 * n);
             float hot = clamp((1.0 - age * 2.4) * body * 1.3, 0.0, 1.0);
-            vec3 lit = vC.rgb * (0.55 + 0.7 * n + 0.25 * vU.y);
             vec3 c = mix(lit, mix(vC.rgb * 1.5, vec3(1.0, 0.95, 0.82), hot), vAdd);
-            gl_FragColor = vec4(c * a * mix(0.85, 1.5, vAdd), a * mix(0.85, 0.12, vAdd));
+            gl_FragColor = vec4(c * a * mix(0.9, 1.4, vAdd), a * mix(0.9, 0.15, vAdd));
             return;
           }
           if (vE.x > 1.5 && vE.x < 2.5) {
-            float g = max(0.0, 1.0 - abs(vU.x) * 9.0 - abs(vU.y)) + max(0.0, 1.0 - abs(vU.y) * 9.0 - abs(vU.x));
-            float a = (g + pow(max(1.0 - r, 0.0), 5.0)) * vC.a;
-            gl_FragColor = vec4((vC.rgb + 0.5 * g) * a * 2.2, 0.0);
+            vec2 p = abs(vU);
+            float g = smoothstep(0.075, 0.0, p.x * (1.0 + p.y * 2.0) - 0.05 * (1.0 - p.y)) * (1.0 - p.y) + smoothstep(0.075, 0.0, p.y * (1.0 + p.x * 2.0) - 0.05 * (1.0 - p.x)) * (1.0 - p.x);
+            vec2 d = abs(vec2(vU.x + vU.y, vU.x - vU.y)) * 0.707;
+            float g2 = smoothstep(0.05, 0.0, min(d.x, d.y)) * max(0.0, 1.0 - r * 2.1);
+            float a = (g + g2 + smoothstep(0.24, 0.1, r) + pow(max(1.0 - r, 0.0), 4.0) * 0.5) * vC.a;
+            gl_FragColor = vec4((vC.rgb + 0.45 * min(g, 1.0)) * a * 2.0, 0.0);
             return;
           }
           if (vE.x > 2.5) {
             float a = step(abs(vU.x) * 1.5 + abs(vU.y), 0.9) * vC.a;
             float facet = vU.x > 0.0 ? 1.25 : 0.7;
-            gl_FragColor = vec4(vC.rgb * facet * a, a * (1.0 - vAdd * 0.8));
+            vec3 c = mix(vC.rgb * facet * (uFill * 0.6 + uKey * 0.8), vC.rgb * facet * 1.4, vAdd);
+            gl_FragColor = vec4(c * a, a * (1.0 - vAdd * 0.8));
             return;
           }
-          float core = pow(max(1.0 - r, 0.0), 1.6);
-          float soft = smoothstep(1.0, 0.25, r);
-          float a = mix(soft * 0.8, core, vAdd) * vC.a;
-          vec3 c = vC.rgb + vAdd * pow(core, 3.0) * 0.6;
-          gl_FragColor = vec4(c * a * mix(1.0, 2.0, vAdd), a * (1.0 - vAdd));
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
+          if (vTail > 0.0) {
+            // A spark: a bright head and a tail that narrows behind it.
+            float along = vU.y * 0.5 + 0.5;
+            float w = abs(vU.x) / max(0.08, sqrt(along) * smoothstep(1.0, 0.9, along) * 0.8);
+            float a = smoothstep(1.0, 0.35, w) * along * along * vC.a;
+            float heart = smoothstep(0.55, 0.0, w) * smoothstep(0.35, 0.9, along);
+            gl_FragColor = vec4((vC.rgb * 1.6 + heart * 1.3) * a, a * (1.0 - vAdd));
+            return;
+          }
+          // An ember: a small hard heart in a thin halo.
+          float core = smoothstep(0.42, 0.22, r);
+          float halo = pow(max(1.0 - r, 0.0), 2.4);
+          float a = mix(smoothstep(1.0, 0.25, r) * 0.8, core + halo * 0.55, vAdd) * vC.a;
+          vec3 c = vC.rgb + vAdd * core * 0.55;
+          gl_FragColor = vec4(c * a * mix(1.0, 1.7, vAdd), a * (1.0 - vAdd));
         }`,
     });
     const mesh = new THREE.Mesh(this.geo, this.mat);
@@ -181,8 +222,9 @@ export class Fx {
           m += side * position.x * w;
           gl_Position = projectionMatrix * vec4(m, 1.0); }`,
       fragmentShader: `varying vec2 vU; varying vec3 vC;
-        void main(){ float x = abs(vU.x - 0.5) * 2.0; float a = pow(1.0 - x, 2.0); float core = pow(1.0 - x, 7.0);
-          gl_FragColor = vec4((vC * a + core * 0.8) * 1.7, a);
+        void main(){ float x = abs(vU.x - 0.5) * 2.0; float ends = smoothstep(0.0, 0.04, vU.y) * smoothstep(1.0, 0.96, vU.y);
+          float a = pow(1.0 - x, 3.0) * 0.7; float core = smoothstep(0.34, 0.14, x);
+          gl_FragColor = vec4((vC * (a + core * 0.9) + core * 0.7) * 1.8 * (0.6 + 0.4 * ends), a);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -190,7 +232,7 @@ export class Fx {
     const beams = new THREE.Mesh(this.bGeo, this.bMat);
     beams.frustumCulled = false;
     beams.renderOrder = 21;
-    this.group.add(mesh, beams, this.decals.mesh, this.shards.mesh, this.casings.mesh);
+    this.group.add(mesh, beams, this.decals.mesh, this.shards.mesh, this.casings.mesh, this.spikes.mesh);
 
     for (let i = 0; i < 7; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 24, 1.6);
@@ -204,6 +246,7 @@ export class Fx {
     const n = Math.max(1, Math.round(o.n * this.density));
     this.c.set(o.color);
     this.c2.set(o.color2 ?? o.color);
+    const ground = this.world && (o.shape ?? 0) !== SHAPE.shard ? this.world.height(p.x, p.z) : -999;
     for (let i = 0; i < n; i++) {
       const k = this.head;
       this.head = (this.head + 1) % MAX;
@@ -232,8 +275,9 @@ export class Fx {
       this.dat[k * 4 + 1] = o.add ?? 1;
       this.dat[k * 4 + 2] = o.streak ?? 0;
       this.dat[k * 4 + 3] = Math.random() * TAU;
-      this.ext[k * 2] = o.shape ?? 0;
-      this.ext[k * 2 + 1] = 1;
+      this.ext[k * 3] = o.shape ?? 0;
+      this.ext[k * 3 + 1] = 1;
+      this.ext[k * 3 + 2] = ground;
     }
   }
 
@@ -261,6 +305,13 @@ export class Fx {
         z: a.z + (b.z - a.z) * t + (Math.random() - 0.5) * 2 * j,
       };
       this.beam(prev, q, color, width * (1.1 - t * 0.4), life);
+      // Now and then a thin branch breaks off and dies in the air.
+      if (i < n && l > 2 && Math.random() < 0.34) {
+        const w = Math.min(2.4, l * 0.22);
+        const mid = { x: q.x + (Math.random() - 0.5) * w * 2, y: q.y + (Math.random() - 0.5) * w * 1.6, z: q.z + (Math.random() - 0.5) * w * 2 };
+        this.beam(q, mid, color, width * 0.5, life * 0.7);
+        this.beam(mid, { x: mid.x + (mid.x - q.x) * 0.8 + (Math.random() - 0.5) * w, y: mid.y + (Math.random() - 0.5) * w, z: mid.z + (mid.z - q.z) * 0.8 + (Math.random() - 0.5) * w }, color, width * 0.28, life * 0.55);
+      }
       prev = q;
     }
   }
@@ -274,16 +325,24 @@ export class Fx {
     s.dur = dur;
   }
 
-  shell(p: V3, r0: number, r1: number, dur: number, color: number, hold = false) {
+  /** A bubble: a front that runs out and is gone, a shield that is held, or a hole that swallows light. */
+  shell(p: V3, r0: number, r1: number, dur: number, color: number, hold = false, hole = false) {
     const m = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      uniforms: { uC: { value: new THREE.Color(color) }, uA: { value: 1 }, uTime: shared.uTime },
+      transparent: true, depthWrite: false, side: hole ? THREE.FrontSide : THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { uC: { value: new THREE.Color(color) }, uA: { value: 1 }, uTime: shared.uTime, uMist: surfaces.uMist },
       vertexShader: `varying float vF; varying float vN; varying vec3 vP; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position,1.0);
         vN = mix(0.35, 1.0, smoothstep(0.7, 1.5, length(modelViewMatrix[3].xyz) / length(modelMatrix[0].xyz)));
         vF = 1.0 - abs(dot(normalize(normalMatrix * normal), normalize(mv.xyz))); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `varying float vF; varying float vN; varying vec3 vP; uniform vec3 uC; uniform float uA, uTime;
-        void main(){ float hex = 0.6 + 0.4 * sin(vP.y * 26.0 - uTime * 3.0) * sin(vP.x * 18.0 + vP.z * 18.0);
-          float a = (pow(vF, 2.4) * 1.3 + 0.05 * hex) * uA * vN; gl_FragColor = vec4(uC * a * 1.5, a); }`,
+      fragmentShader: `varying float vF; varying float vN; varying vec3 vP; uniform vec3 uC; uniform float uA, uTime; uniform sampler2D uMist;
+        float hexes(vec2 p){ p.x *= 1.1547; p.y += mod(floor(p.x), 2.0) * 0.5; p = abs(mod(p, 1.0) - 0.5); return abs(max(p.x * 1.5 + p.y, p.y * 2.0) - 1.0); }
+        void main(){ vec3 a = abs(vP); vec2 q = a.y > max(a.x, a.z) ? vP.xz : a.x > a.z ? vP.zy : vP.xy;
+          ${hole ? `float d = 1.0 - vF; float ring = smoothstep(0.42, 0.06, d); float sw = texture2D(uMist, q * 0.5 + uTime * 0.2).z;
+          gl_FragColor = vec4(uC * ring * (0.8 + 1.4 * sw) * 1.8 * uA, smoothstep(0.02, 0.3, d) * uA * 0.96 + ring * uA * 0.3);`
+            : hold ? `float line = smoothstep(0.1, 0.0, hexes(q * 5.0)); float wave = smoothstep(0.75, 1.0, sin(vP.y * 5.0 - uTime * 2.6));
+          float v = (pow(vF, 3.0) * 1.1 + smoothstep(0.9, 1.0, vF) + line * (0.05 + 0.3 * wave + 0.3 * vF * vF) + 0.02) * uA * vN; gl_FragColor = vec4(uC * v * 1.5, v * 0.15);`
+              : `float n = texture2D(uMist, q * 0.42 + 0.3).z; float torn = smoothstep(1.0 - uA, 1.15 - uA, n * 0.75 + 0.25);
+          float v = (pow(vF, 5.0) * 0.9 + smoothstep(0.86, 0.98, vF) * 0.9) * torn * uA * vN; gl_FragColor = vec4((uC + 0.25 * v) * v * 1.5, 0.0);`} }`,
     });
     const mesh = new THREE.Mesh(this.shellGeo, m);
     mesh.position.set(p.x, p.y, p.z);
@@ -304,9 +363,9 @@ export class Fx {
   private danger(g: THREE.BufferGeometry, uniforms: Record<string, THREE.IUniform>, body: string, time: number, last: number) {
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-      side: THREE.DoubleSide, uniforms: { ...uniforms, uTime: shared.uTime, uK: { value: 0 }, uR: { value: 0 } },
+      side: THREE.DoubleSide, uniforms: { ...uniforms, uTime: shared.uTime, uK: { value: 0 }, uR: { value: 0 }, uMist: surfaces.uMist },
       vertexShader: "varying vec3 vW; varying vec2 vU; void main(){ vW = position; vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: `varying vec3 vW; varying vec2 vU; uniform vec3 uC, uP; uniform float uK, uR, uTime; ${body}`,
+      fragmentShader: `varying vec3 vW; varying vec2 vU; uniform vec3 uC, uP; uniform float uK, uR, uTime; uniform sampler2D uMist; ${body}`,
     });
     const mesh = new THREE.Mesh(g, m);
     mesh.renderOrder = 5;
@@ -319,9 +378,14 @@ export class Fx {
   telegraph(p: V3, r: number, delay: number, color: number) {
     const g = this.drape(new THREE.RingGeometry(0.01, r, 32, 6).rotateX(-Math.PI / 2).translate(p.x, 0, p.z), p.y);
     this.danger(g, { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(p.x, r, p.z) } }, `
-      void main(){ float r = length(vW.xz - uP.xz) / uP.y;
-        float edge = smoothstep(0.88, 0.97, r); float fill = smoothstep(uK, uK - 0.06, r) * 0.42; float line = smoothstep(0.05, 0.0, abs(r - uK));
-        float a = edge + fill + line * 0.8 + 0.1; gl_FragColor = vec4(uC * a * 1.2, a); }`, delay, 0);
+      void main(){ vec2 q = vW.xz - uP.xz; float r = length(q) / uP.y; float px = max(fwidth(r), 0.004);
+        // A hard double border says where, a wall of colour that closes in says when.
+        float edge = smoothstep(px, 0.0, abs(r - 0.965) - 0.022) + smoothstep(px, 0.0, abs(r - 0.9) - 0.006) * 0.7;
+        float a = atan(q.y, q.x); float ticks = step(0.5, fract(a * 3.8197 + uTime * 0.35)) * smoothstep(px, 0.0, abs(r - 0.845) - 0.018) * 0.8;
+        float fill = smoothstep(uK + px, uK, r); float front = smoothstep(0.09, 0.0, uK - r) * fill;
+        float n = texture2D(uMist, vW.xz * 0.12 + uTime * 0.03).z;
+        float blink = uK > 0.75 ? 0.75 + 0.25 * sin(uTime * 34.0) : 1.0;
+        float v = (edge + ticks + fill * (0.13 + 0.2 * n * r) + front * 0.75 + 0.05) * step(r, 1.0) * blink; gl_FragColor = vec4(uC * v * 1.35 + front * 0.12, v); }`, delay, 0);
   }
 
   /** Danger strip: it brightens while it charges, then its front runs from `a` to `b`. */
@@ -330,8 +394,8 @@ export class Fx {
     const yaw = Math.atan2(b.x - a.x, b.z - a.z);
     const g = new THREE.PlaneGeometry(w * 2, len, 2, Math.max(2, Math.ceil(len / 1.6))).rotateX(Math.PI / 2).rotateY(yaw).translate((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
     this.danger(this.drape(g, (a.y + b.y) / 2), { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(len, w, run) } }, `
-      void main(){ float x = abs(vU.x - 0.5) * 2.0; float edge = smoothstep(0.8, 0.95, x);
-        float ch = smoothstep(0.12, 0.0, abs(fract(vU.y * uP.x * 0.28 - uTime * 2.2 + x * 0.35) - 0.5)) * 0.4;
+      void main(){ float x = abs(vU.x - 0.5) * 2.0; float edge = smoothstep(0.86, 0.9, x);
+        float ch = smoothstep(0.16, 0.12, abs(fract(vU.y * uP.x * 0.28 - uTime * 2.2 + x * 0.35) - 0.5)) * 0.42;
         float fill = smoothstep(uK, uK - 0.3, x) * 0.32;
         float gone = uP.z > 0.0 ? smoothstep(uR - 0.02, uR, vU.y) : 1.0 - uR;
         float front = uP.z > 0.0 ? smoothstep(0.07, 0.0, abs(vU.y - uR)) * step(0.001, uR) * 2.0 : 0.0;
@@ -342,21 +406,26 @@ export class Fx {
   pool(p: V3, r: number, dur: number, color: number) {
     const g = this.drape(new THREE.RingGeometry(0.01, r, 26, 4).rotateX(-Math.PI / 2).translate(p.x, 0, p.z), p.y);
     this.danger(g, { uC: { value: new THREE.Color(color) }, uP: { value: new THREE.Vector3(p.x, r, p.z) } }, `
-      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
-      void main(){ float r = length(vW.xz - uP.xz) / uP.y; float v = n(vW.xz * 1.6 + uTime * vec2(0.7, -0.5)) * n(vW.xz * 3.1 - uTime * vec2(0.4, 0.9)) * 2.2;
-        float a = smoothstep(1.0, 0.55, r + v * 0.25) * (0.25 + v) + smoothstep(0.86, 0.93, r) * smoothstep(1.0, 0.95, r) * 0.5;
-        a *= smoothstep(0.0, 0.08, uK) * smoothstep(1.0, 0.82, uK); gl_FragColor = vec4(mix(uC, vec3(1.0, 0.9, 0.7), v * 0.3) * a * 1.3, a); }`, dur, 0);
+      void main(){ float r = length(vW.xz - uP.xz) / uP.y;
+        float m = texture2D(uMist, vW.xz * 0.17 + uTime * vec2(0.05, -0.035)).x, k = texture2D(uMist, vW.xz * 0.36 - uTime * vec2(0.03, 0.07)).y, cr = texture2D(uMist, vW.xz * 0.22).w;
+        float live = smoothstep(0.0, 0.08, uK) * smoothstep(1.0, 0.8, uK);
+        float heat = (1.0 - r * r) * 0.75 + (m + k - 1.0) * 1.5 - (1.0 - live) * 0.9;
+        float body = smoothstep(0.0, 0.12, heat), hot = smoothstep(0.35, 0.85, heat);
+        vec3 c = mix(uC * vec3(0.6, 0.3, 0.3), uC * 1.3, smoothstep(0.05, 0.4, heat)); c = mix(c, mix(uC, vec3(1.0, 0.93, 0.75), 0.7) * 1.7, max(hot, cr * body * 0.6));
+        float rim = smoothstep(0.03, 0.0, abs(r - 0.95)) * live * 0.7;
+        gl_FragColor = vec4(c * body * 0.95 + uC * rim, body); }`, dur, 0);
   }
 
   ring(p: V3, speed: number, max: number, color: number) {
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      uniforms: { uC: { value: new THREE.Color(color) }, uA: { value: 1 }, uTime: shared.uTime },
+      uniforms: { uC: { value: new THREE.Color(color) }, uA: { value: 1 }, uTime: shared.uTime, uMist: surfaces.uMist },
       vertexShader: "varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: `varying vec2 vU; uniform vec3 uC; uniform float uA, uTime;
-        void main(){ float y = vU.y; float f = 0.6 + 0.4 * sin(vU.x * 180.0 + uTime * 12.0) * sin(vU.x * 67.0 - uTime * 8.0);
-          float a = (pow(1.0 - y, 1.5) * f + smoothstep(0.12, 0.0, y) * 1.4) * uA; gl_FragColor = vec4(uC * a * 1.7, a); }`,
+      fragmentShader: `varying vec2 vU; uniform vec3 uC; uniform float uA, uTime; uniform sampler2D uMist;
+        void main(){ float y = vU.y; float n = texture2D(uMist, vec2(vU.x * 9.0, y * 0.35 - uTime * 0.5)).z;
+          // Tongues with a hard edge: the crest is what one has to jump over.
+          float heat = 1.0 - y * 1.15 + (n - 0.55) * 1.1; float body = smoothstep(0.0, 0.1, heat), hot = smoothstep(0.55, 1.0, heat);
+          float v = (body * 0.55 + hot * 0.8 + smoothstep(0.1, 0.04, y) * 0.9) * uA; gl_FragColor = vec4((uC * (0.5 + body) + hot * 0.35) * v * 1.3, v); }`,
     });
     const mesh = new THREE.Mesh(this.ringGeo, m);
     mesh.frustumCulled = false;
@@ -380,73 +449,144 @@ export class Fx {
     this.decals.add({ x: p.x, y, z: p.z }, this.world.normal(p.x, p.z), Math.min(r, 6), kind);
   }
 
+  /**
+   * Three beats: a flash of one frame that says where, a hard-edged ball of fire within the first quarter of a second
+   * that says how wide, then smoke and embers that get out of the way.
+   */
   explosion(p: V3, r: number, color: number, color2 = 0xffffff, el: Element = "none") {
     const k = r / 5;
     const ground = this.world ? this.world.height(p.x, p.z) : p.y - 9;
     const low = p.y - ground < r * 0.7;
-    this.shell(p, r * 0.25, r * 1.02, 0.34, color);
-    this.light(p, color, 90 * k + 40, 0.4);
+    this.shell(p, r * 0.45, r * 1.02, 0.26, color);
+    this.light(p, color, 110 * k + 45, 0.45);
     this.ripple(p, r * 1.5, 0.035 + 0.02 * Math.min(k, 2));
-    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: r * 1.5, life: 0.14, drag: 0, shape: SHAPE.glint });
-    this.burst(p, { n: 22 * k + 10, color: color2, color2: color, speed: 18 * k + 7, size: 0.36, life: 0.55, streak: 1, drag: 3.2, gravity: 12 });
-    this.burst(p, { n: 9 * k + 5, color, speed: 6 * k + 3, up: 1.5, size: 1.7 * k + 0.7, grow: 4, life: 0.6, drag: 4, spread: r * 0.35, shape: SHAPE.puff });
-    this.burst(p, { n: 7 * k + 4, color: 0x2a2f55, color2: 0x5a5488, speed: 4 * k + 2, up: 3.2, size: 1.6 * k + 0.6, grow: 2.8, life: 1.7, drag: 2.6, add: 0, spread: r * 0.4, shape: SHAPE.puff });
+    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: r * 1.7, life: 0.11, drag: 0, shape: SHAPE.glint });
+    // Smoke first, so the fire is drawn over it.
+    this.burst(p, { n: 6 * k + 4, color: SOOT, color2: 0xa89c9c, speed: 4 * k + 2, up: 2.6, size: 1.7 * k + 0.6, grow: 2.2, life: 1.35, drag: 2.8, add: 0, spread: r * 0.45, shape: SHAPE.puff });
+    this.burst(p, { n: 9 * k + 5, color, speed: 9 * k + 3, up: 1.2, size: 1.9 * k + 0.6, grow: 3.4, life: 0.5, drag: 5.5, spread: r * 0.3, shape: SHAPE.fire });
+    this.burst(p, { n: 2, color, color2, speed: 1, up: 0.8, size: 2.8 * k + 0.7, grow: 5, life: 0.34, drag: 4, spread: r * 0.12, shape: SHAPE.fire });
+    this.burst(p, { n: 20 * k + 9, color: color2, color2: color, speed: 21 * k + 8, size: 0.26, life: 0.5, streak: 1.3, drag: 3.4, gravity: 13 });
     // Slow embers keep the place alive after the flash is gone.
-    this.burst(p, { n: 10 * k + 4, color: color2, color2: color, speed: 5 * k + 2, up: 5, size: 0.13, life: 1.9, gravity: 5, drag: 1.1, spread: r * 0.3 });
+    this.burst(p, { n: 9 * k + 4, color: color2, color2: color, speed: 5 * k + 2, up: 5, size: 0.11, life: 1.7, gravity: 5, drag: 1.1, spread: r * 0.3 });
     if (!low) return;
     const g = { x: p.x, y: ground + 0.25, z: p.z };
-    const n = Math.round((9 * k + 6) * this.density);
+    const n = Math.round((8 * k + 6) * this.density);
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * TAU;
-      this.burst({ x: g.x + Math.cos(a) * r * 0.3, y: g.y, z: g.z + Math.sin(a) * r * 0.3 }, {
-        n: 1, color: 0x8a90ac, color2: 0x5d6488, speed: 0.8, size: 0.7 * k + 0.4, grow: 2.4, life: 0.8, drag: 3.4, add: 0, shape: SHAPE.puff,
-        dir: { x: Math.cos(a) * (9 * k + 5), y: 0.6, z: Math.sin(a) * (9 * k + 5) },
+      const a = ((i + Math.random() * 0.6) / n) * TAU;
+      this.burst({ x: g.x + Math.cos(a) * r * 0.35, y: g.y, z: g.z + Math.sin(a) * r * 0.35 }, {
+        n: 1, color: DUST, color2: SOOT, speed: 0.7, size: 0.6 * k + 0.35, grow: 2.2, life: 0.75, drag: 3.8, add: 0, shape: SHAPE.puff,
+        dir: { x: Math.cos(a) * (10 * k + 5), y: 0.5, z: Math.sin(a) * (10 * k + 5) },
       });
     }
     this.mark(p, r * 0.62, decalOf(el), r);
-    this.shards.spray(g, Math.round(4 * k + 2), 0x6f7694, 6 * k + 4, 0.14 + 0.05 * k);
+    this.mark(p, r * 1.05, DECAL.wave, r);
+    this.shards.spray(g, Math.round(5 * k + 2), SOOT, 7 * k + 4, 0.13 + 0.05 * k);
   }
 
   death(p: V3, color: number, scale: number) {
     const q = Math.sqrt(scale);
-    this.burst(p, { n: 12 * scale, color: 0xfff4e0, color2: color, speed: 10, size: 0.24, life: 0.55, streak: 1, gravity: 16, drag: 1.6 });
-    this.burst(p, { n: 6 * scale, color, speed: 4, up: 2, size: 0.8 * q, grow: 2.2, life: 0.55, drag: 3, spread: scale * 0.5, shape: SHAPE.puff });
-    this.burst(p, { n: 7 * scale, color: 0x2b1f55, color2: 0x503a80, speed: 3, up: 2.6, size: 0.9 * q, grow: 1.9, life: 1.25, drag: 2.6, add: 0, spread: scale * 0.7, shape: SHAPE.puff });
-    this.burst(p, { n: 2, color: 0xffffff, color2: color, speed: 0, size: 2.1 * q, life: 0.16, drag: 0, shape: SHAPE.glint });
+    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: 2.4 * q, life: 0.13, drag: 0, shape: SHAPE.glint });
+    this.burst(p, { n: 4 * scale, color: SOOT, color2: color, speed: 2.4, up: 2, size: 0.8 * q, grow: 1.6, life: 0.95, drag: 2.8, add: 0, spread: scale * 0.6, shape: SHAPE.puff });
+    this.burst(p, { n: 5 * scale, color, speed: 5, up: 1.6, size: 0.85 * q, grow: 1.8, life: 0.42, drag: 4, spread: scale * 0.4, shape: SHAPE.fire });
+    this.burst(p, { n: 12 * scale, color: 0xfff4e0, color2: color, speed: 11, size: 0.18, life: 0.5, streak: 1.2, gravity: 16, drag: 1.8 });
     // The light it had stolen drifts up and away.
     this.burst(p, { n: 5 * q, color: 0xffe9b0, color2: 0xffb45c, speed: 1.2, up: 2.4, size: 0.12, life: 2.2, drag: 0.5, gravity: -1.2, spread: 0.8 * q });
-    this.shards.spray(p, Math.round((5 + 3 * scale) * this.density), color, 7 + scale, 0.13 * q);
+    this.shards.spray(p, Math.round((6 + 4 * scale) * this.density), color, 7 + scale, 0.13 * q);
     this.light(p, color, 26 * scale, 0.25);
-    if (scale > 2) this.ripple(p, 4 * q, 0.03);
+    if (scale > 2) {
+      this.ripple(p, 4 * q, 0.03);
+      this.mark(p, 3 * q, DECAL.wave, 4);
+    }
   }
 
   impact(p: V3, n: V3, color: number, enemy: boolean) {
-    this.burst(p, { n: enemy ? 5 : 4, color: 0xfff0d0, color2: color, speed: 5, size: 0.17, life: 0.26, streak: 1, gravity: 12, dir: { x: n.x * 4, y: n.y * 4, z: n.z * 4 } });
-    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: enemy ? 0.7 : 0.45, life: 0.09, drag: 0, shape: SHAPE.glint });
+    this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: enemy ? 0.75 : 0.5, life: 0.08, drag: 0, shape: SHAPE.glint });
+    this.burst(p, { n: enemy ? 6 : 5, color: 0xfff0d0, color2: color, speed: 5.5, size: 0.12, life: 0.24, streak: 1.4, gravity: 12, dir: { x: n.x * 5, y: n.y * 5, z: n.z * 5 } });
     if (enemy) return;
-    this.burst(p, { n: 2, color: 0x8a90a8, speed: 1, up: 0.8, size: 0.32, grow: 1.4, life: 0.75, add: 0, shape: SHAPE.puff, dir: { x: n.x * 1.2, y: n.y * 1.2, z: n.z * 1.2 } });
-    this.burst(p, { n: 2, color: 0x9aa0b8, color2: 0x666c88, speed: 3, size: 0.09, life: 0.6, gravity: 16, drag: 0.6, add: 0, shape: SHAPE.shard, dir: { x: n.x * 3, y: n.y * 3 + 1, z: n.z * 3 } });
+    this.burst(p, { n: 2, color: DUST, speed: 0.8, up: 0.7, size: 0.28, grow: 1.3, life: 0.6, add: 0, shape: SHAPE.puff, dir: { x: n.x * 1.6, y: n.y * 1.6, z: n.z * 1.6 } });
+    this.burst(p, { n: 3, color: DUST, color2: SOOT, speed: 3, size: 0.08, life: 0.6, gravity: 16, drag: 0.6, add: 0, shape: SHAPE.shard, dir: { x: n.x * 3, y: n.y * 3 + 1, z: n.z * 3 } });
+    this.mark(p, 0.2, DECAL.hole, 0.35);
   }
 
+  /** Every element breaks things in its own way, so that it is known without its colour. */
   element(p: V3, el: Element, r: number) {
-    this.explosion(p, r, ELEMENT_COLOR[el], el === "void" ? 0xffd0ff : 0xfff2c8, el);
+    const color = ELEMENT_COLOR[el];
+    const ground = this.world ? this.world.height(p.x, p.z) : p.y - 9;
+    const low = p.y - ground < r * 0.7;
     switch (el) {
-      case "frost":
-        this.burst(p, { n: 14, color: 0xffffff, color2: 0x8fe8ff, speed: 9, up: 3, size: 0.2, life: 1, gravity: 18, drag: 1, shape: SHAPE.shard, add: 0.4 });
-        break;
-      case "shock":
-        for (let i = 0; i < 5; i++) {
-          const a = Math.random() * TAU;
-          this.lightning(p, { x: p.x + Math.cos(a) * r, y: p.y + (Math.random() - 0.3) * r * 0.6, z: p.z + Math.sin(a) * r }, 0xc69bff, 0.08, 0.2);
+      case "frost": {
+        // Ice stands up out of the ground and falls to pieces.
+        this.shell(p, r * 0.4, r, 0.3, color);
+        this.light(p, color, 70, 0.5);
+        this.ripple(p, r * 1.4, 0.03);
+        this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: r * 1.5, life: 0.12, drag: 0, shape: SHAPE.glint });
+        this.burst(p, { n: 9, color: 0xe8f8ff, color2: 0xa8dcf0, speed: r * 1.7, up: 0.6, size: r * 0.3, grow: 2, life: 0.9, drag: 3.6, add: 0, spread: r * 0.3, shape: SHAPE.puff });
+        this.burst(p, { n: 20, color: 0xffffff, color2: 0x8fe8ff, speed: r * 2.6, up: 4, size: 0.2, life: 0.9, gravity: 18, drag: 1, shape: SHAPE.shard, add: 0.5 });
+        this.burst(p, { n: 8, color: 0xffffff, color2: 0xbfeaff, speed: 2.5, up: 1, size: 0.3, life: 1.1, drag: 1.4, spread: r, shape: SHAPE.glint });
+        if (low) {
+          this.spikes.crown({ x: p.x, y: ground, z: p.z }, r, Math.round(7 + r * 1.6), this.world);
+          this.mark(p, r * 0.95, DECAL.frost, r);
         }
-        break;
-      case "light":
-        this.burst(p, { n: 8, color: 0xffffff, color2: 0xffe9a0, speed: 5, up: 2, size: 0.5, life: 0.7, drag: 2, shape: SHAPE.glint });
-        break;
+        return;
+      }
+      case "void": {
+        // Everything falls in, stops for a moment, and is thrown out as a thin ring.
+        this.shell(p, r * 0.5, r * 0.18, 0.42, color, false, true);
+        this.light(p, color, 80, 0.5);
+        this.ripple(p, r * 1.7, -0.06, 0.4);
+        for (let i = 0; i < Math.round(26 * this.density); i++) {
+          const a = Math.random() * TAU;
+          const y = (Math.random() - 0.35) * r;
+          const s = r * (0.75 + Math.random() * 0.5);
+          this.burst({ x: p.x + Math.cos(a) * s, y: p.y + y, z: p.z + Math.sin(a) * s }, {
+            n: 1, color: 0xffd0ff, color2: color, speed: 0, size: 0.24, life: 0.42, streak: 1.6, drag: 0.4,
+            dir: { x: -Math.cos(a) * s * 2.6 - Math.sin(a) * r * 1.4, y: -y * 2.6, z: -Math.sin(a) * s * 2.6 + Math.cos(a) * r * 1.4 },
+          });
+        }
+        this.burst(p, { n: 9, color, color2: 0x7a30c0, speed: r * 1.5, size: r * 0.36, grow: 2.4, life: 0.6, drag: 3.5, shape: SHAPE.wisp });
+        this.burst(p, { n: 5, color: 0x40305a, color2: SOOT, speed: r * 0.8, up: 0.8, size: r * 0.34, grow: 1.6, life: 1, drag: 2.6, add: 0, shape: SHAPE.puff });
+        this.mark(p, r * 0.8, DECAL.void, r);
+        this.mark(p, r * 1.05, DECAL.wave, r);
+        return;
+      }
+      case "shock": {
+        this.light(p, color, 130, 0.22);
+        this.ripple(p, r * 1.4, 0.03);
+        this.burst(p, { n: 2, color: 0xffffff, color2: color, speed: 0, size: r * 1.3, life: 0.1, drag: 0, shape: SHAPE.glint });
+        const arms = 7;
+        for (let i = 0; i < arms; i++) {
+          const a = ((i + Math.random() * 0.7) / arms) * TAU;
+          const s = r * (0.75 + Math.random() * 0.35);
+          const x = p.x + Math.cos(a) * s;
+          const z = p.z + Math.sin(a) * s;
+          this.lightning(p, { x, y: low && i % 3 ? (this.world?.height(x, z) ?? p.y) + 0.1 : p.y + (Math.random() - 0.2) * r * 0.8, z }, 0xb48bff, 0.12, 0.13 + Math.random() * 0.12);
+        }
+        this.burst(p, { n: 18, color: 0xffffff, color2: color, speed: r * 4, size: 0.16, life: 0.32, streak: 1.6, drag: 3, gravity: 10 });
+        this.burst(p, { n: 5, color: SOOT, color2: 0x8a80a0, speed: 1.6, up: 1.4, size: r * 0.28, grow: 1.4, life: 0.8, drag: 2.6, add: 0, spread: r * 0.5, shape: SHAPE.puff });
+        this.mark(p, r * 0.95, DECAL.shock, r);
+        return;
+      }
+      case "light": {
+        this.shell(p, r * 0.4, r, 0.28, color);
+        this.light(p, color, 130, 0.5);
+        this.ripple(p, r * 1.4, 0.03);
+        this.burst(p, { n: 2, color: 0xffffff, color2: color, speed: 0, size: r * 1.8, life: 0.16, drag: 0, shape: SHAPE.glint });
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * TAU + Math.random() * 0.3;
+          const s = r * (0.45 + Math.random() * 0.45);
+          const x = p.x + Math.cos(a) * s;
+          const z = p.z + Math.sin(a) * s;
+          this.beam({ x, y: p.y - 0.8, z }, { x: x + Math.cos(a) * 0.3, y: p.y + r * (0.7 + Math.random() * 0.9), z: z + Math.sin(a) * 0.3 }, 0xffe6a0, 0.16, 0.28 + Math.random() * 0.2);
+        }
+        this.burst(p, { n: 12, color: 0xffffff, color2: 0xffe08a, speed: r * 1.2, up: 2.5, size: 0.34, life: 0.8, drag: 2, spread: r * 0.6, shape: SHAPE.glint });
+        this.burst(p, { n: 14, color: 0xfff6d8, color2: color, speed: r * 3, size: 0.18, life: 0.4, streak: 1.2, drag: 3 });
+        this.mark(p, r * 0.9, DECAL.star, r);
+        return;
+      }
       case "fire":
-      case "void":
       case "none":
-        break;
+        this.explosion(p, r, color, 0xfff2c8, el);
+        return;
       default:
         assertNever(el);
     }
@@ -458,7 +598,7 @@ export class Fx {
     for (let i = 0; i < 3; i++) {
       const w = 0.13 * s;
       this.burst(p, {
-        n: 1, color: 0xffe6a0, color2: 0xff6a1e, speed: w, size: 0.22, grow: 5.2, life: 0.46, drag: 0.9, shape: SHAPE.puff,
+        n: 1, color: 0xffa838, color2: 0xff6a1e, speed: w, size: 0.24, grow: 4.4, life: 0.46, drag: 0.9, shape: SHAPE.fire,
         dir: { x: d.x * s * (0.8 + Math.random() * 0.4) + v.x, y: d.y * s + v.y * 0.5 + 0.6, z: d.z * s * (0.8 + Math.random() * 0.4) + v.z },
       });
     }
@@ -470,7 +610,7 @@ export class Fx {
   slam(p: V3, r: number, color: number) {
     this.explosion({ x: p.x, y: p.y + 0.4, z: p.z }, r, color, 0xfff2c8, "fire");
     this.ring(p, r * 3.2, r * 1.1, color);
-    this.shards.spray({ ...p, y: p.y + 0.3 }, Math.round(12 * this.density), 0x7d84a4, 11, 0.24);
+    this.shards.spray({ ...p, y: p.y + 0.3 }, Math.round(12 * this.density), DUST, 11, 0.2);
   }
 
   /** One falling star: a column of light, a glint and a chart drawn on the ground. */
@@ -503,7 +643,7 @@ export class Fx {
       this.pos[i] += this.vel[i] * dt;
       this.pos[i + 1] += this.vel[i + 1] * dt;
       this.pos[i + 2] += this.vel[i + 2] * dt;
-      this.ext[k * 2 + 1] = f;
+      this.ext[k * 3 + 1] = f;
       this.size[k] += this.grow[k] * dt;
       this.col[k * 4 + 3] = Math.min(1, f * 1.8);
       this.dat[k * 4] = this.size[k] * (this.grow[k] > 0 ? 1 : 0.35 + 0.65 * f);
@@ -516,6 +656,7 @@ export class Fx {
     }
     for (const n of ["iA", "iB", "iC"]) this.bGeo.getAttribute(n).needsUpdate = true;
     this.decals.update(dt);
+    this.spikes.update(dt);
     if (this.world) {
       this.shards.update(dt, this.world);
       this.casings.update(dt, this.world);
@@ -575,6 +716,7 @@ export class Fx {
     this.decals.clear();
     this.shards.clear();
     this.casings.clear();
+    this.spikes.clear();
   }
 
   dispose(scene: THREE.Scene) {
@@ -589,6 +731,7 @@ export class Fx {
     this.decals.dispose();
     this.shards.dispose();
     this.casings.dispose();
+    this.spikes.dispose();
   }
 }
 

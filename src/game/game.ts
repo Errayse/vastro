@@ -33,6 +33,7 @@ import { drawChart, type ChartImage } from "./render/chart";
 import { Environment, QUALITY } from "./render/env";
 import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
+import { Phials } from "./render/props";
 import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
 import { View } from "./render/view";
 import { ViewModel } from "./render/viewmodel";
@@ -68,6 +69,8 @@ const CLOSE = 7;
 /** Sparks in a stash, and for a hall that was shut. */
 const STASH = 8;
 const HALL = 25;
+/** Under the ground water drips and the rock breathes. */
+const DEEP_CALLS = ["isle_drip", "isle_drip", "waste_sigh"] as const;
 /** Share of the health the fire of an underground camp gives back in a second. */
 const WARMTH = 0.09;
 /** Upgrades that hand something out at the start of a run. */
@@ -191,8 +194,8 @@ export class Game {
   private orbitT = 0;
   private orbs: V3[] = [];
   private drops = new Map<number, { p: V3; mesh: THREE.Mesh; asked: number }>();
-  private readonly dropGeo = new THREE.IcosahedronGeometry(0.28, 1);
-  private readonly dropMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x7dffc8).multiplyScalar(1.6) });
+  private hush = 6;
+  private readonly phials = new Phials();
   private rope: V3 | null = null;
   private mateRopes = new Map<number, { p: V3; t: number }>();
   private mateHook = new Map<number, V3>();
@@ -381,6 +384,7 @@ export class Game {
     this.domes = [];
     this.wells = [];
     this.env = new Environment(w, this.view.scene, QUALITY[this.profile.settings.quality]);
+    this.view.setAir(w.biome, !w.roof);
     this.chart = null;
     this.showMap(false);
     this.found.clear();
@@ -797,7 +801,7 @@ export class Game {
   }
 
   private showDrop(id: number, p: V3) {
-    const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
+    const mesh = this.phials.make();
     mesh.position.set(p.x, p.y, p.z);
     this.view.scene.add(mesh);
     this.drops.set(id, { p, mesh, asked: -Infinity });
@@ -1316,7 +1320,7 @@ export class Game {
         audio.play("skill_runner", { at: f.p, vol: 0.7 });
         break;
       case "stoker":
-        fx.burst(f.p, { n: 14, color: 0xcfd6ea, color2: 0x8a90ac, speed: 5, size: 0.9, grow: 3, life: 0.9, drag: 3, add: 0, shape: SHAPE.puff });
+        fx.burst(f.p, { n: 14, color: 0xcfc6bb, color2: 0xa79f98, speed: 5, size: 0.9, grow: 3, life: 0.9, drag: 3, add: 0, shape: SHAPE.puff });
         audio.play("skill_tank", { at: f.p, vol: 0.7 });
         break;
       case "stargazer":
@@ -1733,6 +1737,7 @@ export class Game {
     this.env.sky.ignite = clamp01((this.stage + lit / 3.4 + (this.hud.phase === "depart" ? 0.4 : 0)) / 3);
     this.env.update(cam.position, new THREE.Vector3(body.p.x, body.p.y, body.p.z), real);
     audio.listener(cam.position, body.yaw);
+    this.listen(real);
     let near = 0;
     for (const v of this.enemies.views.values()) if (Math.hypot(v.x - body.p.x, v.z - body.p.z) < 34) near += ENEMIES[v.type].cost;
     // Under the ground the drums fall silent only by the fire.
@@ -1824,7 +1829,7 @@ export class Game {
             const n = Math.round(clamp(e.speed * 0.5, 5, 14));
             for (let i = 0; i < n; i++) {
               const a = (i / n) * Math.PI * 2;
-              fx.burst({ ...body.p, y: body.p.y + 0.12 }, { n: 1, color: 0x8a90ac, speed: 0.4, size: 0.35, grow: 1.5, life: 0.6, drag: 4, add: 0, shape: SHAPE.puff, dir: { x: Math.cos(a) * e.speed * 0.3, y: 0.3, z: Math.sin(a) * e.speed * 0.3 } });
+              fx.burst({ ...body.p, y: body.p.y + 0.12 }, { n: 1, color: 0xa79f98, speed: 0.4, size: 0.35, grow: 1.5, life: 0.6, drag: 4, add: 0, shape: SHAPE.puff, dir: { x: Math.cos(a) * e.speed * 0.3, y: 0.3, z: Math.sin(a) * e.speed * 0.3 } });
             }
           }
           if (e.speed > 24) {
@@ -1918,7 +1923,7 @@ export class Game {
       const r = ENEMIES[v.type].r;
       const at = { x: c.x + (Math.random() - 0.5) * r * 1.8, y: c.y + (Math.random() - 0.4) * r * 1.6, z: c.z + (Math.random() - 0.5) * r * 1.8 };
       if (now & SF.burn) {
-        fx.burst(at, { n: 1, color: 0xffd070, color2: 0xff5a1e, speed: 0.4, up: 2.6, size: 0.45 + r * 0.35, grow: -0.2, life: 0.5, drag: 1, shape: SHAPE.puff });
+        fx.burst(at, { n: 1, color: 0xffd070, color2: 0xff5a1e, speed: 0.4, up: 2.6, size: 0.45 + r * 0.35, grow: -0.2, life: 0.5, drag: 1, shape: SHAPE.fire });
         if (Math.random() < 0.3) fx.burst(at, { n: 1, color: 0xffe0a0, color2: 0xff7a2e, speed: 1, up: 3, size: 0.09, life: 1, gravity: -2 });
       }
       if (now & (1 << 10) || (now & SF.chill && Math.random() < 0.35)) {
@@ -1970,6 +1975,18 @@ export class Game {
     for (const o of this.orbs) {
       if (this.combat?.nearest(o, 1.5, new Set())) this.boom(o, 1.6 / this.stats.aoe, 26 * this.stats.dmg * spellScale(this.stage), "fire", 1, false);
     }
+  }
+
+  /** The island itself makes a sound now and then: somewhere aside, never on top of the player. */
+  private listen(dt: number) {
+    this.hush -= dt;
+    if (this.hush > 0) return;
+    this.hush = 5 + Math.random() * 9;
+    const calls = this.world.roof ? DEEP_CALLS : this.world.biome.calls;
+    const a = Math.random() * Math.PI * 2;
+    const d = 9 + Math.random() * 16;
+    const { p } = this.body;
+    this.audio.play(calls[Math.floor(Math.random() * calls.length)], { at: { x: p.x + Math.cos(a) * d, y: p.y + 3, z: p.z + Math.sin(a) * d }, vol: 0.85, vary: 0.14, echo: this.world.roof ? 0.7 : 0.35, reach: 60 });
   }
 
   private pickups(dt: number) {
@@ -2638,6 +2655,7 @@ export class Game {
     this.avatars.dispose();
     this.clearKeepers();
     this.fx.dispose(this.view.scene);
+    this.phials.dispose();
     this.env?.dispose(this.view.scene);
     this.vm.dispose();
     this.view.dispose();

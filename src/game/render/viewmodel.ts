@@ -1,9 +1,12 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clamp, damp, lerp } from "../core/util";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import type { GunGear, SkinId } from "../data/gear";
 import { weaponMesh } from "./actors";
+import { shared } from "./materials";
 import { disposeGun } from "./dress";
+import { surfaces } from "./surface";
 
 interface Pose {
   x: number;
@@ -36,6 +39,15 @@ const POSE: Record<WeaponId, Pose> = {
   scythe: { x: 0.28, y: -0.34, z: -0.42, s: 0.75 },
 };
 
+/** The star of a shot seen from behind, and two crossed tongues that run forward from the muzzle. */
+function FLASH() {
+  const face = new THREE.PlaneGeometry(0.44, 0.44);
+  const tongue = () => new THREE.PlaneGeometry(0.46, 0.2).rotateY(Math.PI / 2).translate(0, 0, -0.19);
+  const g = mergeGeometries([face, tongue(), tongue().rotateZ(Math.PI / 2)]);
+  g.setAttribute("aSide", new THREE.Float32BufferAttribute([...Array(4).fill(0), ...Array(8).fill(1)], 1));
+  return g;
+}
+
 /** The gun in the player's hands: sway, bob, recoil spring, reload and swap motion. */
 export class ViewModel {
   readonly root = new THREE.Group();
@@ -63,29 +75,50 @@ export class ViewModel {
 
   /** `look` tells how a weapon left the bench. */
   constructor(private readonly scene: THREE.Scene, private readonly look: (id: WeaponId) => { finish?: SkinId; gear?: GunGear }) {
-    scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x5a4a60, 2.2));
+    scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x5a4a60, 1.5));
     const key = new THREE.DirectionalLight(0xfff0d8, 2.3);
     key.position.set(-0.6, 1, 0.7);
     scene.add(key);
     this.light = new THREE.PointLight(0xffc070, 0, 3, 1.5);
     scene.add(this.light, this.root);
     this.flash = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.42, 0.42),
+      FLASH(),
       new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
-        uniforms: { uC: { value: new THREE.Color() }, uA: { value: 0 }, uR: { value: 0 } },
-        vertexShader: "varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-        fragmentShader: `varying vec2 vU; uniform vec3 uC; uniform float uA, uR;
-          void main(){ float r = length(vU); float a = atan(vU.y, vU.x) + uR; float star = pow(abs(cos(a * 2.5)), 6.0);
-            float v = max(0.0, 1.0 - r / (0.32 + 0.68 * star)); v = v * v + pow(max(0.0, 1.0 - r * 2.2), 2.0);
-            gl_FragColor = vec4((uC + v * 0.8) * v * uA * 2.4, v * uA); }`,
+        side: THREE.DoubleSide, uniforms: { uC: { value: new THREE.Color() }, uA: { value: 0 }, uR: { value: 0 }, uMist: surfaces.uMist },
+        vertexShader: "attribute float aSide; varying vec2 vU; varying float vSide; void main(){ vU = uv * 2.0 - 1.0; vSide = aSide; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+        fragmentShader: `varying vec2 vU; varying float vSide; uniform vec3 uC; uniform float uA, uR; uniform sampler2D uMist;
+          void main(){
+            float heat;
+            if (vSide > 0.5) {
+              // Seen from the side: a tongue that leaves the barrel and frays at the end.
+              float x = vU.x * 0.5 + 0.5; float n = texture2D(uMist, vec2(x * 0.5 - uR, vU.y * 0.3 + uR)).z;
+              float w = mix(0.2, 0.62, smoothstep(0.0, 0.35, x)) * (1.0 - x * x);
+              heat = 1.0 - abs(vU.y) / max(w, 0.02) + (n - 0.6) * 1.1 * x - (1.0 - uA) * 0.6;
+            } else {
+              // Seen from behind: uneven petals around a hard heart.
+              float r = length(vU), a = atan(vU.y, vU.x) + uR; float n = texture2D(uMist, vec2(a * 0.32, uR)).x;
+              float k = a * 1.114, id = floor(k), own = fract(sin(id * 57.3 + floor(uR * 9.0) * 3.7) * 911.7);
+              float star = pow(1.0 - abs(fract(k) - 0.5) * 2.0, 2.6) * (0.35 + 0.95 * own) + (n - 0.6) * 0.25;
+              heat = 1.0 - r / (0.24 + 0.85 * star) - (1.0 - uA) * 0.5;
+            }
+            float body = smoothstep(0.0, 0.14, heat), hot = smoothstep(0.3, 0.7, heat);
+            gl_FragColor = vec4((uC * body * 1.5 + hot * vec3(1.2, 1.1, 0.95)) * smoothstep(0.0, 0.3, uA), 1.0); }`,
       }),
     );
     this.flash.renderOrder = 10;
     // The casting hand: a glowing mote that rises on the left.
     this.palm = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.045, 2),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.IcosahedronGeometry(0.045, 5),
+      new THREE.ShaderMaterial({
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+        uniforms: { uC: { value: new THREE.Color() }, uA: { value: 0 }, uTime: shared.uTime, uMist: surfaces.uMist },
+        vertexShader: "varying vec3 vP, vN, vV; void main(){ vP = position * 22.0; vN = normalMatrix * normal; vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }",
+        fragmentShader: `varying vec3 vP, vN, vV; uniform vec3 uC; uniform float uA, uTime; uniform sampler2D uMist;
+          void main(){ float f = max(dot(normalize(vN), normalize(vV)), 0.0); float n = texture2D(uMist, vP.xy * 0.25 + uTime * 0.6).z * texture2D(uMist, vP.yz * 0.3 - uTime * 0.4).z;
+            float core = smoothstep(0.75, 0.95, f); float veil = smoothstep(0.3, 0.6, n) * smoothstep(0.0, 0.6, f);
+            gl_FragColor = vec4((uC * (0.25 * f + veil * 1.5) + core * (uC + 0.7)) * uA * 1.4, 1.0); }`,
+      }),
     );
     this.root.add(this.flash, this.palm);
   }
@@ -197,9 +230,9 @@ export class ViewModel {
     this.light.position.copy(this.flash.position);
     this.light.intensity = this.flashT * 5 + (1 - this.castT) * 2;
     const c = this.castT < 1 ? Math.sin(this.castT * Math.PI) : 0;
-    const pm = this.palm.material as THREE.MeshBasicMaterial;
-    pm.opacity = c;
-    pm.color.copy(this.castColor).multiplyScalar(2.6);
+    const pm = (this.palm.material as THREE.ShaderMaterial).uniforms;
+    pm.uA.value = c;
+    pm.uC.value.copy(this.castColor);
     this.palm.position.set(lerp(-0.34, -0.16, c), lerp(-0.4, -0.12, c), -0.5 - c * 0.12);
     this.palm.scale.setScalar(0.6 + c * 1.5);
   }
