@@ -427,6 +427,8 @@ export class Environment {
       const h = w.height(x, z);
       if (h < -3 || w.room(x, z) < 2 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
       if (w.normal(x, z).y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)] > 0.5) continue;
+      // Little grows without any light, and tall grass would hide the robot.
+      if (this.deep && r() < 0.8) continue;
       const patch = this.blade.patch.fbm(x * 0.05, z * 0.05, 2);
       if (patch < (w.roof ? 0.12 : -0.16) && r() < (w.roof ? 0.95 : 0.75)) continue;
       at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
