@@ -5,7 +5,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig({
   root: here("."),
-  publicDir: here("../../public"),
+  publicDir: false,
   resolve: { alias: { "@": here("../../src") } },
   build: { outDir: process.env.FILM_DIST, emptyOutDir: true, target: "esnext", chunkSizeWarningLimit: 4000 },
 });

@@ -102,92 +102,84 @@ class Mix:
         return x * env[:, None]
 
 
+def rain(seconds):
+    """Rain on slate: soft noise with single drops in it."""
+    rng = np.random.default_rng(11)
+    n = int(seconds * SR)
+    x = signal.sosfilt(signal.butter(2, [500, 7500], "band", fs=SR, output="sos"), rng.normal(size=(n, 2)), axis=0) * .05
+    drops = np.zeros((n, 2))
+    for i in rng.integers(0, n - 3000, int(seconds * 45)):
+        t = np.arange(1400) / SR
+        drops[i:i + 1400] += (np.sin(2 * np.pi * rng.uniform(1400, 4200) * t) * np.exp(-t * 260) * rng.uniform(.01, .06))[:, None] * [rng.uniform(.3, 1), rng.uniform(.3, 1)]
+    env = np.minimum(1, np.minimum(np.arange(n), np.arange(n)[::-1]) / SR)
+    return (x + drops) * env[:, None]
+
+
 def score(shots):
     at = {s["id"]: s["start"] for s in shots}
     end = shots[-1]["start"] + shots[-1]["dur"]
     m = Mix(end)
     bar = 240 / 132
-    crack = at["crack"] + 1.15
 
-    # The world with its light on.
-    m.music("music_calm", 0, crack, 1.35, fade_in=.8, fade_out=.12)
-    m.bed("amb_tide", 0, crack, .4, .6)
-    m.hit("skill_star", 5.9, .5, .7)
-    m.hit("tide_rise", crack - 2.1, .5, 1.6)
-    # The star breaks and nothing is left but air.
-    m.hit("boss_death", crack, .95, .8, .3)
-    m.hit("explosion_big", crack, 1.0, .7, .3)
-    m.hit("anchor_break", crack + .05, .9, .8)
-    m.hit("shield_break", crack + .5, .5, .6, .5)
-    m.bed("amb_void", crack + .8, at["wick"] + 1.2, .85, 1.5)
-    # The hush.
-    m.music("music_calm_3", at["hush"] - .4, at["vera"] - .3, .5, start=.0, fade_in=2.5, fade_out=1.0)
-    m.hit("moth_screech", at["hush"] + 1.1, .22, .8, .5)
-    m.hit("moth_screech", at["hush"] + 3.1, .32, .9, .5)
-    m.hit("doll_scream", at["hush"] + 4.2, .2, .55, .6)
-    m.hit("gaze_end", at["hush"] + 5.1, .7, .8, .3)
-    m.hit("voice_star", at["porcelain"] + .2, .3, .7, .8)
-    # A wick catches.
-    m.hit("ignite", at["wick"] + 1, .7, .9)
-    m.hit("spell_ready", at["wick"] + 1, .5, .8, .4)
-    m.hit("ignite", at["wick"] + 1.85, .9)
-    m.hit("revived", at["wick"] + 1.9, .6)
-    # Tram number zero: from here to the last fight the cuts fall on the bars.
-    m.music("music_calm_2", at["vera"], at["gunner"], 1.05, start=0, fade_in=.05, fade_out=.1)
-    m.hit("tram_arrive", at["vera"] - .9, .6)
-    m.bed("amb_wind", at["vera"], at["gunner"], .5, .8)
-    m.hit("tram_depart", at["ride"] - .5, .85)
-    m.bed("cog_roll", at["ride"], at["gunner"], .45, .4)
-    m.bed("wind_loop", at["ride"], at["gunner"], .5, .4)
-    m.hit("tide_rise", at["gunner"] - 1.95, .5, 1.9)
-    fight = bar * 8
-    for name, gain in (("music_combat_2", .95), ("music_peak_2", .85)):
-        m.music(name, at["gunner"], at["star"], gain, start=fight, fade_in=.005, fade_out=.25)
-    m.hit("slam", at["gunner"], .5)
+    # A roof at night, then the memory of the day.
+    m.bed("amb_wind", 0, at["day"] + .8, .5, 1.2)
+    m.music("music_calm_3", .8, at["day"] + .4, .6, fade_in=2.5, fade_out=.9)
+    m.music("music_calm", at["day"], at["lamp"] + .3, 1.15, fade_in=.5, fade_out=1.2)
+    m.bed("amb_tide", at["day"], at["lamp"], .45, 1)
+    m.hit("tram_arrive", at["day"] + 1.4, .2)
+    m.hit("tide_fall", at["bright"] + .2, .5, .7)
+    m.hit("beam_charge", at["bright"] + 2.5, .16, .6, .4)
+    # The lamp burns brightest before the end.
+    m.bed("flame_loop", at["lamp"], at["lamp"] + 5.2, .28, 1.2)
+    m.hit("rail_charge", at["lamp"] + 3.4, .4, .8)
+    m.hit("needle_pop", at["lamp"] + 5.15, 1.0, .7, .3)
+    m.hit("shard_break", at["lamp"] + 5.18, .5, 1.1, .2)
+    m.music("music_calm_3", at["lamp"] + 5.6, at["foundry"] - .25, .6, start=8, fade_in=1.6, fade_out=.25)
+    m.hit("letter", at["sum"] + 3.9, .5)
+    # The hammer keeps the bar, and the same music goes on to the fair.
+    for i in range(10):
+        t = at["foundry"] + i * bar / 2
+        m.hit("forge_hit", t, .95 if i % 2 == 0 else .7, 1 if i % 2 == 0 else 1.08, .25)
+    m.bed("flame_loop", at["foundry"], at["fair"], .3, .3)
+    m.music("music_calm_2", at["foundry"], at["lid"] + 5.38, 1.25, start=0, fade_in=.02, fade_out=.03)
+    m.bed("wick_fuse", at["fair"], at["lid"], .4, .3)
+    m.hit("tide_rise", at["lid"] + 5.4 - 1.95, .6, 1.9)
+    m.bed("cog_roll", at["lid"] + 1.4, at["lid"] + 5.35, .7, .5)
+    # The lid is shut: one blow and silence.
+    m.hit("forge_hit", at["lid"] + 5.4, 1.2, .55, .7)
+    m.hit("slam", at["lid"] + 5.4, .9, .7, .5)
+    # The shard falls and beats like a heart.
+    m.hit("anchor_break", at["shard"] - .02, .8, .8, .5)
+    m.bed("amb_void", at["shard"], at["platform"] + .5, .75, .8)
     for i in range(4):
-        t = at["gunner"] + .08 + i * .32
-        m.hit("shot_revolver", t, .75)
-        m.hit("shot_tail", t, .3)
-        m.hit("enemy_death_small", t + .1, .5)
-    m.hit("skill_runner", at["runner"], .7)
+        for shift, gain in ((0, 1.25), (.26, .8)):
+            m.hit("shot_sub", at["shard"] + i * 1.05 + shift, gain, .55, .15)
+    m.hit("explosion_big", at["still"] - .45, .55, .6, .6)
+    for shift, rate, gain in ((.3, 1.5, .5), (.75, 1.9, .35), (1.4, 2.3, .22)):
+        m.hit("shield_break", at["still"] + shift, gain, rate, .8)
+        m.hit("doll_crack", at["still"] + shift + .1, gain * .8, 1.2, .6)
+    m.music("music_calm_3", at["still"] + 1.6, at["platform"] + .4, .55, start=16, fade_in=2.5, fade_out=1.2)
+    m.hit("moth_screech", at["hush"] + 1.2, .2, .7, .6)
+    m.hit("moth_screech", at["hush"] + 4.6, .28, .6, .6)
+    m.hit("gaze_end", at["hush"] + 6.6, .6, .7, .4)
+    # The farewell, the way back and the ring.
+    m.add("sfx", rain(end - at["platform"] + .2), at["platform"] - .3, .9)
+    m.music("music_menu", at["platform"], at["finale"] + 5.2, .9, start=0, fade_in=1.0, fade_out=1.2)
+    m.hit("tram_depart", at["platform"] + 6.6, .75)
+    m.hit("ignite", at["wake"] + 3, .8)
+    m.hit("revived", at["wake"] + 3.1, .45)
     for i in range(3):
-        m.hit("dash", at["runner"] + .3 + i * .36, .5)
-        m.hit("doll_crack", at["runner"] + .42 + i * .36, .6)
-    m.bed("flame_loop", at["stoker"], at["stargazer"], .8, .08)
-    for i in range(4):
-        m.hit("explosion", at["stoker"] + .5 + i * .24, .55, 1 + .06 * i)
-    m.hit("spell_chain", at["stargazer"] + .1, .8)
-    m.bed("jelly_zap", at["stargazer"] + .15, at["stargazer"] + 1.3, 1.1, .06)
-    for i in range(4):
-        m.hit("enemy_death_small", at["stargazer"] + 1.05 + i * .08, .5, 1 + .1 * i)
-    m.hit("beacon_start", at["beacon"], .6)
-    m.hit("beacon_done", at["beacon"] + .62, .95)
-    m.hit("explosion_big", at["beacon"] + .65, .5)
-    m.hit("boss_roar", at["ringer"], .6)
-    m.hit("ringer_bell", at["ringer"] + .85, .9)
-    m.hit("boss_slam", at["ringer"] + .82, .95)
-    m.hit("moth_screech", at["queen"], .7, .55, .3)
-    for i in range(5):
-        m.hit("shot_shotgun" if i % 2 else "shot_pleiad", at["queen"] + .1 + i * .32, .55)
-    m.hit("boss_roar", at["queen"] + .9, .8, 1.15)
-    # She hears them.
-    m.hit("boss_death", at["star"], .5, .7, .4)
-    m.bed("amb_void", at["star"], at["logo"] + 1.5, .7, .8)
-    for t in (1.1, 2.7):
-        m.hit("shot_sub", at["star"] + t, 1.1, .6, .3)
-        m.hit("voice_star", at["star"] + t, .5, .9, .6)
-    m.hit("tide_rise", at["logo"] - 1.9, .55, 1.9)
-    # The logo: the last note of the fanfare meets the star as it wakes.
-    wake = at["logo"] + 2.75
-    m.hit("tram_arrive", at["logo"] + .1, .7)
-    m.music("music_victory", wake - 2.4, end, 1.5, fade_in=.01)
-    m.hit("rail_charge", wake - .75, .5, 1.1)
-    m.hit("beacon_done", wake - .05, .5)
-
-    m.say("run_g1_0", at["vera"] + .4)
-    m.say("run_r1_0", at["ride"] + .4)
-    m.say("beacon_g1_0", at["beacon"] + .95)
-    m.say("beacon_g2_1", at["star"] + .85, .95, .55)
+        m.hit("ignite", at["wake"] + 4.5 + i * .45, .45, 1.15 + .1 * i)
+    for t in (.9, 1.3, 1.7):
+        m.hit("valve", at["finale"] + t, .55, .8, .6)
+        m.hit("voice_star", at["finale"] + t, .22, 1.3, .6)
+    m.bed("cog_roll", at["finale"] + 1.2, at["finale"] + 5.3, .4, 1.2)
+    m.hit("tram_arrive", at["finale"] + 3.2, .75)
+    wake = at["finale"] + 6
+    m.hit("tide_rise", wake - 1.95, .5, 1.9)
+    m.music("music_victory", wake - 2.4, end, 1.45, fade_in=.01)
+    m.hit("beacon_done", wake - .05, .6)
+    m.say("beacon_g2_1", at["finale"] + 2.2, 1.2, .5)
     return m.master()
 
 
@@ -209,8 +201,8 @@ def main():
         return
     # One list of frames for all shots.
     listing = a.frames / "frames.txt"
-    files = [f for s in shots for f in sorted((a.frames / s["id"]).glob("*.jpg"))]
-    assert len(files) == sum(s["frames"] for s in shots), "some frames are missing: run render.mjs for every shot"
+    files = sorted((a.frames / "frames").glob("*.jpg"))
+    assert len(files) == round((shots[-1]["start"] + shots[-1]["dur"]) * FPS), "some frames are missing: run render.mjs again"
     listing.write_text("".join(f"file '{f}'\nduration {1 / FPS}\n" for f in files))
     source = ["-r", str(FPS), "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wav)]
     end = shots[-1]["start"] + shots[-1]["dur"]
@@ -218,7 +210,7 @@ def main():
     out = ROOT / "public/video/intro.webm"
     out.parent.mkdir(exist_ok=True)
     jobs = []
-    vp9 = ["ffmpeg", "-v", "error", "-y", *source, "-vf", f"{fades},format=yuv420p", "-r", str(FPS), "-c:v", "libvpx-vp9", "-b:v", "1800k", "-maxrate", "3200k", "-bufsize", "6400k", "-crf", "38", "-row-mt", "1", "-tile-columns", "2", "-threads", "4", "-g", "96",
+    vp9 = ["ffmpeg", "-v", "error", "-y", *source, "-vf", f"{fades},format=yuv420p", "-r", str(FPS), "-c:v", "libvpx-vp9", "-b:v", "1300k", "-maxrate", "3000k", "-bufsize", "6400k", "-crf", "38", "-row-mt", "1", "-tile-columns", "2", "-threads", "4", "-g", "96",
            "-cpu-used", "2", "-color_range", "tv", "-c:a", "libopus", "-b:a", "112k", "-shortest", "-map_metadata", "-1", str(out)]
     jobs.append(vp9)
     if a.promo:

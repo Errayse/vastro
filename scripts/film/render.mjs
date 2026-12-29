@@ -1,6 +1,5 @@
-// Shoots the opening film frame by frame: node scripts/film/render.mjs [--out DIR] [--size 1920x816] [--every N] [--jobs N] [shot ...]
-// Every shot becomes a folder of JPEG frames; `cut.py` joins them with the sound.
-import { execFileSync } from "node:child_process";
+// Shoots the opening film: node scripts/film/render.mjs [--out DIR] [--size 1920x816] [--at 3,10.5] [--jobs N]
+// The frames go to DIR/frames, `cut.py` joins them with the sound. `--at` shoots single moments to DIR/stills.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -10,19 +9,17 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { build } from "vite";
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: { out: { type: "string", default: path.join(tmpdir(), "vastro-film") }, size: { type: "string", default: "1920x816" }, every: { type: "string", default: "1" }, jobs: { type: "string", default: "3" } },
+const { values } = parseArgs({
+  options: { out: { type: "string", default: path.join(tmpdir(), "vastro-film") }, size: { type: "string", default: "1920x816" }, at: { type: "string" }, jobs: { type: "string", default: "4" } },
 });
 const [width, height] = values.size.split("x").map(Number);
-const every = Number(values.every);
+const folder = path.join(values.out, values.at ? "stills" : "frames");
 const dist = path.join(values.out, "dist");
 process.env.FILM_DIST = dist;
 await mkdir(values.out, { recursive: true });
-execFileSync("python3", [fileURLToPath(new URL("../logo/build.py", import.meta.url)), "--film"], { stdio: "inherit" });
 await build({ configFile: fileURLToPath(new URL("./vite.config.ts", import.meta.url)), logLevel: "warn" });
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".webp": "image/webp" };
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url ?? "/", "http://film");
   const file = path.join(dist, path.normalize(pathname === "/" ? "/index.html" : pathname));
@@ -36,33 +33,33 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
-async function open(browser, id) {
-  const page = await browser.newPage({ viewport: { width, height } });
-  page.setDefaultTimeout(0);
-  page.on("pageerror", (e) => console.error(id, e.message));
-  page.on("console", (m) => m.type() === "error" && !m.text().includes("404") && console.error(id, m.text()));
-  await page.goto(`${base}?shot=${id}`);
-  await page.waitForFunction(() => "film" in window);
-  return page;
-}
+const all = values.at ? values.at.split(",").map((t) => Math.round(Number(t) * 24)) : null;
+let queue;
 
-async function shoot(id) {
-  const started = Date.now();
+async function worker(first) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   try {
-    const page = await open(browser, id);
-    const list = await page.evaluate(() => window.film.list);
-    const { frames } = list.find((s) => s.id === id);
-    await writeFile(path.join(values.out, "shots.json"), JSON.stringify(list));
-    await writeFile(path.join(values.out, "captions.json"), JSON.stringify(await page.evaluate(() => window.film.captions)));
-    const dir = path.join(values.out, id);
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    for (let n = 0; n < frames; n += every) {
-      const jpeg = await page.evaluate((i) => window.film.shoot(i), n);
-      await writeFile(path.join(dir, `${String(n).padStart(4, "0")}.jpg`), Buffer.from(jpeg, "base64"));
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.setDefaultTimeout(0);
+    page.on("pageerror", (e) => console.error(e.message));
+    page.on("console", (m) => m.type() === "error" && !m.text().includes("404") && console.error(m.text()));
+    await page.goto(base);
+    await page.waitForFunction(() => "film" in window);
+    if (first) {
+      const { list, frames, captions } = await page.evaluate(() => ({ list: window.film.list, frames: window.film.frames, captions: window.film.captions }));
+      await writeFile(path.join(values.out, "shots.json"), JSON.stringify(list));
+      await writeFile(path.join(values.out, "captions.json"), JSON.stringify(captions));
+      queue = all ?? Array.from({ length: frames }, (_, i) => i);
+      if (!all) await rm(folder, { recursive: true, force: true });
+      await mkdir(folder, { recursive: true });
+      console.log(`${queue.length} frames`);
     }
-    console.log(`${id}: ${frames} frames, ${Math.round((Date.now() - started) / 1000)} s`);
+    while (!queue) await new Promise((r) => setTimeout(r, 100));
+    // Neighbours share their paintings, so frames go out in short runs.
+    for (let run = queue.splice(0, 12); run.length; run = queue.splice(0, 12)) for (const n of run) {
+      const jpeg = await page.evaluate((i) => window.film.shoot(i), n);
+      await writeFile(path.join(folder, `${String(n).padStart(5, "0")}.jpg`), Buffer.from(jpeg, "base64"));
+    }
   } finally {
     await browser.close();
   }
@@ -85,10 +82,6 @@ async function captions() {
   await browser.close();
 }
 
-const source = await readFile(new URL("./shots.ts", import.meta.url), "utf8");
-const queue = positionals.length ? [...positionals] : [...source.matchAll(/\bid: "(\w+)", dur/g)].map((m) => m[1]);
-await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
-  for (let id = queue.shift(); id; id = queue.shift()) await shoot(id);
-}));
+await Promise.all(Array.from({ length: Number(values.jobs) }, (_, i) => worker(i === 0)));
 await captions();
 server.close();
