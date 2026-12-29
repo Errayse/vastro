@@ -34,7 +34,7 @@ export function SettingsPanel({ game }: { game: Game }) {
   const slider = (s: Slider) => (
     <label key={s.k}>
       <span>{s.name}</span>
-      <input type="range" min={s.min} max={s.max} step={s.step} value={v[s.k]} onChange={(e) => game.setSettings({ [s.k]: Number(e.target.value) })} />
+      <input type="range" min={s.min} max={s.max} step={s.step} value={v[s.k]} style={{ "--v": (v[s.k] - s.min) / (s.max - s.min) } as React.CSSProperties} onChange={(e) => game.setSettings({ [s.k]: Number(e.target.value) })} />
       <output>{s.show(v[s.k])}</output>
     </label>
   );
