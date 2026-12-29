@@ -1,6 +1,7 @@
-import { assertNever, clamp01, type V3 } from "../core/util";
+import { assertNever, clamp01, lerp, type V3 } from "../core/util";
 import { BARRAGE_TIME, CLASSES, HEAT_MAX, STAR_SHOTS, type ClassId } from "../data/classes";
 import { ENEMIES } from "../data/enemies";
+import type { Flag } from "../data/tree";
 import type { Element } from "../data/weapons";
 import type { Game } from "../game";
 import { SHAPE } from "../render/fx";
@@ -30,6 +31,12 @@ export class Skills {
   private ironT = 0;
   private rageT = 0;
   private dodgeT = 0;
+  private gustT = 0;
+  private chaseT = 0;
+  private riposteT = 0;
+  /** Hits of the frenzy keystone and how long they hold. */
+  private fury = 0;
+  private furyT = 0;
   private juggleT = 0;
   private still = 0;
   private duelId = -1;
@@ -49,8 +56,8 @@ export class Skills {
     this.max = CLASSES[this.cls].skill.cd;
   }
 
-  private has(id: "rage" | "dodge" | "second" | "resonance" | `${ClassId}_${"a" | "b"}`) {
-    return (this.g.profile.upgrades[id] ?? 0) > 0;
+  private has(id: Flag) {
+    return this.g.rules.has(id);
   }
   /** Damage of abilities follows the island, the tree and the damage cards. */
   private get power() {
@@ -65,6 +72,8 @@ export class Skills {
     let m = 1 + this.heat * 0.02;
     if (this.barrage > 0) m += 0.4;
     if (this.rageT > 0) m += 0.2;
+    if (this.gustT > 0) m += 0.3;
+    if (this.chaseT > 0 && this.g.combat?.weapon.kind === "melee") m += 0.25;
     if (this.planted) m += 0.5;
     if (build.glide && body.gliding) m += 0.35;
     return m;
@@ -74,6 +83,8 @@ export class Skills {
     const { build, body } = this.g;
     let m = 0;
     if (this.cls === "runner") m += clamp01((body.speed - 9) / 11) * (0.35 + 0.2 * (build.r_wind ?? 0));
+    if (this.has("storm")) m += lerp(-0.3, 0.5, clamp01(body.speed / 13));
+    if (this.has("airborne") && !body.grounded) m += 0.25;
     if (build.g_heat) m += this.heat * 0.01;
     if (build.recoil) m += body.grounded ? -0.1 : 0.35;
     if (build.berserk) m += 0.7 * this.g.wounds;
@@ -85,7 +96,30 @@ export class Skills {
   }
   /** Share of incoming damage that gets through. */
   taken(): number {
-    return (this.planted ? 0.6 : 1) * (this.ironT > 0 ? 0.5 : 1);
+    return (this.planted ? 0.6 : 1) * (this.ironT > 0 ? 0.5 : 1) * (this.has("wall") && this.crowded() ? 0.85 : 1);
+  }
+  private crowded() {
+    const { p } = this.g.body;
+    for (const v of this.g.enemies.views.values()) if (Math.hypot(v.x - p.x, v.y - p.y, v.z - p.z) - ENEMIES[v.type].r < 6) return true;
+    return false;
+  }
+
+  // ------------------------------------------------------------ blades
+
+  /** Multiplier of the next blade swing; a riposte is spent on it. */
+  blade(): number {
+    const m = (1 + 0.05 * this.fury) * (this.riposteT > 0 ? 2 : 1);
+    this.riposteT = 0;
+    return m;
+  }
+  bladeHit() {
+    if (!this.has("frenzy")) return;
+    this.fury = Math.min(10, this.fury + 1);
+    this.furyT = 3;
+  }
+  /** Extra damage against an enemy nobody has hurt much yet. */
+  opener(v: EnemyView): number {
+    return this.has("opener") && v.hp > 0.9 ? 1.4 : 1;
   }
   /** Element forced onto the next shot, if any. */
   element(): Element | null {
@@ -102,7 +136,7 @@ export class Skills {
 
   /** Called once per trigger pull. Returns true when the shot is free. */
   shot(look: V3, kick: number): boolean {
-    const { body, build, profile } = this.g;
+    const { body, build } = this.g;
     this.shotId++;
     if (build.recoil && !body.grounded) {
       const k = 3.4 * kick;
@@ -113,7 +147,7 @@ export class Skills {
       if (sp > 27) for (const a of ["x", "y", "z"] as const) body.v[a] *= 27 / sp;
     }
     if (this.barrage > 0) return true;
-    return Math.random() < 0.07 * (profile.upgrades.thrift ?? 0);
+    return this.has("thrift") && Math.random() < 0.2;
   }
   /** After the volley, so all its pellets share one charge. */
   afterShot() {
@@ -140,6 +174,11 @@ export class Skills {
   kill(id: number) {
     const { build, audio } = this.g;
     if (this.has("rage")) this.rageT = 2.5;
+    if (this.has("thaw")) this.g.heal(this.g.stats.maxHp * 0.03, true);
+    if (this.has("chase") && this.g.combat?.weapon.kind === "melee") {
+      this.chaseT = 2.5;
+      this.g.body.dashes = Math.min(this.g.stats.dashes, this.g.body.dashes + 1);
+    }
     if (this.barrage > 0 && build.g_chain) this.barrage = Math.min(this.barrageMax, this.barrage + 0.6);
     if (build.r_reset && this.lungeT < 1.2 && this.struck.has(id)) this.ready();
     this.streak = this.streakT > 0 ? this.streak + 1 : 0;
@@ -187,6 +226,7 @@ export class Skills {
 
   /** The tree's last-moment shield. */
   hurt(hpShare: number) {
+    if (this.has("riposte")) this.riposteT = 4;
     if (hpShare > 0.3 || this.secondCd > 0 || !this.has("second")) return;
     this.secondCd = SECOND_CD;
     this.g.addShield(this.g.stats.maxHp * 0.45);
@@ -199,6 +239,7 @@ export class Skills {
 
   dash() {
     if (this.g.build.ghost) this.g.audio.play("ghost_cut", { vol: 0.8 });
+    if (this.has("gust")) this.gustT = 2;
     this.struck.clear();
     this.last = null;
   }
@@ -386,7 +427,8 @@ export class Skills {
       this.cd -= dt;
       if (this.cd <= 0) this.ready();
     }
-    for (const k of ["staticT", "ironT", "rageT", "dodgeT", "juggleT", "secondCd", "streakT"] as const) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ["staticT", "ironT", "rageT", "dodgeT", "juggleT", "gustT", "chaseT", "riposteT", "furyT", "secondCd", "streakT"] as const) this[k] = Math.max(0, this[k] - dt);
+    if (this.furyT <= 0) this.fury = 0;
     this.lungeT += dt;
     this.heatHold -= dt;
     if (this.heatHold <= 0) this.heat = Math.max(0, this.heat - dt * 7);

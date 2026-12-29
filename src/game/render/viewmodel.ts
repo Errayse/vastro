@@ -20,6 +20,18 @@ const POSE: Record<WeaponId, Pose> = {
   flame: { x: 0.22, y: -0.22, z: -0.46, s: 0.85 },
   disc: { x: 0.21, y: -0.21, z: -0.46, s: 0.85 },
   needle: { x: 0.2, y: -0.19, z: -0.44, s: 0.9 },
+  salute: { x: 0.2, y: -0.2, z: -0.46, s: 0.85 },
+  spinner: { x: 0.24, y: -0.25, z: -0.5, s: 0.8 },
+  match: { x: 0.27, y: -0.27, z: -0.42, s: 0.8 },
+  hopper: { x: 0.2, y: -0.2, z: -0.44, s: 0.85 },
+  swift: { x: 0.21, y: -0.2, z: -0.46, s: 0.85 },
+  twins: { x: 0.25, y: -0.23, z: -0.38, s: 0.85 },
+  cannon: { x: 0.23, y: -0.23, z: -0.46, s: 0.8 },
+  mine: { x: 0.22, y: -0.22, z: -0.44, s: 0.85 },
+  hammer: { x: 0.28, y: -0.32, z: -0.42, s: 0.75 },
+  thread: { x: 0.2, y: -0.2, z: -0.5, s: 0.8 },
+  pleiad: { x: 0.2, y: -0.2, z: -0.48, s: 0.8 },
+  scythe: { x: 0.28, y: -0.34, z: -0.42, s: 0.75 },
 };
 
 /** The gun in the player's hands: sway, bob, recoil spring, reload and swap motion. */
@@ -41,6 +53,11 @@ export class ViewModel {
   private castT = 1;
   private castColor = new THREE.Color();
   private lift = 0;
+  /** The blow under way: where it goes, how long it takes, how far it is. */
+  private swingT = 1;
+  private swingDur = 0.25;
+  private swingSide = 1;
+  private swingBig = 0;
 
   constructor(private readonly scene: THREE.Scene) {
     scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x5a4a60, 2.2));
@@ -73,6 +90,8 @@ export class ViewModel {
   setWeapon(id: WeaponId) {
     if (!this.guns.has(id)) {
       const m = weaponMesh(id, true);
+      // A blade turns around the hand, not around its middle.
+      if (WEAPONS[id].kind === "melee") m.geometry.translate(0, 0, -WEAPONS[id].length * 0.36);
       this.guns.set(id, m);
       this.root.add(m);
     }
@@ -88,6 +107,12 @@ export class ViewModel {
     (this.flash.material as THREE.ShaderMaterial).uniforms.uC.value.set(color);
     (this.flash.material as THREE.ShaderMaterial).uniforms.uR.value = Math.random() * 6;
     this.light.color.set(color);
+  }
+  swing(side: number, big: boolean, dur: number) {
+    this.swingT = 0;
+    this.swingDur = dur;
+    this.swingSide = side;
+    this.swingBig = big ? 1 : 0;
   }
   cast(color: number) {
     this.castT = 0;
@@ -133,6 +158,19 @@ export class ViewModel {
         this.swayX * 2 + 0.03 + re * 0.25,
         this.roll + (o.sliding ? 0.3 : 0) + re * 0.5 + this.swayX * 1.6,
       );
+      if (WEAPONS[this.cur].kind === "melee") {
+        this.swingT = Math.min(1, this.swingT + dt / this.swingDur);
+        const t = this.swingT;
+        // Fast through the target, slow back to rest.
+        const cut = t < 0.45 ? 1 - (1 - t / 0.45) ** 2 : 1 - ((t - 0.45) / 0.55) ** 2;
+        const s = this.swingSide * cut;
+        g.position.x += -0.16 * cut - 0.12 * s;
+        g.position.y += 0.1 * cut + o.charge * 0.1;
+        g.position.z -= 0.16 * cut;
+        g.rotation.x += 0.75 - cut * (0.75 + 0.55 * this.swingBig) + o.charge * 0.9;
+        g.rotation.y += 0.3 + 1.25 * s;
+        g.rotation.z += -0.25 - 0.9 * s;
+      }
       this.flash.position.set(g.position.x - 0.005, g.position.y + 0.055 + this.kick * 0.1, g.position.z - WEAPONS[this.cur].length * p.s * 0.52);
     }
     this.flashT = Math.max(0, this.flashT - dt * 17);

@@ -187,18 +187,21 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .swatches { display: flex; gap: 0.9rem; } .swatches button { width: 2.5rem; height: 2.5rem; border-radius: 50%; box-shadow: 0 0 0 2px var(--night), 0 0 0 3.5px var(--brass-dark); } .swatches [aria-checked="true"] { box-shadow: 0 0 0 3px var(--night), 0 0 0 5.5px var(--brass-lit), 0 0 1rem rgb(255 220 160 / 0.6); }
 .stats { display: flex; gap: 2.2rem; flex-wrap: wrap; } .stats dt { color: var(--soft); font-size: 0.92rem; } .stats dd { font: 400 1.9rem/1.2 var(--display); color: var(--brass-lit); }
 
-.tree-wrap { display: grid; gap: 1.2rem; min-height: 0; overflow: auto; }
-.tree { position: relative; height: min(33rem, 58vh); min-width: 52rem; margin: 1.4rem 1rem 0; }
-.tree > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.tree > svg path { fill: none; stroke: #343d61; stroke-width: 3px; vector-effect: non-scaling-stroke; } .tree > svg path.open { stroke: color-mix(in srgb, var(--c) 40%, #343d61); } .tree > svg path.on { stroke: var(--c); stroke-width: 4px; } .tree > svg path.trunk { stroke: var(--brass); stroke-width: 7px; }
-.branch { position: absolute; top: 0; translate: -50% -120%; font: 400 1.15rem/1 var(--display); }
-.node { position: absolute; translate: -50% -50%; width: 4rem; height: 4rem; border-radius: 50%; padding: 4px; background: conic-gradient(var(--c) calc(var(--p) * 1turn), #3b4163 0); box-shadow: 0 0 0 2px var(--night), 0 0 0 3.5px var(--brass-dark); transition: scale 0.15s; }
-.node .art { width: 100%; height: 100%; border-radius: 50%; }
-.node em { position: absolute; left: 50%; bottom: -0.7rem; translate: -50% 0; font: 600 0.76rem/1 var(--text); font-variant-numeric: tabular-nums; padding: 0.18rem 0.45rem; background: var(--night); box-shadow: 0 0 0 1px var(--brass-dark); }
-.node:hover { scale: 1.1; } .node[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--night), 0 0 0 5px var(--brass-lit), 0 0 1.2rem var(--c); }
-.node-shut .art { filter: grayscale(0.9) brightness(0.45); } .node-open .art { filter: brightness(0.75); } .node-full { box-shadow: 0 0 0 2px var(--night), 0 0 0 3.5px var(--c), 0 0 1.1rem color-mix(in srgb, var(--c) 60%, transparent); }
-.leaf { display: grid; grid-template-columns: 5rem 1fr auto auto; gap: 1.2rem; align-items: center; min-height: 7.6rem; } .leaf .art { width: 5rem; height: 5rem; }
-.leaf > div { display: grid; gap: 0.15rem; } .leaf b { font: 400 1.35rem/1.2 var(--display); color: var(--c); display: flex; gap: 1rem; align-items: center; } .leaf p { display: flex; gap: 1.2rem; } .leaf p span { color: var(--soft); } .leaf strong { color: var(--mint); font-weight: 600; } .leaf small { color: #ffc3a0; font-size: 0.92rem; }
+.web-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 25rem; gap: 1.4rem; min-height: 0; height: 100%; }
+.web { position: relative; min-height: 0; } .web svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.web line { stroke: #39426a; stroke-width: 0.55; } .web line.next { stroke: color-mix(in srgb, var(--c) 65%, #39426a); stroke-dasharray: 1.2 0.8; stroke-width: 0.8; } .web line.on { stroke: var(--c); stroke-width: 1; }
+.web-ring { fill: rgb(20 26 48 / 0.55); stroke: none; } .web-name { font: 400 4.6px/1 var(--display); text-anchor: middle; pointer-events: none; }
+.knot { cursor: pointer; outline: none; } .knot .rim { fill: var(--night); stroke: #56608c; stroke-width: 0.5; } .knot image { pointer-events: none; opacity: 0.55; filter: grayscale(0.75); }
+.knot-notable .rim, .knot-craft .rim { stroke: var(--brass-dark); stroke-width: 0.8; } .knot-keystone .rim { stroke: var(--brass); stroke-width: 0.9; } .knot-notable image, .knot-keystone image, .knot-craft image { opacity: 0.8; filter: grayscale(0.35); }
+.knot-on .rim { stroke: var(--c); stroke-width: 1; filter: drop-shadow(0 0 1px var(--c)); } .knot-on image { opacity: 1; filter: none; } .knot-next .rim { stroke: var(--brass-lit); } .knot-far .rim { stroke: var(--red); } .knot-next image { opacity: 1; filter: none; }
+.knot:hover .rim, .knot:focus-visible .rim { stroke: #fff; }
+.web-zoom { position: absolute; left: 0; bottom: 0; display: flex; gap: 0.5rem; }
+.web-side { display: flex; flex-direction: column; gap: 0.8rem; min-height: 0; overflow: auto; padding-right: 0.5rem; } .web-side > * { flex: none; } .web-side h3 { margin: 0.3rem 0 0; }
+.web-points { display: flex; gap: 0.9rem; align-items: center; } .web-points > b { font: 400 2.6rem/1 var(--display); color: var(--brass-lit); min-width: 2.6rem; text-align: center; } .web-points span { display: grid; font-weight: 600; } .web-points small { color: var(--soft); font-weight: 400; }
+.web-leaf { display: grid; align-content: start; gap: 0.25rem; min-height: 13.5rem; } .web-leaf > b { font: 400 1.35rem/1.2 var(--display); color: var(--c); } .web-leaf small, .web-leaf p { color: var(--soft); } .web-leaf em { color: var(--mint); font-style: normal; font-weight: 600; } .web-leaf em.bad { color: #ffc3a0; }
+.web-total { display: grid; gap: 0.15rem; } .web-total div { display: flex; justify-content: space-between; } .web-total dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.plans { display: grid; gap: 0.3rem; } .plan { display: grid; grid-template-columns: 2.6rem 1fr; gap: 0.7rem; align-items: center; text-align: left; padding: 0.25rem 0.4rem; border-radius: 0.5rem; } .plan:hover { background: rgb(255 220 160 / 0.1); } .plan .art, .root .art { width: 2.6rem; height: 2.6rem; border-radius: 50%; } .plan span, .root span { display: grid; } .plan small, .root small { color: var(--soft); }
+.roots { display: grid; gap: 0.5rem; } .root { display: grid; grid-template-columns: 2.6rem 1fr auto; gap: 0.7rem; align-items: center; } .root b { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; } .root em { color: var(--mint); font-style: normal; }
 .settings { display: grid; gap: 0.9rem; width: 100%; }
 .settings label:not(.check), .settings .row { display: grid; grid-template-columns: 13rem 1fr 3.6rem; align-items: center; gap: 1rem; }
 .settings .seg { grid-column: 2 / -1; justify-self: start; }

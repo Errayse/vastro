@@ -10,14 +10,15 @@ export const ELEMENT_COLOR: Record<Element, number> = {
   light: 0xffe9a0,
 };
 
-export type WeaponId = "revolver" | "smg" | "shotgun" | "rail" | "launcher" | "tesla" | "bow" | "flame" | "disc" | "needle";
+export type WeaponId = "revolver" | "smg" | "shotgun" | "rail" | "launcher" | "tesla" | "bow" | "flame" | "disc" | "needle"
+  | "salute" | "spinner" | "match" | "hopper" | "swift" | "twins" | "cannon" | "mine" | "hammer" | "thread" | "pleiad" | "scythe";
 
 export interface WeaponDef {
   id: WeaponId;
   name: string;
   tag: string;
   desc: string;
-  kind: "hitscan" | "grenade" | "arc" | "arrow" | "cone" | "disc" | "needle";
+  kind: "hitscan" | "grenade" | "arc" | "arrow" | "cone" | "disc" | "needle" | "star" | "ball" | "mine" | "swift" | "beam" | "melee";
   auto: boolean;
   dmg: number;
   rpm: number;
@@ -37,6 +38,12 @@ export interface WeaponDef {
   kick: number;
   color: number;
   cost: number;
+  /** Shots that follow one pull of the trigger. */
+  burst?: number;
+  /** Seconds of fire before the barrels reach full pace. */
+  spin?: number;
+  /** Walls a bullet may leave again. */
+  bounce?: number;
   model: string;
   length: number;
 }
@@ -112,5 +119,95 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 70, falloff: 70, crit: 0.06, pierce: 0, aoe: 2.8, charge: 0, kick: 0.24, color: 0xb59bff, cost: 580,
     model: "w_needle", length: 0.65,
   },
+
+  salute: {
+    id: "salute", name: "Салют", tag: "Залповая винтовка",
+    desc: "Три выстрела на одно нажатие. Третий рвётся цветным огнём.",
+    kind: "hitscan", auto: true, dmg: 26, rpm: 128, mag: 27, reload: 1.45, spread: 0.006, pellets: 1, burst: 3,
+    range: 130, falloff: 50, crit: 0.1, pierce: 0, aoe: 2.4, charge: 0, kick: 0.6, color: 0xff9a4a, cost: 220,
+    model: "w_salute", length: 0.75,
+  },
+  spinner: {
+    id: "spinner", name: "Карусель", tag: "Картечница",
+    desc: "Раскручивается, пока держишь огонь. Отпустишь, и разгон придётся начать заново.",
+    kind: "hitscan", auto: true, dmg: 12, rpm: 1150, mag: 130, reload: 2.7, spread: 0.028, pellets: 1, spin: 1.5,
+    range: 85, falloff: 24, crit: 0.04, pierce: 0, aoe: 0, charge: 0, kick: 0.24, color: 0xffd34d, cost: 520,
+    model: "w_spinner", length: 0.95,
+  },
+  match: {
+    id: "match", name: "Спичка", tag: "Сабля",
+    desc: "Третий удар подряд чиркает и взрывается огнём.",
+    kind: "melee", auto: true, dmg: 58, rpm: 150, mag: 1, reload: 0, spread: 0.95, pellets: 1,
+    range: 3.6, falloff: 9, crit: 0.08, pierce: 5, aoe: 3.4, charge: 0, kick: 0.5, color: 0xff7a3c, cost: 180,
+    model: "w_match", length: 0.95,
+  },
+  hopper: {
+    id: "hopper", name: "Кузнечик", tag: "Прыгучий карабин",
+    desc: "Пуля трижды скачет от стен к врагам и с каждым прыжком злее. Бить можно из-за угла.",
+    kind: "hitscan", auto: true, dmg: 27, rpm: 290, mag: 16, reload: 1.25, spread: 0.005, pellets: 1, bounce: 3,
+    range: 90, falloff: 60, crit: 0.08, pierce: 0, aoe: 0, charge: 0, kick: 0.7, color: 0x5fe3d0, cost: 260,
+    model: "w_hopper", length: 0.7,
+  },
+  swift: {
+    id: "swift", name: "Стриж", tag: "Возвратный клинок",
+    desc: "Клинок режет всех по пути туда и обратно. Поймал: патрон вернулся.",
+    kind: "swift", auto: true, dmg: 52, rpm: 150, mag: 4, reload: 1.5, spread: 0, pellets: 1,
+    range: 26, falloff: 26, crit: 0.1, pierce: 99, aoe: 0, charge: 0, kick: 0.8, color: 0x7cf0dc, cost: 420,
+    model: "w_swift", length: 0.7,
+  },
+  twins: {
+    id: "twins", name: "Ножницы", tag: "Парные клинки",
+    desc: "Быстрые и короткие. Удар сразу после рывка вдвое сильнее.",
+    kind: "melee", auto: true, dmg: 31, rpm: 290, mag: 1, reload: 0, spread: 0.75, pellets: 1,
+    range: 3.1, falloff: 9, crit: 0.18, pierce: 2, aoe: 0, charge: 0, kick: 0.25, color: 0x5fe3d0, cost: 180,
+    model: "w_twins", length: 0.6,
+  },
+  cannon: {
+    id: "cannon", name: "Паровоз", tag: "Ручная пушка",
+    desc: "Чугунное ядро катится сквозь толпу и взрывается о стену.",
+    kind: "ball", auto: true, dmg: 98, rpm: 78, mag: 4, reload: 1.9, spread: 0.004, pellets: 1,
+    range: 90, falloff: 90, crit: 0.05, pierce: 99, aoe: 4.2, charge: 0, kick: 2.3, color: 0xffb45c, cost: 460,
+    model: "w_cannon", length: 0.8,
+  },
+  mine: {
+    id: "mine", name: "Закладка", tag: "Миномёт",
+    desc: "Угольки липнут куда попало и ждут врага. Перезарядка взрывает все сразу.",
+    kind: "mine", auto: true, dmg: 135, rpm: 125, mag: 6, reload: 1.7, spread: 0.004, pellets: 1,
+    range: 60, falloff: 60, crit: 0.05, pierce: 0, aoe: 4.8, charge: 0, kick: 1.1, color: 0xff7a2e, cost: 400,
+    model: "w_mine", length: 0.65,
+  },
+  hammer: {
+    id: "hammer", name: "Паровой молот", tag: "Кувалда",
+    desc: "Держи, чтобы набрать пар, и отпусти. Полный удар раскидывает всех вокруг.",
+    kind: "melee", auto: true, dmg: 150, rpm: 95, mag: 1, reload: 0, spread: 1.15, pellets: 1,
+    range: 4, falloff: 9, crit: 0.05, pierce: 8, aoe: 4.6, charge: 0.6, kick: 1.6, color: 0xffc860, cost: 200,
+    model: "w_hammer", length: 1.1,
+  },
+  thread: {
+    id: "thread", name: "Веретено", tag: "Лучевая винтовка",
+    desc: "Луч разгорается, пока держишь его на одном враге. До двух с половиной раз.",
+    kind: "beam", auto: true, dmg: 8, rpm: 800, mag: 90, reload: 1.6, spread: 0, pellets: 1,
+    range: 60, falloff: 60, crit: 0.05, pierce: 0, aoe: 0, charge: 0, kick: 0.05, color: 0xb98bff, cost: 360,
+    model: "w_thread", length: 1,
+  },
+  pleiad: {
+    id: "pleiad", name: "Плеяда", tag: "Звёздный жезл",
+    desc: "Три звезды сами ищут цель и набирают силу в полёте. Стреляй издалека.",
+    kind: "star", auto: true, dmg: 21, rpm: 135, mag: 12, reload: 1.5, spread: 0.16, pellets: 3,
+    range: 90, falloff: 90, crit: 0.08, pierce: 0, aoe: 0, charge: 0, kick: 0.7, color: 0xffe9a0, cost: 440,
+    model: "w_pleiad", length: 0.95,
+  },
+  scythe: {
+    id: "scythe", name: "Месяц", tag: "Коса",
+    desc: "Широкий взмах. Каждый задетый враг приближает заклинания на четверть секунды.",
+    kind: "melee", auto: true, dmg: 72, rpm: 112, mag: 1, reload: 0, spread: 1.4, pellets: 1,
+    range: 4.4, falloff: 9, crit: 0.06, pierce: 10, aoe: 0, charge: 0, kick: 0.8, color: 0xb98bff, cost: 200,
+    model: "w_scythe", length: 1.2,
+  },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+
+/** Shots that fly on their own: the drawing and the hits live in `Shots`. */
+export const FLYING = ["arrow", "disc", "needle", "star", "ball", "mine", "swift"] as const;
+export type FlyingKind = (typeof FLYING)[number];
+export const isFlying = (k: string): k is FlyingKind => (FLYING as readonly string[]).includes(k);

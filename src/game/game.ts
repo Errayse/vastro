@@ -9,13 +9,13 @@ import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed
 import { BIOMES } from "./data/biomes";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, type Profile, type Settings } from "./data/meta";
+import { DIFFICULTIES, kitOf, levelFromXp, loadProfile, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { QUEST_INFO, type Letter } from "./data/story";
-import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
-import { UPGRADES } from "./data/tree";
-import { ELEMENT_COLOR, ELEMENTS, WEAPONS, type Element, type WeaponId } from "./data/weapons";
+import { applyTree, flagsOf, UPGRADES, type Flag } from "./data/tree";
+import { ELEMENT_COLOR, isFlying, ELEMENTS, WEAPONS, type Element, type WeaponId } from "./data/weapons";
 import { Body } from "./player/body";
 import { center, Combat, hex, spellScale } from "./player/combat";
 import { Hazards } from "./player/hazards";
@@ -96,6 +96,8 @@ export class Game {
   profile: Profile;
   stats: Stats = baseStats();
   build: Build = {};
+  /** Rules of the tree nodes the hero has taken. */
+  rules: ReadonlySet<Flag> = new Set();
   difficulty = 0;
   stage = 0;
   /** The host's checksum of this island, and its parts if they had to be sent. */
@@ -1056,8 +1058,8 @@ export class Game {
       case "throw": {
         const def = WEAPONS[f.w];
         audio.shot(f.w, { at: f.p, vol: 0.5, weight: 0.4 });
-        if (def.kind === "arrow" || def.kind === "disc" || def.kind === "needle") {
-          this.shots.own({ kind: def.kind, p: f.p, v: f.v, grav: def.kind === "arrow" ? 9 : 0, r: 0, dmg: 0, el: "none", life: 2.4, home: 0, pierce: def.pierce }, false);
+        if (isFlying(def.kind)) {
+          this.shots.own({ kind: def.kind, p: f.p, v: f.v, from: f.p, grav: ({ arrow: 9, ball: 13, mine: 20 } as Record<string, number>)[def.kind] ?? 0, r: 0, dmg: 0, el: "none", life: 2.4, home: 0, pierce: def.pierce }, false);
         }
         break;
       }
@@ -1068,6 +1070,16 @@ export class Game {
           const b = f.b[0];
           const l = b ? Math.hypot(b.x - m.x, b.y - m.y, b.z - m.z) : 0;
           if (b && l > 0.5) fx.flame(m, { x: (b.x - m.x) / l, y: (b.y - m.y) / l, z: (b.z - m.z) / l }, Math.max(l, 6), { x: 0, y: 0, z: 0 });
+          break;
+        }
+        if (WEAPONS[f.w].kind === "melee") {
+          audio.play("shot_match", { at: f.a, vol: 0.5 });
+          f.b.slice(1).forEach((b, i) => fx.beam(f.b[i], b, WEAPONS[f.w].color, 0.14, 0.16));
+          break;
+        }
+        if (WEAPONS[f.w].kind === "beam") {
+          audio.play("shot_thread", { at: f.a, vol: 0.35, gap: 0.12 });
+          for (const b of f.b) fx.beam(at ?? f.a, b, WEAPONS[f.w].color, 0.1, 0.1);
           break;
         }
         audio.shot(f.w, { at: f.a, vol: 0.5, weight: 0.4 });
@@ -1251,13 +1263,14 @@ export class Game {
   recalc() {
     const s = baseStats();
     CLASSES[this.profile.cls].apply(s);
+    applyTree(s, takenBy(this.profile));
+    this.rules = flagsOf(takenBy(this.profile));
     for (const u of UPGRADES) {
-      if (u.cls && u.cls !== this.profile.cls) continue;
       const l = this.profile.upgrades[u.id] ?? 0;
       if (l) u.apply?.(s, l);
     }
     for (const [id, n] of Object.entries(this.build)) PERK_BY_ID.get(id)?.apply?.(s, n);
-    s.maxHp = Math.round(s.maxHp * s.hpMul);
+    settle(s);
     const grew = s.maxHp - this.stats.maxHp;
     this.stats = s;
     if (grew > 0 && this.playing) this.hp += grew;
@@ -1276,14 +1289,17 @@ export class Game {
     }
   }
 
+  get standing() {
+    return !this.downed && !this.dead;
+  }
   /** Share of health lost, for everything that grows with danger. */
   get wounds() {
     return clamp01(1 - this.hp / this.stats.maxHp);
   }
   /** A shield above the usual limit; the extra part melts away on its own. */
-  addShield(v: number) {
+  addShield(v: number, share = 0.6) {
     if (this.downed || this.dead || v <= 0) return;
-    this.overCap = Math.max(this.stats.shield, this.stats.maxHp * 0.6);
+    this.overCap = Math.max(this.stats.shield, this.stats.maxHp * share);
     this.shield = Math.min(Math.max(this.shield, this.overCap), this.shield + v);
   }
   canBleed(share: number) {
@@ -1305,7 +1321,7 @@ export class Game {
   /** Small repeated harm: it neither pushes nor gives a moment of safety. */
   chip(dmg: number) {
     if (this.downed || this.dead || dmg <= 0 || this.shielded) return;
-    dmg *= (1 - this.stats.armor) * this.skills.taken();
+    dmg *= (1 - this.stats.armor) * this.stats.taken * this.skills.taken();
     this.lastHurt = 0;
     const absorbed = Math.min(this.shield, dmg);
     this.shield -= absorbed;
@@ -1330,7 +1346,7 @@ export class Game {
     const { body, stats, build } = this;
     if (body.invuln > 0 || this.downed || this.dead || dmg <= 0) return;
     if (this.shielded) return;
-    dmg *= (1 - stats.armor) * this.skills.taken();
+    dmg *= (1 - stats.armor) * stats.taken * this.skills.taken();
     if (this.inDome) dmg *= 0.7;
     this.lastHurt = 0;
     const absorbed = Math.min(this.shield, dmg);
@@ -1632,9 +1648,9 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 && !this.build.berserk ? 5 : 0)) * dt);
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 && !this.build.berserk ? 5 : 0)) * s.regenMul * dt);
     if (this.shield > s.shield) this.shield = Math.max(s.shield, this.shield - (this.lastHurt > 3 ? 12 : 4) * dt);
-    else if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * dt);
+    else if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * s.shieldRate * dt);
   }
 
   /** Burning, frozen and charged enemies carry their element until it runs out. */
@@ -2252,7 +2268,7 @@ export class Game {
     const slot = combat.slots[combat.cur];
     this.store.set({
       hud: {
-        hp: this.hp, maxHp: stats.maxHp, shield: this.shield, maxShield: stats.shield, ammo: slot.ammo, mag: combat.magOf(slot.id),
+        hp: this.hp, maxHp: stats.maxHp, shield: this.shield, maxShield: stats.shield, ammo: slot.ammo, mag: combat.weapon.kind === "melee" ? 0 : combat.magOf(slot.id),
         reloading: combat.reloadT > 0 ? 1 - combat.reloadT / combat.reloadDur : 0, weapon: slot.id, other: combat.slots[1 - combat.cur].id, charge: combat.charge,
         spells: combat.spells.map((s) => ({ id: s.id, cd: Math.max(0, s.cd), max: s.max })), dashes: body.dashes, maxDashes: stats.dashes, dashFill: body.dashFill,
         hook: body.hook ? 0 : clamp01(1 - body.hookCd / (3.6 * stats.hookCd)), sparks: this.sparks, level: this.hud.level, xp: this.hud.xp, time: this.hud.time,
