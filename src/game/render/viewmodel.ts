@@ -1,43 +1,123 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { clamp, damp, lerp } from "../core/util";
-import { WEAPONS, type WeaponId } from "../data/weapons";
+import { Spring } from "../core/spring";
+import { clamp, clamp01, damp, lerp, smoothstep } from "../core/util";
+import type { ClassId } from "../data/classes";
 import type { GunGear, SkinId } from "../data/gear";
+import { WEAPONS, type WeaponId } from "../data/weapons";
 import { weaponMesh } from "./actors";
+import { GRIPS, makeArms, type Arms, type Grip } from "./arms";
+import { aimUniforms, disposeGun, ironEye, type Eye } from "./dress";
+import { BEATS, blowAt, FENCES, HOLDS, mirrored, type Blow, type Fence, type Key } from "./holds";
 import { shared } from "./materials";
-import { disposeGun } from "./dress";
 import { surfaces } from "./surface";
 
-interface Pose {
-  x: number;
-  y: number;
-  z: number;
-  s: number;
+/** A weapon ready for the hands. */
+interface Held {
+  /** Turns around the right hand. */
+  hold: THREE.Group;
+  gun: THREE.Mesh;
+  /** The second of a pair, in the left hand. */
+  twin: THREE.Group | null;
+  eye: Eye;
+  /** The middle of the muzzle and the place under the barrel where the magazine goes in, from the right hand. */
+  muzzle: THREE.Vector3;
+  mag: THREE.Vector3;
+  left: THREE.Vector3;
 }
-const POSE: Record<WeaponId, Pose> = {
-  revolver: { x: 0.2, y: -0.17, z: -0.42, s: 0.95 },
-  smg: { x: 0.2, y: -0.2, z: -0.42, s: 0.85 },
-  shotgun: { x: 0.2, y: -0.2, z: -0.46, s: 0.85 },
-  rail: { x: 0.2, y: -0.21, z: -0.5, s: 0.75 },
-  launcher: { x: 0.23, y: -0.23, z: -0.46, s: 0.8 },
-  tesla: { x: 0.21, y: -0.2, z: -0.46, s: 0.8 },
-  bow: { x: 0.2, y: -0.2, z: -0.5, s: 0.8 },
-  flame: { x: 0.22, y: -0.22, z: -0.46, s: 0.85 },
-  disc: { x: 0.21, y: -0.21, z: -0.46, s: 0.85 },
-  needle: { x: 0.2, y: -0.19, z: -0.44, s: 0.9 },
-  salute: { x: 0.2, y: -0.2, z: -0.46, s: 0.85 },
-  spinner: { x: 0.24, y: -0.25, z: -0.5, s: 0.8 },
-  match: { x: 0.27, y: -0.27, z: -0.42, s: 0.8 },
-  hopper: { x: 0.2, y: -0.2, z: -0.44, s: 0.85 },
-  swift: { x: 0.21, y: -0.2, z: -0.46, s: 0.85 },
-  twins: { x: 0.25, y: -0.23, z: -0.38, s: 0.85 },
-  cannon: { x: 0.23, y: -0.23, z: -0.46, s: 0.8 },
-  mine: { x: 0.22, y: -0.22, z: -0.44, s: 0.85 },
-  hammer: { x: 0.28, y: -0.32, z: -0.42, s: 0.75 },
-  thread: { x: 0.2, y: -0.2, z: -0.5, s: 0.8 },
-  pleiad: { x: 0.2, y: -0.2, z: -0.48, s: 0.8 },
-  scythe: { x: 0.28, y: -0.34, z: -0.42, s: 0.75 },
-};
+
+export interface HandState {
+  speed: number;
+  grounded: boolean;
+  sliding: boolean;
+  dx: number;
+  dy: number;
+  reload: number;
+  vy: number;
+  charge: number;
+  visible: boolean;
+  guard?: number;
+  /** The aim button is held. */
+  aim?: boolean;
+  /** Where the shots go on the screen, from -1 to 1. */
+  at?: { x: number; y: number };
+  aspect?: number;
+}
+
+const REST: Key = [0.2, -0.17, -0.44, 0.4, 0.8, -0.3];
+/** Distance from the eye to a sight. */
+const EYE = { window: 0.27, scope: 0.2, iron: 0.36 } as const;
+
+const lerpKey = (a: Key, b: Key, k: number) => a.map((v, i) => v + (b[i] - v) * k) as unknown as Key;
+
+/** The left hand lies under the barrel with the fingers pointing forward and to the right. */
+const UNDER = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0.1, 0.995, 0).normalize(), new THREE.Vector3(-0.776, 0.078, -0.626).normalize(), new THREE.Vector3(-0.622, 0.063, 0.78).normalize()));
+/** Over a handle, palm down. */
+const OVER = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)));
+
+const TRAIL = 40;
+const TRAIL_LIFE = 0.13;
+/** The light a blade leaves in the air, in the space of the eye. */
+class Trail {
+  readonly mesh: THREE.Mesh;
+  private readonly at = new Float32Array(TRAIL * 6);
+  private readonly age = new Float32Array(TRAIL * 2).fill(9);
+  private n = 0;
+  constructor() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(this.at, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute("aAge", new THREE.BufferAttribute(this.age, 1).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute("aEdge", new THREE.BufferAttribute(Float32Array.from({ length: TRAIL * 2 }, (_, i) => i % 2), 1));
+    g.setIndex(Array.from({ length: TRAIL - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3]).flat());
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: new THREE.Color() }, uK: { value: 1 } },
+      vertexShader: "attribute float aAge, aEdge; varying float vA, vE; void main(){ vA = aAge; vE = aEdge; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `varying float vA, vE; uniform vec3 uC; uniform float uK;
+        void main(){ float a = clamp(1.0 - vA, 0.0, 1.0); float edge = smoothstep(0.0, 0.85, vE) * smoothstep(1.0, 0.95, vE); float hot = smoothstep(0.78, 0.95, vE) * smoothstep(1.0, 0.96, vE);
+          gl_FragColor = vec4((uC * edge * 0.55 + (uC + 0.5) * hot * 0.9) * a * a * uK, 1.0); }`,
+    }));
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 5;
+  }
+  /** Adds the blade as it is now: its root and its tip. */
+  add(root: THREE.Vector3, tip: THREE.Vector3) {
+    this.at.copyWithin(6, 0, (TRAIL - 1) * 6);
+    this.age.copyWithin(2, 0, (TRAIL - 1) * 2);
+    this.at.set([root.x, root.y, root.z, tip.x, tip.y, tip.z]);
+    this.age[0] = this.age[1] = 0;
+    this.n = Math.min(TRAIL, this.n + 1);
+  }
+  start(color: number, power: number) {
+    this.age.fill(9);
+    this.n = 0;
+    const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
+    u.uC.value.set(color);
+    u.uK.value = power;
+  }
+  update(dt: number) {
+    let live = 0;
+    for (let i = 0; i < this.n * 2; i++) if ((this.age[i] += dt / TRAIL_LIFE) < 1) live++;
+    // What was never written lies on the last real place, so that no stray corner is drawn.
+    for (let i = Math.max(this.n, 1); i < TRAIL; i++) for (let k = 0; k < 6; k++) this.at[i * 6 + k] = this.at[(Math.max(this.n, 1) - 1) * 6 + k];
+    this.mesh.visible = live > 2;
+    if (!this.mesh.visible) return;
+    this.mesh.geometry.getAttribute("position").needsUpdate = this.mesh.geometry.getAttribute("aAge").needsUpdate = true;
+  }
+  dispose() {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+  }
+}
+
+/** Scratch space of one frame. */
+const P = new THREE.Vector3();
+const P2 = new THREE.Vector3();
+const Q = new THREE.Quaternion();
+const Q2 = new THREE.Quaternion();
+const E = new THREE.Euler(0, 0, 0, "YXZ");
+const SR = new THREE.Vector3();
+const SL = new THREE.Vector3();
+const X = new THREE.Vector3(1, 0, 0);
 
 /** The star of a shot seen from behind, and two crossed tongues that run forward from the muzzle. */
 function FLASH() {
@@ -48,33 +128,51 @@ function FLASH() {
   return g;
 }
 
-/** The gun in the player's hands: sway, bob, recoil spring, reload and swap motion. */
+/** The gun in the player's hands: sway, bob, recoil springs, aiming, reload and swap motion, blows and the arms that do it all. */
 export class ViewModel {
   readonly root = new THREE.Group();
-  private readonly guns = new Map<WeaponId, THREE.Mesh>();
+  private readonly guns = new Map<WeaponId, Held>();
   private readonly flash: THREE.Mesh;
   private readonly light: THREE.PointLight;
   private readonly palm: THREE.Mesh;
+  private readonly shell: THREE.Mesh;
+  private readonly trail: Trail;
+  private arms: Arms | null = null;
+  private armsKey = "";
   private cur: WeaponId = "revolver";
-  private kick = 0;
-  private kickV = 0;
-  private roll = 0;
+  /** What the shot does to the weapon: back into the shoulder, nose up, nose aside, roll, and a sideways shove. */
+  private readonly back = new Spring(260, 24);
+  private readonly rise = new Spring(210, 19);
+  private readonly aside = new Spring(190, 17);
+  private readonly roll = new Spring(170, 15);
+  /** Pain, landings and stopped blades push the hands down. */
+  private readonly sink = new Spring(150, 17);
   private swayX = 0;
   private swayY = 0;
   private swapT = 1;
   private bob = 0;
+  private breath = 0;
   private flashT = 0;
   private castT = 1;
-  private castColor = new THREE.Color();
+  private readonly castColor = new THREE.Color();
+  private throwT = 1;
   private lift = 0;
-  /** The blow under way: where it goes, how long it takes, how far it is. */
-  private swingT = 1;
-  private swingDur = 0.25;
-  private swingSide = 1;
-  private swingBig = 0;
+  /** 0 at the hip, 1 at the eye. */
+  private sight = 0;
+  private grounded = true;
+  /** The blow under way. */
+  private blow: { r: Blow | null; l: Blow | null; fromR: Key; fromL: Key; t: number; dur: number; big: boolean } | null = null;
+  private stop = 0;
+  private poseR: Key = REST;
+  private poseL: Key = REST;
+  private drawn = 0;
+  private guard = 0;
 
-  /** `look` tells how a weapon left the bench. */
-  constructor(private readonly scene: THREE.Scene, private readonly look: (id: WeaponId) => { finish?: SkinId; gear?: GunGear }) {
+  /** `look` tells how a weapon left the bench, `who` whose arms these are. */
+  /** Whose hands these are when it is not the hero of the profile. */
+  hero: ClassId | null = null;
+
+  constructor(private readonly scene: THREE.Scene, private readonly look: (id: WeaponId) => { finish?: SkinId; gear?: GunGear }, private readonly who: (cls: ClassId | null) => { cls: ClassId; skin?: SkinId } = (cls) => ({ cls: cls ?? "gunner" })) {
     scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x5a4a60, 1.5));
     const key = new THREE.DirectionalLight(0xfff0d8, 2.3);
     key.position.set(-0.6, 1, 0.7);
@@ -120,132 +218,422 @@ export class ViewModel {
             gl_FragColor = vec4((uC * (0.25 * f + veil * 1.5) + core * (uC + 0.7)) * uA * 1.4, 1.0); }`,
       }),
     );
-    this.root.add(this.flash, this.palm);
+    // A fresh magazine on its way to the gun.
+    this.shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.04, 6, 14), new THREE.MeshStandardMaterial({ color: 0xc08a48, metalness: 0.9, roughness: 0.3, emissive: 0xffa040, emissiveIntensity: 0.25 }));
+    this.shell.visible = false;
+    this.trail = new Trail();
+    this.root.add(this.flash, this.palm, this.shell, this.trail.mesh);
+  }
+
+
+  /** The arms of the hero who plays now. */
+  private dressArms() {
+    const { cls, skin } = this.who(this.hero);
+    const key = `${cls}/${skin ?? ""}`;
+    if (key === this.armsKey) return;
+    this.armsKey = key;
+    if (this.arms) {
+      this.root.remove(this.arms.right.mesh, this.arms.left.mesh);
+      this.arms.dispose();
+    }
+    this.arms = makeArms(cls, skin);
+    this.root.add(this.arms.right.mesh, this.arms.left.mesh);
+  }
+
+  private make(id: WeaponId): Held {
+    const { finish, gear } = this.look(id);
+    const h = HOLDS[id];
+    const gun = weaponMesh(id, true, finish, gear);
+    const hold = new THREE.Group();
+    const from = (z: number, y: number, x = 0) => new THREE.Vector3(x, y - h.grip[1], z - h.grip[0]).multiplyScalar(h.scale);
+    gun.scale.setScalar(h.scale);
+    gun.position.copy(from(0, 0));
+    hold.add(gun);
+    gun.geometry.computeBoundingBox();
+    const box = gun.geometry.boundingBox as THREE.Box3;
+    // The bore: the middle of whatever stands closest to the muzzle.
+    const pos = gun.geometry.getAttribute("position");
+    let y = 0;
+    let n = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getZ(i) > box.min.z + WEAPONS[id].length * 0.06) continue;
+      y += pos.getY(i);
+      n++;
+    }
+    let twin: THREE.Group | null = null;
+    if (FENCES[id]?.pair) {
+      twin = new THREE.Group();
+      const second = new THREE.Mesh(gun.geometry, gun.material);
+      second.scale.copy(gun.scale);
+      second.position.copy(gun.position);
+      twin.add(second);
+      this.root.add(twin);
+    }
+    this.root.add(hold);
+    const eye = (gun.userData.eye as Eye | undefined) ?? (h.scope ? { z: h.scope[0], y: h.scope[1], kind: "scope" as const } : ironEye(gun, id));
+    return { hold, gun, twin, eye, muzzle: from(box.min.z, y / Math.max(1, n)), mag: from(-WEAPONS[id].length * 0.12, box.min.y * 0.7), left: h.left ? from(h.left.at[0], h.left.at[1]) : new THREE.Vector3() };
+  }
+
+  /** Builds weapons ahead of time, so that the first change of hands costs nothing. */
+  ready(ids: readonly WeaponId[]) {
+    this.dressArms();
+    for (const id of ids) if (!this.guns.has(id)) this.guns.set(id, this.make(id));
+    this.show();
+  }
+  private show() {
+    for (const [k, h] of this.guns) {
+      h.hold.visible = k === this.cur;
+      if (h.twin) h.twin.visible = k === this.cur;
+    }
   }
 
   setWeapon(id: WeaponId) {
-    if (!this.guns.has(id)) {
-      const { finish, gear } = this.look(id);
-      const m = weaponMesh(id, true, finish, gear);
-      // A blade turns around the hand, not around its middle.
-      if (WEAPONS[id].kind === "melee") {
-        const back = WEAPONS[id].length * 0.36;
-        m.geometry.translate(0, 0, -back);
-        for (const c of m.children) c.position.z -= back;
-      }
-      this.guns.set(id, m);
-      this.root.add(m);
+    const fresh = !this.guns.has(id);
+    if (fresh) this.guns.set(id, this.make(id));
+    if (id === this.cur && !fresh) return;
+    if (id !== this.cur) {
+      this.swapT = 0;
+      this.blow = null;
+      this.sight = 0;
+      this.poseR = FENCES[id]?.rest ?? REST;
+      this.poseL = mirrored(this.poseR);
     }
-    if (id !== this.cur) this.swapT = 0;
     this.cur = id;
-    for (const [k, m] of this.guns) m.visible = k === id;
+    this.dressArms();
+    this.show();
   }
 
   /** The bench changed something: the weapons are put together anew. */
   refit() {
-    for (const m of this.guns.values()) {
-      this.root.remove(m);
-      disposeGun(m);
+    const ids = [...this.guns.keys()];
+    this.clearGuns();
+    this.armsKey = "";
+    this.ready(ids.includes(this.cur) ? ids : [this.cur, ...ids]);
+  }
+  private clearGuns() {
+    for (const h of this.guns.values()) {
+      this.root.remove(h.hold);
+      if (h.twin) this.root.remove(h.twin);
+      disposeGun(h.gun);
     }
     this.guns.clear();
-    this.setWeapon(this.cur);
+  }
+
+  /** How far the weapon is raised to the eye, and what the eye looks through. */
+  get aiming() {
+    const eye = this.guns.get(this.cur)?.eye.kind ?? "iron";
+    return { k: this.sight, eye: WEAPONS[this.cur].kind === "melee" ? ("iron" as const) : eye };
   }
 
   shot(kick: number, color: number) {
-    this.kickV += 3.2 * kick;
-    this.roll = (Math.random() - 0.5) * 0.12 * Math.min(kick, 1.4);
+    const w = HOLDS[this.cur].weight;
+    // Through a sight the shoulder takes the push: the weapon goes back more than it jumps.
+    const free = lerp(1, 0.42, this.sight);
+    const k = kick ** 0.75;
+    this.back.v += (4.2 * k * lerp(1, 0.7, this.sight)) / w ** 0.4;
+    this.rise.v += (7.2 * k * free) / w ** 0.6;
+    this.aside.v += ((Math.random() - 0.42) * 3.4 * k * free) / w ** 0.5;
+    this.roll.v += (Math.random() - 0.5) * 5 * k * free;
+    this.back.k = 300 / w;
+    this.rise.k = 230 / w;
     this.flashT = 1;
-    (this.flash.material as THREE.ShaderMaterial).uniforms.uC.value.set(color);
-    (this.flash.material as THREE.ShaderMaterial).uniforms.uR.value = Math.random() * 6;
+    const u = (this.flash.material as THREE.ShaderMaterial).uniforms;
+    u.uC.value.set(color);
+    u.uR.value = Math.random() * 6;
     this.light.color.set(color);
   }
-  swing(side: number, big: boolean, dur: number) {
-    this.swingT = 0;
-    this.swingDur = dur;
-    this.swingSide = side;
-    this.swingBig = big ? 1 : 0;
+
+  /** Blow `step` of a series (0, 1, 2), or the strong one after a held button. */
+  swing(step: number, heavy: boolean, dur: number) {
+    const f = FENCES[this.cur];
+    if (!f) return;
+    const i = ((step % 3) + 3) % 3;
+    const b = heavy ? f.heavy : f.chain[i];
+    const who = heavy ? "both" : (f.pair?.[i] ?? "r");
+    const big = heavy || i === 2;
+    this.blow = { r: who !== "l" ? b : null, l: f.pair && who !== "r" ? (b.map(mirrored) as unknown as Blow) : null, fromR: this.poseR, fromL: this.poseL, t: 0, dur: Math.max(0.12, dur), big };
+    this.trail.start(WEAPONS[this.cur].color, big ? 1.25 : 0.85);
+    this.drawn = 0;
+  }
+  /** The blade met something: it stops for a blink. `hard` is stone and iron, which throw it back. */
+  struck(power: number, hard = false) {
+    this.stop = Math.max(this.stop, 0.035 + 0.045 * power);
+    this.sink.v -= 0.5 * power;
+    this.roll.v += (Math.random() - 0.5) * 6 * power;
+    if (!hard) return;
+    this.back.v += 3.2 * power;
+    this.rise.v += 5 * power;
+  }
+  /** Pain runs through the hands. */
+  flinch(power: number) {
+    this.sink.v -= 1.1 * power;
+    this.rise.v += 2.4 * power;
+    this.roll.v += (Math.random() < 0.5 ? -1 : 1) * 4 * power;
   }
   cast(color: number) {
     this.castT = 0;
     this.castColor.set(color);
   }
+  /** The left hand throws the harpoon or a flare. */
+  toss() {
+    this.throwT = 0;
+  }
 
   /** Muzzle position in view space, for tracers. */
   muzzleLocal(out: THREE.Vector3) {
-    const p = POSE[this.cur];
-    return out.set(p.x, p.y + 0.05, p.z - WEAPONS[this.cur].length * p.s * 0.55);
+    const h = this.guns.get(this.cur);
+    if (!h) return out.set(0.2, -0.15, -0.9);
+    return out.copy(h.muzzle).applyQuaternion(h.hold.quaternion).add(h.hold.position);
   }
 
-  update(dt: number, o: { speed: number; grounded: boolean; sliding: boolean; dx: number; dy: number; reload: number; vy: number; charge: number; visible: boolean; guard?: number }) {
+  update(dt: number, o: HandState) {
     this.root.visible = o.visible;
-    const p = POSE[this.cur];
-    const g = this.guns.get(this.cur);
-    // Critically damped recoil spring.
-    const k = 260;
-    this.kickV += (-k * this.kick - 26 * this.kickV) * dt;
-    this.kick = clamp(this.kick + this.kickV * dt, -0.1, 0.5);
-    this.roll = damp(this.roll, 0, 12, dt);
+    const h = this.guns.get(this.cur);
+    const w = HOLDS[this.cur];
+    const blade = WEAPONS[this.cur].kind === "melee";
     this.swayX = damp(this.swayX, clamp(-o.dx * 0.0011, -0.05, 0.05), 10, dt);
     this.swayY = damp(this.swayY, clamp(o.dy * 0.0011, -0.05, 0.05), 10, dt);
     this.lift = damp(this.lift, clamp(-o.vy * 0.004, -0.05, 0.07), 9, dt);
-    this.swapT = Math.min(1, this.swapT + dt / 0.26);
-    this.castT = Math.min(1, this.castT + dt / 0.45);
+    if (o.grounded && !this.grounded) this.sink.v -= 0.55;
+    this.grounded = o.grounded;
+    this.swapT = Math.min(1, this.swapT + dt / 0.3);
+    this.castT = Math.min(1, this.castT + dt / 0.5);
+    this.throwT = Math.min(1, this.throwT + dt / 0.42);
+    this.breath += dt;
     if (o.grounded && !o.sliding) this.bob += o.speed * dt * 1.08;
-    const amp = o.grounded && !o.sliding ? Math.min(o.speed / 9, 1.2) : 0.15;
+    const busy = o.reload > 0 || this.swapT < 0.8 || blade;
+    this.sight = clamp01(damp(this.sight, o.aim && !busy ? 1.02 : -0.02, w.weight > 1.2 ? 13 : 17, dt));
+    const hip = 1 - this.sight;
+    const still = lerp(0.12, 1, hip);
+    const amp = (o.grounded && !o.sliding ? Math.min(o.speed / 9, 1.2) : 0.15) * still;
+    const sway = { x: this.swayX * lerp(0.35, 1, hip), y: this.swayY * lerp(0.35, 1, hip) };
     const bx = Math.sin(this.bob) * 0.013 * amp;
-    const by = -Math.abs(Math.cos(this.bob)) * 0.012 * amp;
-    const sw = 1 - (1 - this.swapT) ** 2;
-    const re = o.reload > 0 ? Math.sin(Math.min(1, o.reload) * Math.PI) : 0;
-    const shake = o.charge > 0 ? (Math.random() - 0.5) * 0.006 * o.charge : 0;
-    if (g) {
-      g.scale.setScalar(p.s);
-      g.position.set(
-        p.x + bx + this.swayX + shake,
-        p.y + by + this.swayY + this.lift - (1 - sw) * 0.35 - re * 0.09 + shake,
-        p.z + this.kick * 0.3 + o.charge * 0.03,
-      );
-      g.rotation.set(
-        this.kick * 0.85 + re * 0.75 - (1 - sw) * 0.9 + this.swayY * 1.4,
-        this.swayX * 2 + 0.03 + re * 0.25,
-        this.roll + (o.sliding ? 0.3 : 0) + re * 0.5 + this.swayX * 1.6,
-      );
-      if (WEAPONS[this.cur].kind === "melee") {
-        this.swingT = Math.min(1, this.swingT + dt / this.swingDur);
-        const t = this.swingT;
-        // Fast through the target, slow back to rest.
-        const cut = t < 0.45 ? 1 - (1 - t / 0.45) ** 2 : 1 - ((t - 0.45) / 0.55) ** 2;
-        const s = this.swingSide * cut;
-        g.position.x += -0.16 * cut - 0.12 * s;
-        g.position.y += 0.1 * cut + o.charge * 0.1;
-        g.position.z -= 0.16 * cut;
-        g.rotation.x += 0.75 - cut * (0.75 + 0.55 * this.swingBig) + o.charge * 0.9;
-        g.rotation.y += 0.3 + 1.25 * s;
-        g.rotation.z += -0.25 - 0.9 * s;
-        // A raised blade lies across the view.
-        const up = o.guard ?? 0;
-        g.position.x -= 0.2 * up;
-        g.position.y += 0.13 * up;
-        g.rotation.x += 0.35 * up;
-        g.rotation.y += 1.15 * up;
-        g.rotation.z += 0.5 * up;
+    const by = -Math.abs(Math.cos(this.bob)) * 0.012 * amp + Math.sin(this.breath * 1.7) * 0.0022 * still;
+    const sw = 1 - (1 - this.swapT) ** 3;
+    const back = this.back.update(dt);
+    const rise = this.rise.update(dt);
+    const aside = this.aside.update(dt);
+    const roll = this.roll.update(dt);
+    const sink = this.sink.update(dt);
+    const shake = o.charge > 0 ? (Math.random() - 0.5) * 0.005 * o.charge * still : 0;
+    this.guard = o.guard ?? 0;
+    this.root.position.set(0, 0, 0);
+    if (h && this.arms) {
+      if (blade) this.fence(dt, h, o);
+      else {
+        const re = reloading(o.reload);
+        h.hold.position.set(w.rest[0], w.rest[1], w.rest[2]);
+        E.set(re.tilt * 0.42, 0.03 + re.tilt * 0.3, re.tilt * 0.55);
+        if (this.sight > 0) {
+          // The eye, the sight and the target on one line.
+          P.set(0, h.eye.y - w.grip[1], h.eye.z - w.grip[0]).multiplyScalar(w.scale);
+          const k = smoothstep(0, 1, this.sight);
+          h.hold.position.lerp(P2.set(-P.x, -P.y, -EYE[h.eye.kind] - P.z), k);
+          E.y *= 1 - k;
+        }
+        h.hold.position.y -= re.tilt * 0.03;
+        h.hold.position.z += re.bump * 0.02;
+        E.x += re.bump * 0.05;
+        h.hold.rotation.copy(E);
       }
-      this.flash.position.set(g.position.x - 0.005, g.position.y + 0.055 + this.kick * 0.1, g.position.z - WEAPONS[this.cur].length * p.s * 0.52);
+      const { position: p } = h.hold;
+      p.x += bx + sway.x + shake + aside * 0.012;
+      p.y += by + sway.y + this.lift * still - (1 - sw) * 0.36 + shake + sink * 0.5;
+      p.z += back * 0.42 + o.charge * (blade ? 0 : 0.03);
+      Q.setFromEuler(E.set(rise * 0.62 - (1 - sw) * 0.95 + sway.y * 1.4 * still, sway.x * 2 * still + aside * 0.32, roll * 0.3 + (o.sliding ? 0.3 * hip : 0) + sway.x * 1.6 * still));
+      h.hold.quaternion.premultiply(Q);
+      if (h.twin) {
+        h.twin.position.x += bx + sway.x + shake;
+        h.twin.position.y += by + sway.y + this.lift - (1 - sw) * 0.36 + sink * 0.5;
+        h.twin.position.z += back * 0.42;
+        h.twin.quaternion.premultiply(Q);
+      }
+      h.hold.updateMatrix();
+      this.pose(dt, h, o, blade);
+      this.muzzleLocal(this.flash.position);
+      this.flash.quaternion.copy(h.hold.quaternion);
+      if (blade) this.streak();
+      // A telescope fills the view: the weapon itself would only be in the way.
+      if (h.eye.kind === "scope" && this.sight > 0.86) this.root.position.y = -9;
     }
+    this.trail.update(dt);
     this.flashT = Math.max(0, this.flashT - dt * 17);
     (this.flash.material as THREE.ShaderMaterial).uniforms.uA.value = this.flashT;
-    this.flash.scale.setScalar(0.7 + this.flashT * 0.6);
+    this.flash.scale.setScalar((0.7 + this.flashT * 0.6) * lerp(1, 0.55, this.sight));
     this.light.position.copy(this.flash.position);
     this.light.intensity = this.flashT * 5 + (1 - this.castT) * 2;
+    if (o.at) aimUniforms.uAim.value.set(o.at.x, o.at.y);
+    aimUniforms.uAspect.value = o.aspect ?? 16 / 9;
+    aimUniforms.uLive.value = 1;
+  }
+
+  /** Blades: a blow, a raised guard, a blow being gathered, or rest. */
+  private fence(dt: number, h: Held, o: HandState) {
+    const f = FENCES[this.cur] as Fence;
+    this.drawn = damp(this.drawn, this.blow && this.blow.t < BEATS.end ? 0 : Math.min(1, o.charge * 2.2), 15, dt);
+    let calm = lerpKey(f.rest, f.guard, this.guard);
+    if (this.drawn > 0.001) calm = lerpKey(calm, f.heavy[0], smoothstep(0, 1, this.drawn));
+    const calmL = f.pair ? mirrored(calm) : calm;
+    const b = this.blow;
+    if (this.stop > 0) this.stop -= dt;
+    else if (b) {
+      const was = b.t;
+      b.t += dt / b.dur;
+      // The trail follows the true curve, however few frames the blow takes.
+      if (was < BEATS.end + 0.05 && b.t > BEATS.wind * 0.6) this.steps = { from: Math.max(was, BEATS.wind * 0.6), to: Math.min(b.t, BEATS.end + 0.05) };
+    }
+    const follow = (blow: Blow | null, from: Key, now: Key, rest: Key): Key => {
+      if (b && blow && b.t < HOLD_BLOW && this.guard < 0.3) return blowAt(from, blow, b.t);
+      const k = 1 - Math.exp(-(this.guard > 0.05 || this.drawn > 0.05 ? 24 : 9) * dt);
+      return lerpKey(now, rest, k);
+    };
+    this.poseR = follow(b?.r ?? null, b?.fromR ?? REST, this.poseR, calm);
+    if (f.pair) this.poseL = follow(b?.l ?? null, b?.fromL ?? REST, this.poseL, calmL);
+    if (b && b.t > HOLD_BLOW + 1.5) this.blow = null;
+    place(h.hold, this.poseR);
+    if (h.twin) place(h.twin, this.poseL);
+  }
+  private steps: { from: number; to: number } | null = null;
+
+  private streak() {
+    const s = this.steps;
+    const b = this.blow;
+    this.steps = null;
+    if (!s || !b || s.to <= s.from) return;
+    const { length } = WEAPONS[this.cur];
+    const w = HOLDS[this.cur];
+    const blow = b.r ?? b.l;
+    const from = b.r ? b.fromR : b.fromL;
+    if (!blow) return;
+    const tip = (-length * 0.5 - w.grip[0]) * w.scale;
+    const root = tip * (this.cur === "hammer" || this.cur === "scythe" ? 0.62 : 0.3);
+    const n = Math.min(14, Math.ceil((s.to - s.from) / 0.03));
+    for (let i = 1; i <= n; i++) {
+      const [x, y, z, yaw, pitch, roll] = blowAt(from, blow, lerp(s.from, s.to, i / n));
+      Q2.setFromEuler(E.set(pitch, yaw, roll));
+      this.trail.add(P.set(0, 0, root).applyQuaternion(Q2).add(P2.set(x, y, z)), SR.set(0, 0, tip).applyQuaternion(Q2).add(P2));
+    }
+  }
+
+  /** Puts both hands where the weapon and the moment want them. */
+  private pose(dt: number, h: Held, o: HandState, blade: boolean) {
+    const { right, left } = this.arms as Arms;
+    const w = HOLDS[this.cur];
+    const { hold } = h;
+    const quick = 1 - Math.exp(-22 * dt);
+    SR.set(0.23, -0.36, 0.1);
+    SL.set(-0.23, -0.36, 0.1);
+    Q.copy(hold.quaternion).multiply(Q2.setFromAxisAngle(X, -w.lean));
+    right.reach(hold.position, Q, SR, false);
+    right.close(blade ? GRIPS.fist : GRIPS.trigger, quick);
+
+    // The left hand: at its place on the weapon, or away on business of its own.
+    let grip: Grip = GRIPS.loose;
+    let flat = false;
+    if (h.twin) {
+      P.copy(h.twin.position);
+      Q.copy(h.twin.quaternion).multiply(Q2.setFromAxisAngle(X, -w.lean));
+      grip = GRIPS.fist;
+    } else if (w.left) {
+      P.copy(h.left).applyQuaternion(hold.quaternion).add(hold.position);
+      Q.copy(hold.quaternion);
+      if (w.left.way === "under") {
+        Q.multiply(UNDER);
+        grip = GRIPS.under;
+        flat = true;
+      } else if (w.left.way === "over") {
+        Q.multiply(OVER);
+        grip = GRIPS.fist;
+      } else {
+        Q.multiply(Q2.setFromAxisAngle(X, -(w.left.lean ?? w.lean)));
+        grip = w.left.way === "cup" ? GRIPS.cup : GRIPS.fist;
+        if (w.left.way === "cup") P.add(P2.set(-0.012, -0.012, -0.022).applyQuaternion(hold.quaternion));
+      }
+    } else {
+      // A free hand keeps the balance: low and open, higher when the blade is raised to block.
+      const g = this.guard;
+      const s = this.blow ? Math.sin(clamp01(this.blow.t) * Math.PI) : 0;
+      P.set(-0.2 - 0.03 * s + 0.1 * g, -0.22 - 0.03 * s + 0.1 * g + Math.sin(this.breath * 1.7) * 0.003 + this.lift, -0.4 + 0.07 * s - 0.05 * g);
+      P.y += Math.sin(this.bob) * 0.008 - (1 - Math.min(1, this.swapT * 1.4)) * 0.3;
+      Q.setFromEuler(E.set(0.35 + 0.3 * g, -0.35 - 0.5 * g, 0.3));
+    }
+    this.shell.visible = false;
+    if (o.reload > 0 && !blade) {
+      const r = o.reload;
+      // To the magazine, down with it, back with a fresh one, and home.
+      const out = P2.copy(h.mag).applyQuaternion(hold.quaternion).add(hold.position);
+      const go = smoothstep(0.04, 0.2, r) * (1 - smoothstep(0.86, 0.99, r));
+      const down = smoothstep(0.24, 0.42, r) * (1 - smoothstep(0.55, 0.77, r));
+      out.x -= 0.07 * down;
+      out.y -= 0.34 * down;
+      out.z += 0.12 * down;
+      P.lerp(out, go);
+      Q2.setFromEuler(E.set(0.5, -0.55, 0.75));
+      Q.slerp(Q2, go);
+      if (go > 0.5) {
+        grip = GRIPS.pinch;
+        flat = false;
+      }
+      this.shell.visible = r > 0.45 && r < 0.82;
+    }
+    if (this.throwT < 1) {
+      const t = this.throwT;
+      const k = Math.sin(Math.min(1, t * 1.25) * Math.PI) * 0.999;
+      P.lerp(P2.set(-0.17, -0.09 + 0.05 * k, lerp(-0.3, -0.62, smoothstep(0.05, 0.35, t))), Math.max(0, k) ** 0.7);
+      Q.slerp(Q2.setFromEuler(E.set(0.25, -0.05, 0.5)), Math.max(0, k));
+      if (t < 0.75) grip = GRIPS.open;
+      flat = false;
+    }
     const c = this.castT < 1 ? Math.sin(this.castT * Math.PI) : 0;
+    if (c > 0) {
+      P.lerp(P2.set(-0.15, -0.13 + 0.03 * c, -0.48 - 0.08 * c), smoothstep(0, 0.7, c));
+      // The palm faces ahead and up, the spell sits before it.
+      Q.slerp(Q2.setFromEuler(E.set(1.05, -0.5, 0.95)), smoothstep(0, 0.7, c));
+      grip = GRIPS.open;
+      flat = false;
+    }
+    left.reach(P, Q, SL, flat);
+    left.close(grip, quick);
+    if (this.shell.visible) {
+      left.palm(this.shell.position);
+      this.shell.position.y += 0.025;
+      this.shell.rotation.set(0.3, 0, 0.35);
+    }
     const pm = (this.palm.material as THREE.ShaderMaterial).uniforms;
     pm.uA.value = c;
     pm.uC.value.copy(this.castColor);
-    this.palm.position.set(lerp(-0.34, -0.16, c), lerp(-0.4, -0.12, c), -0.5 - c * 0.12);
-    this.palm.scale.setScalar(0.6 + c * 1.5);
+    this.palm.visible = c > 0;
+    if (c > 0) {
+      left.palm(this.palm.position);
+      this.palm.position.add(P2.set(0.01, 0.055, -0.045));
+      this.palm.scale.setScalar(0.35 + c * 1.05);
+    }
   }
 
   dispose() {
     this.scene.clear();
-    for (const g of this.guns.values()) disposeGun(g);
+    this.clearGuns();
+    this.arms?.dispose();
+    this.trail.dispose();
+    for (const m of [this.flash, this.palm, this.shell]) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
   }
+}
+
+/** How long the blade stays where the blow left it, waiting for the next one: a share of the blow. */
+const HOLD_BLOW = 1.15;
+
+function place(g: THREE.Object3D, [x, y, z, yaw, pitch, roll]: Key) {
+  g.position.set(x, y, z);
+  g.quaternion.setFromEuler(E.set(pitch, yaw, roll));
+}
+
+/** The weapon during a reload: how far it is turned toward the free hand, and the knock when the magazine goes in. */
+function reloading(r: number) {
+  if (r <= 0) return { tilt: 0, bump: 0 };
+  const tilt = smoothstep(0, 0.18, r) * (1 - smoothstep(0.84, 1, r));
+  const knock = (at: number) => Math.max(0, 1 - Math.abs(r - at) / 0.05);
+  return { tilt, bump: knock(0.24) * -0.8 + knock(0.79) * 1.6 };
 }

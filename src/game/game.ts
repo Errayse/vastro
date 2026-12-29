@@ -33,7 +33,7 @@ import { IslandView } from "./player/island";
 import { Meter } from "./player/meter";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
-import { Avatars, Enemies, makeKeeper, type Keeper } from "./render/actors";
+import { Avatars, Enemies, jolt, makeKeeper, type Keeper } from "./render/actors";
 import { loadModels, PROP_MODELS } from "./render/assets";
 import { drawChart, type ChartImage } from "./render/chart";
 import { Environment, QUALITY } from "./render/env";
@@ -42,6 +42,7 @@ import { patchFog, shared } from "./render/materials";
 import { Phials } from "./render/props";
 import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
 import { View } from "./render/view";
+import { onScreen, slowed, steadied, zoomed } from "./render/aim";
 import { ViewModel } from "./render/viewmodel";
 import { ClientSession, HostSession, type Me, type Session } from "./session";
 import {
@@ -245,7 +246,9 @@ export class Game {
     this.input = new Input(gl);
     this.overlay = new Overlay(hud);
     this.fx = new Fx(this.view.scene);
-    this.vm = new ViewModel(this.view.gunScene, (id) => ({ finish: finishFor(this.profile, id), gear: this.profile.gear[id] }));
+    this.vm = new ViewModel(this.view.gunScene, (id) => ({ finish: finishFor(this.profile, id), gear: this.profile.gear[id] }), (cls) => ({ cls: cls ?? this.profile.cls, skin: skinFor(this.profile, cls ?? undefined) }));
+    this.fx.onSolid = (p, n) => this.knock(p, n, 0.6);
+    this.fx.onBlast = (p, r) => this.env?.blast(p, r);
     this.fx.density = DENSITY[this.profile.settings.quality];
     this.fx.casings.onTouch = (p) => this.audio.play(Math.random() < 0.5 ? "casing_1" : "casing_2", { at: p, vol: 0.4, vary: 0.15, gap: 0.05 });
     this.fx.shards.onTouch = (p) => this.audio.play("shard_break", { at: p, vol: 0.3, vary: 0.25, gap: 0.09 });
@@ -1063,6 +1066,8 @@ export class Game {
           const v = this.enemies.views.get(id);
           if (!v) continue;
           v.flash = Math.max(v.flash, 0.7);
+          // A mate's shot: nobody says where it came from, so it pushes the enemy back.
+          jolt(v, { x: -Math.sin(v.yaw), z: -Math.cos(v.yaw) }, clamp(0.3 + dmg / 70, 0.3, 1.1));
           if (this.world.camp) this.meter.add(this.clock, dmg, crit === 1);
           overlay.number(center(v), dmg, crit === 1, hex(ELEMENT_COLOR[ELEMENTS[el] ?? "none"]), id + 1e5);
         }
@@ -1718,6 +1723,7 @@ export class Game {
     this.hurtFx = Math.min(1, this.hurtFx + 0.35 + dmg / stats.maxHp);
     this.shake(clamp(dmg / 40, 0.25, 0.8));
     this.audio.play("hurt", { vary: 0.1 });
+    this.vm.flinch(clamp(dmg / 30, 0.4, 1.3));
     const dx = from.x - body.p.x;
     const dz = from.z - body.p.z;
     this.overlay.hurtFrom(Math.atan2(dx, dz));
@@ -1785,8 +1791,15 @@ export class Game {
     if (d < 34) this.shake(v * (1 - d / 34) * 0.8);
   }
   kick(k: number) {
-    this.punch.vy += k * 0.85;
-    this.punch.vx += (Math.random() - 0.5) * k * 0.5;
+    // The aim itself is moved by `Recoil`; this is only the shudder on top, the same for every hero.
+    const m = 1 - 0.45 * this.vm.aiming.k;
+    this.punch.vy += k * 0.42 * m;
+    this.punch.vx += (Math.random() - 0.5) * k * 0.4 * m;
+  }
+  /** Something solid was hit: things on the island sway, trees drop leaves. */
+  knock(p: V3, n: V3, power: number) {
+    const what = this.env?.knock(p, n, power);
+    if (what?.startsWith("tree")) this.fx.burst({ ...p, y: p.y + 2.2 }, { n: Math.ceil(3 * power), color: this.world.biome.grassB, color2: this.world.biome.tip, speed: 1.6, size: 0.16, life: 1.5, gravity: 2.4, drag: 1.6, add: 0, spread: 1.3, shape: SHAPE.shard });
   }
   get runTime() {
     return this.hud.time;
@@ -1806,7 +1819,8 @@ export class Game {
     const set = this.profile.settings;
     const control = input.locked && modal === "none" && !this.downed && !this.dead;
     const look = input.locked && modal === "none";
-    if (look) body.turn(input.dx, input.dy, set.sensitivity, set.invertY);
+    if (look) body.turn(input.dx, input.dy, slowed(set.sensitivity, this.vm.aiming), set.invertY);
+    if (dt > 0) body.recoil.update(dt);
     this.interpolate(dt);
 
     if (dt > 0) {
@@ -1879,7 +1893,9 @@ export class Game {
     const b = this.hud.active >= 0 ? this.world.pois.filter((p) => p.kind === "beacon")[this.hud.active] : null;
     const bd = b ? Math.hypot(b.x - body.p.x, b.z - body.p.z) : 99;
     audio.loop("beacon_loop", b && bd < 40 ? 0.7 * (1 - bd / 40) : 0, 0.8 + (this.hud.beacons[this.hud.active] ?? 0) * 0.6);
+    const at = onScreen(cam, body.look());
     this.vm.update(dt || real * 0.0001, {
+      aim: control && input.down("aim") && !body.hook, at, aspect: cam.aspect,
       speed: body.speed, grounded: body.grounded, sliding: body.sliding, dx: look ? input.dx : 0, dy: look ? input.dy : 0,
       reload: combat.reloadT > 0 ? 1 - combat.reloadT / combat.reloadDur : 0, vy: body.v.y, charge: combat.charge,
       visible: !this.downed && !this.dead && !posing,
@@ -1887,7 +1903,7 @@ export class Game {
     this.post(real);
     this.overlay.draw(dt, cam, {
       crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" && !this.abyss.here ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
-      spread: combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
+      spread: (combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom) * steadied(this.vm.aiming), hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(), aiming: this.vm.aiming, at,
     });
     // Shards nobody has looked at call again every now and then.
     this.nagT = this.picks.length && modal === "none" ? this.nagT + real : 0;
@@ -1921,6 +1937,7 @@ export class Game {
   }
   private throwHook() {
     this.audio.play("grapple_fire");
+    this.vm.toss();
     const h = this.hookTarget();
     if (!h) {
       this.body.hookCd = 0.4;
@@ -2215,13 +2232,13 @@ export class Game {
       const eye = this.downed ? 0.45 : body.eye;
       cam.position.set(body.p.x, body.p.y + eye - this.dip, body.p.z);
       cam.rotation.set(
-        body.pitch + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + Math.PI + p.x * 0.35 + n(27) * sh * 0.05,
+        body.pitch + body.recoil.y + p.y * 0.35 + n(31) * sh * 0.05, body.yaw + body.recoil.x + Math.PI + p.x * 0.35 + n(27) * sh * 0.05,
         this.tilt + n(23) * sh * 0.05 + (this.downed ? 0.35 : 0), "YXZ",
       );
     }
     const boost = clamp((body.speed - 9) * 0.55, 0, 13) + (body.dashT > 0 ? 6 : 0) + (body.lungeT > 0 ? 16 : 0) + (body.gliding ? 4 : 0) + (this.skills.barrage > 0 ? 3 : 0);
     this.fov = damp(this.fov, this.profile.settings.fov + (dt > 0 ? boost : 0), 9, real);
-    view.setFov(this.fov);
+    view.setFov(zoomed(this.fov, this.vm.aiming));
     cam.updateMatrixWorld();
   }
 
@@ -2351,6 +2368,7 @@ export class Game {
       return;
     }
     this.flareT = 0.6;
+    this.vm.toss();
     const eye = this.body.eyePos();
     const d = this.body.look();
     const t = Math.max(1, (this.world.raycast(eye, d, THROW)?.t ?? THROW) - 0.6);
@@ -2856,7 +2874,7 @@ export class Game {
   private hintText(): string {
     if (this.hint === 0 || this.abyss.here) return "";
     // The beacons are explained where they stand.
-    if (this.world.camp && this.hint > 6) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
+    if (this.world.camp && this.hint > 7) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
     this.hintT += 0.07;
     const { keys } = this.profile.settings;
     const k = (id: Bind) => label(keys, id);
@@ -2864,6 +2882,7 @@ export class Game {
       [`${walkKeys(keys)}: бег. Мышь: обзор. ${k("jump")}: прыжок, ещё раз в воздухе`, () => this.hintT > 5],
       [`${k("dash")}: рывок. Во время рывка ты неуязвим`, () => this.hintT > 5],
       [`${keyOf(keys, "hook") === "Mouse2" ? "Правая кнопка мыши" : k("hook")}: гарпун. Цепляется за всё, даже за врагов`, () => this.hintT > 6],
+      [`${k("aim")}: прицелиться. Коллиматор с верстака почти гасит отдачу. Кнопку можно сменить в настройках`, () => this.hintT > 6],
       [`${k("slide")}: подкат. Со склона он разгоняет, прыжок сохранит скорость`, () => this.hintT > 5],
       [`${k("skill")}: способность героя`, () => this.hintT > 6],
       [`${k("spell1")} и ${k("spell2")}: заклинания. Огонь по льду даёт паровой взрыв`, () => this.hintT > 6],

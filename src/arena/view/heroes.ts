@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { wrapAngle, type V3 } from "../../game/core/util";
+import { clamp, wrapAngle, type V3 } from "../../game/core/util";
 import type { ClassId } from "../../game/data/classes";
 import { WEAPONS } from "../../game/data/weapons";
-import { handOf, makeRig, play, weaponMesh, type Rig } from "../../game/render/actors";
+import { handOf, makeRig, play, settle, weaponMesh, type Push, type Rig } from "../../game/render/actors";
 import { HEROES, type ArmId, type GunId } from "../data";
 import { HF, type HeroSnap } from "../protocol";
 
@@ -18,6 +18,8 @@ interface Figure {
   swingBig: number;
   guardK: number;
   flash: number;
+  /** The blow that still runs through the body. */
+  push: Push;
   fallen: boolean;
   /** Seconds since the hero fell. */
   downT: number;
@@ -28,6 +30,7 @@ export class Heroes {
   readonly group = new THREE.Group();
   private readonly list = new Map<number, Figure>();
   private readonly at = new THREE.Vector3();
+  private readonly tip = new THREE.Quaternion();
 
   constructor(private readonly scene: THREE.Scene, private readonly shadow: boolean) {
     scene.add(this.group);
@@ -48,7 +51,7 @@ export class Heroes {
     blade.castShadow = this.shadow;
     blade.scale.setScalar(1.35);
     this.group.add(blade);
-    const f: Figure = { cls, rig, hand: handOf(rig), blade, swingT: 9, swingDur: 0.3, swingSide: 1, swingBig: 0, guardK: 0, flash: 0, fallen: false, downT: 9 };
+    const f: Figure = { cls, rig, hand: handOf(rig), blade, swingT: 9, swingDur: 0.3, swingSide: 1, swingBig: 0, guardK: 0, flash: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, fallen: false, downT: 9 };
     this.group.add(rig.root);
     this.list.set(slot, f);
     return f;
@@ -62,9 +65,14 @@ export class Heroes {
     f.swingSide = step % 2 ? 1 : -1;
     f.swingBig = heavy || step === 2 ? 1 : 0;
   }
-  hurt(slot: number) {
+  /** A hit from the side `d` looks away from. */
+  hurt(slot: number, d: { x: number; z: number }, power: number) {
     const f = this.list.get(slot);
-    if (f) f.flash = 1;
+    if (!f) return;
+    f.flash = 1;
+    const l = Math.hypot(d.x, d.z) || 1;
+    f.push.vx = clamp(f.push.vx + (d.x / l) * 5 * power, -7, 7);
+    f.push.vz = clamp(f.push.vz + (d.z / l) * 5 * power, -7, 7);
   }
   /** Where a weapon in a hero's hands ends. */
   muzzle(h: HeroSnap, arm: ArmId | GunId): V3 {
@@ -80,6 +88,7 @@ export class Heroes {
       f.swingT += dt;
       f.guardK += ((h.flags & HF.guard ? 1 : 0) - f.guardK) * Math.min(1, dt * 16);
       f.flash = Math.max(0, f.flash - dt * 7);
+      settle(f.push, dt);
       if (dead && !f.fallen) f.downT = 0;
       f.fallen = dead;
       f.downT += dt;
@@ -108,6 +117,13 @@ export class Heroes {
       const wind = h.flags & HF.wind ? 1 : 0;
       root.rotation.y = h.yaw + turn * 0.5 * cut;
       if (cut > 0) root.rotation.x = 0.16 * cut + 0.12 * f.swingBig * cut;
+      if (Math.abs(f.push.x) + Math.abs(f.push.z) > 0.002) {
+        const lean = Math.hypot(f.push.x, f.push.z);
+        root.quaternion.premultiply(this.tip.setFromAxisAngle(this.at.set(f.push.z / lean, 0, -f.push.x / lean), lean * 1.2));
+        root.position.x += f.push.x * 0.3;
+        root.position.z += f.push.z * 0.3;
+        root.updateMatrixWorld();
+      }
       if (f.hand) f.hand.getWorldPosition(this.at);
       else this.at.set(h.x - Math.cos(h.yaw) * 0.35, h.y + 1.2, h.z + Math.sin(h.yaw) * 0.35);
       const g = f.guardK;

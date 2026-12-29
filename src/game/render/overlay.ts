@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clamp, clamp01, type V3 } from "../core/util";
+import type { Aiming } from "./aim";
 import type { ChartImage } from "./chart";
 
 interface Num {
@@ -56,6 +57,7 @@ export class Overlay {
   private nums: Num[] = [];
   private hit = 0;
   private hitCrit = false;
+  private hitDull = false;
   private killT = 0;
   private hurts: { a: number; t: number }[] = [];
   private readonly v = new THREE.Vector3();
@@ -104,8 +106,10 @@ export class Overlay {
   word(p: V3, text: string, color: string) {
     this.nums.push({ p: { ...p, y: p.y + 1.2 }, text, color, crit: true, size: 21, t: 0, life: 1.1, vx: 0, key: -1, sum: 0 });
   }
-  hitmark(crit: boolean) {
+  /** `dull`: the blow landed, but a shell or a ward took most of it. */
+  hitmark(crit: boolean, dull = false) {
     this.hit = 1;
+    this.hitDull = dull;
     this.hitCrit = crit;
   }
   kill() {
@@ -135,12 +139,13 @@ export class Overlay {
     return { x: (x * 0.5 + 0.5) * this.w, y: (-y * 0.5 + 0.5) * this.h, behind, dist };
   }
 
-  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null }) {
+  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, this.w, this.h);
     c.textAlign = "center";
     c.textBaseline = "middle";
+    if (o.crosshair && o.aiming?.eye === "scope" && o.aiming.k > 0.7) this.scope(clamp01((o.aiming.k - 0.7) / 0.25), o.at);
     this.markers(cam, o.markers);
     this.numbers(dt, cam);
     const cx = this.w / 2;
@@ -321,7 +326,46 @@ export class Overlay {
     c.restore();
   }
 
-  private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean }) {
+  /** The spyglass: a round picture in a brass rim, everything else is dark. */
+  private scope(k: number, at = { x: 0, y: 0 }) {
+    const c = this.ctx;
+    // The tube lags behind the shot a little, the cross always shows where it goes.
+    const x = this.w / 2 + (at.x * this.w) / 2;
+    const y = this.h / 2 - (at.y * this.h) / 2;
+    const R = Math.min(this.w, this.h) * 0.43;
+    const mx = this.w / 2 + (x - this.w / 2) * 0.4;
+    const my = this.h / 2 + (y - this.h / 2) * 0.4;
+    c.globalAlpha = k;
+    c.fillStyle = "#070a12";
+    c.beginPath();
+    c.rect(0, 0, this.w, this.h);
+    c.arc(mx, my, R, 0, Math.PI * 2, true);
+    c.fill();
+    for (const [r, w, ink] of [[R + 5, 12, "#5d3b1e"], [R + 4, 7, "#c08b4a"], [R, 1.5, "#ffe2a8"]] as const) {
+      c.strokeStyle = ink;
+      c.lineWidth = w;
+      c.beginPath();
+      c.arc(mx, my, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.strokeStyle = "rgba(10,14,24,.8)";
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [from, to, w] of [[R * 0.04, R * 0.5, 1.2], [R * 0.5, R * 0.93, 4]]) {
+        c.lineWidth = w;
+        c.beginPath();
+        c.moveTo(x + dx * from, y + dy * from);
+        c.lineTo(x + dx * to, y + dy * to);
+        c.stroke();
+      }
+    }
+    c.fillStyle = "#ff5a48";
+    c.beginPath();
+    c.arc(x, y, 1.8, 0, 7);
+    c.fill();
+    c.globalAlpha = 1;
+  }
+
+  private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     this.spread += (o.spread - this.spread) * (1 - Math.exp(-18 * dt));
     const { color: ink, size } = this.aim;
@@ -338,12 +382,20 @@ export class Overlay {
       }
       c.stroke();
     };
-    lines("rgba(6,18,30,.65)", 2.5 + 2 * size);
-    lines(ink, 2 * size);
+    // At the eye the sight itself shows where the shot goes: the lines on the glass step aside.
+    const free = 1 - clamp01((o.aiming?.k ?? 0) * 1.6);
+    c.globalAlpha = free;
+    if (free > 0.02) {
+      lines("rgba(6,18,30,.65)", 2.5 + 2 * size);
+      lines(ink, 2 * size);
+    }
+    // Open sights keep the point: a doll's front sight is too thick to aim small.
+    c.globalAlpha = o.aiming && o.aiming.eye !== "iron" ? free : 1;
     c.fillStyle = ink;
     c.beginPath();
     c.arc(cx, cy, 1.5 * size, 0, 7);
     c.fill();
+    c.globalAlpha = 1;
     if (o.hookReady && o.hookAim) {
       c.strokeStyle = "rgba(120,240,220,.85)";
       c.lineWidth = 2;
@@ -366,7 +418,7 @@ export class Overlay {
       const k = this.killT > 0;
       const s = k ? 9 + (1 - this.killT) * 7 : 7 + this.hit * 3;
       c.globalAlpha = k ? this.killT : this.hit;
-      c.strokeStyle = k ? "#ff5c8a" : this.hitCrit ? "#ffd35c" : "#ffffff";
+      c.strokeStyle = k ? "#ff5c8a" : this.hitDull ? "#9aa6b8" : this.hitCrit ? "#ffd35c" : "#ffffff";
       c.lineWidth = k ? 3.4 : 2.4;
       c.beginPath();
       for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {

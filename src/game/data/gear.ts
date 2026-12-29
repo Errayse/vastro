@@ -10,6 +10,8 @@ export interface GunDef extends WeaponDef {
   far: number;
   /** Speed of arrows, discs, needles and coals. */
   speed: number;
+  /** Share of the recoil that is left while aiming. */
+  steady: number;
   /** An element some of the shots carry, and how often. */
   proc: Element;
   procK: number;
@@ -52,9 +54,9 @@ export const FITS: readonly FitDef[] = [
   F("long", "barrel", "Длинный ствол", "+35% к дальности и полёту снаряда, разброс −40%", "Темп −6%", 25, "far", 0xc79a5b, (d) => { d.range *= 1.35; d.falloff *= 1.35; d.speed *= 1.3; d.spread *= d.kind === "arc" || d.kind === "cone" ? 1 : 0.6; faster(d, 0.94); }),
   F("heavy", "barrel", "Литой ствол", "+18% к урону", "Отдача +35%, темп −8%", 35, "casings", 0x7d86a8, (d) => { d.dmg *= 1.18; d.kick *= 1.35; faster(d, 0.92); }),
   F("brake", "barrel", "Дульный тормоз", "Отдача −50%, темп +6%", "Дальность −10%", 25, "recoil", 0xe0b878, (d) => { d.kick *= 0.5; d.range *= 0.9; d.falloff *= 0.9; faster(d, 1.06); }),
-  F("lens", "sight", "Стеклянный прицел", "+8% к шансу крита", "Перезарядка −8%", 30, "lens", 0x8fe8ff, (d) => { d.crit += 0.08; d.reload /= 0.92; }),
+  F("lens", "sight", "Коллиматор", "Красная точка, отдача в прицеле −40%, +8% к шансу крита", "Перезарядка −8%", 30, "lens", 0x8fe8ff, (d) => { d.crit += 0.08; d.steady *= 0.6; d.reload /= 0.92; }),
   F("needle_eye", "sight", "Игольное ушко", "+35% урона по слабому месту", "Остальной урон −5%", 35, "mask", 0xff8ad8, (d) => { d.weak *= 1.35 / 0.95; d.dmg *= 0.95; }),
-  F("spyglass", "sight", "Подзорная труба", `+25% урона дальше ${FAR} м`, "Вблизи −5%", 30, "harpoon", 0xb39bff, (d) => { d.far *= 1.25 / 0.95; d.dmg *= 0.95; }),
+  F("spyglass", "sight", "Подзорная труба", `Приближает в 2,5 раза, +25% урона дальше ${FAR} м`, "Вблизи −5%", 30, "harpoon", 0xb39bff, (d) => { d.far *= 1.25 / 0.95; d.dmg *= 0.95; }),
   F("bigdrum", "mag", "Глубокий барабан", "+40% к магазину", "Перезарядка −15%", 30, "drum", 0xc79a5b, (d) => { d.mag *= 1.4; d.reload /= 0.85; }),
   F("latch", "mag", "Быстрая защёлка", "+35% к скорости перезарядки", "Магазин −10%", 25, "hands", 0x7dffc8, (d) => { d.reload /= 1.35; d.mag *= 0.9; }),
   F("spring", "mag", "Лёгкая пружина", "+15% к темпу стрельбы", "Магазин −15%", 35, "spring", 0xffd34d, (d) => { d.mag *= 0.85; faster(d, 1.15); }),
@@ -75,7 +77,7 @@ export const TEMPER_DMG = 0.06;
 
 /** The weapon as it comes off the bench. Without gear every number stays as it was. */
 export function gunDef(id: WeaponId, gear?: GunGear): GunDef {
-  const d: GunDef = { ...WEAPONS[id], weak: 1, far: 1, speed: 1, proc: "none", procK: 0 };
+  const d: GunDef = { ...WEAPONS[id], weak: 1, far: 1, speed: 1, steady: 1, proc: "none", procK: 0 };
   if (!gear) return d;
   d.dmg *= 1 + TEMPER_DMG * Math.min(TEMPER_MAX, gear.lvl);
   for (const slot of slotsOf(id)) {

@@ -26,12 +26,53 @@ export interface EnemyView extends EnemySnap {
   hop: number;
   /** Turns made by a rolling wheel. */
   spin: number;
+  /** The blow still felt: how far the body is pushed over in the world, and how fast. `jolted` counts the seconds since. */
+  push: Push;
+  jolted: number;
 }
 
 export function weakPoint(e: EnemyView): V3 & { r: number } {
   const d = ENEMIES[e.type];
   const s = e.status & SF.elite ? 1.3 : 1;
   return { x: e.x + Math.sin(e.yaw) * d.weak.z * s, y: e.y + d.weak.y * s, z: e.z + Math.cos(e.yaw) * d.weak.z * s, r: d.weak.r * s };
+}
+
+/** How easily a body is shaken: a shade flies back, the ringer only shudders. */
+const LIGHTNESS = Object.fromEntries(ENEMY_IDS.map((id) => {
+  const { r, h } = ENEMIES[id];
+  return [id, id === "dummy" ? 1 : Math.max(0.2, Math.min(1.15, (0.6 + 0.35 * r * h) ** -0.7))];
+})) as Record<EnemyId, number>;
+/** After this the body stands as if nothing had happened. */
+const JOLT = 0.8;
+
+/** How far a body is pushed over, and how fast. */
+export interface Push { x: number; z: number; vx: number; vz: number }
+/** The body swings back and stands still again. */
+export function settle(p: Push, dt: number) {
+  for (let left = Math.min(dt, 0.05); left > 1e-5; left -= 0.01) {
+    const h = Math.min(left, 0.01);
+    p.vx += (-300 * p.x - 15 * p.vx) * h;
+    p.vz += (-300 * p.z - 15 * p.vz) * h;
+    p.x += p.vx * h;
+    p.z += p.vz * h;
+  }
+}
+
+/** A hit goes through a body along `d`; `power` is about 1 for a heavy shot. */
+export function jolt(v: EnemyView, d: { x: number; z: number }, power: number) {
+  const l = Math.hypot(d.x, d.z) || 1;
+  const k = 6.2 * LIGHTNESS[v.type] * power * (v.state === ES.frozen ? 0.25 : 1);
+  const { push } = v;
+  push.vx += (d.x / l) * k;
+  push.vz += (d.z / l) * k;
+  // Rapid fire adds up only so far.
+  const most = 9 * LIGHTNESS[v.type];
+  const now = Math.hypot(push.vx, push.vz);
+  if (now > most) {
+    push.vx *= most / now;
+    push.vz *= most / now;
+  }
+  v.jolted = 0;
 }
 
 interface Swarm {
@@ -46,6 +87,8 @@ export interface Rig {
   actions: Map<string, THREE.AnimationAction>;
   current: string;
   uFx: { value: THREE.Vector4 };
+  /** The bone that bends under a blow, once it has been looked for. */
+  spine?: THREE.Object3D | null;
 }
 
 export function makeRig(name: string, glow: number, scale: number, shadow: boolean, tint = 0xffffff, skin?: SkinId): Rig {
@@ -94,6 +137,9 @@ export class Enemies {
   private readonly P = new THREE.Vector3();
   private readonly Q = new THREE.Quaternion();
   private readonly S = new THREE.Vector3();
+  private readonly T = new THREE.Quaternion();
+  private readonly B = new THREE.Quaternion();
+  private readonly A = new THREE.Vector3();
   private readonly E = new THREE.Euler(0, 0, 0, "YXZ");
 
   constructor(scene: THREE.Scene, private readonly shadow: boolean) {
@@ -139,7 +185,7 @@ export class Enemies {
     for (const s of list) {
       const v = this.views.get(s.id);
       if (!v || v.type !== s.type) {
-        this.views.set(s.id, { ...s, flash: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0 });
+        this.views.set(s.id, { ...s, flash: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, jolted: 9 });
         continue;
       }
       if (v.state !== s.state) v.stateT = 0;
@@ -188,6 +234,7 @@ export class Enemies {
       v.age += dt;
       v.stateT += dt;
       v.flash = Math.max(0, v.flash - dt * 7);
+      const shaken = this.shaken(v, dt);
       const elite = v.status & SF.elite ? 1.3 : 1;
       const born = v.state === ES.spawn ? clamp01(v.stateT / (ENEMIES[v.type].boss ? 2.4 : 0.6)) : 1;
       const grow = 1 - (1 - born) ** 3;
@@ -203,11 +250,17 @@ export class Enemies {
       if (SKINNED.includes(v.type)) {
         const r = this.rigFor(v);
         r.root.position.set(v.x, v.y - (1 - grow) * 3, v.z);
-        r.root.rotation.y = v.yaw;
+        r.root.rotation.set(0, v.yaw, 0);
+        if (shaken) {
+          r.root.quaternion.premultiply(this.T);
+          r.root.position.x += v.push.x * 0.3;
+          r.root.position.z += v.push.z * 0.3;
+        }
         r.root.scale.setScalar(elite * (0.4 + 0.6 * grow));
         r.uFx.value.set(v.flash, frozen, burn, 0);
         this.animate(r, v);
         r.mixer.update(v.state === ES.frozen ? 0 : dt);
+        if (shaken) this.bend(r);
         continue;
       }
       const s = this.swarms.get(v.type);
@@ -215,6 +268,15 @@ export class Enemies {
       const i = s.n++;
       this.pose(v, dt, moving);
       this.S.multiplyScalar(elite * Math.max(grow, 0.02));
+      if (shaken) {
+        // Flyers are thrown aside, those on the ground lean away and are pressed together.
+        const far = ENEMIES[v.type].flying ? 0.85 : 0.4;
+        this.P.x += v.push.x * far;
+        this.P.z += v.push.z * far;
+        this.Q.premultiply(this.T);
+        const flat = Math.min(0.2, Math.hypot(v.push.x, v.push.z) * 0.55);
+        this.S.set(this.S.x * (1 + flat * 0.5), this.S.y * (1 - flat), this.S.z * (1 + flat * 0.5));
+      }
       this.M.compose(this.P, this.Q, this.S);
       s.mesh.setMatrixAt(i, this.M);
       s.fx.setXYZW(i, v.flash, frozen, burn + (v.status & SF.elite ? 0.5 : 0), (v.id * 0.37) % 1);
@@ -237,6 +299,35 @@ export class Enemies {
         this.corpses.splice(i, 1);
       }
     }
+  }
+
+  /** Moves the blow on through the body. Leaves the lean in `T`; false when there is nothing to show. */
+  private shaken(v: EnemyView, dt: number) {
+    if (v.jolted > JOLT) return false;
+    v.jolted += dt;
+    const { push } = v;
+    if (v.jolted > JOLT) {
+      push.x = push.z = push.vx = push.vz = 0;
+      return false;
+    }
+    settle(push, dt);
+    const lean = Math.hypot(push.x, push.z);
+    this.T.setFromAxisAngle(this.A.set(push.z, 0, -push.x).multiplyScalar(1 / (lean || 1)), lean * 1.25);
+    return true;
+  }
+  /** The upper body goes further than the feet. */
+  private bend(r: Rig) {
+    if (r.spine === undefined) {
+      r.spine = null;
+      r.root.traverse((o) => { if (/spine1$/i.test(o.name)) r.spine = o; });
+    }
+    const { spine } = r;
+    if (!spine?.parent) return;
+    r.root.updateMatrixWorld();
+    spine.parent.getWorldQuaternion(this.Q);
+    // The lean is given in the world: carry it over into the space of the bone.
+    this.B.copy(this.Q).invert().multiply(this.T).multiply(this.T).multiply(this.Q);
+    spine.quaternion.premultiply(this.B);
   }
 
   /** Procedural body language for models without a skeleton. */
