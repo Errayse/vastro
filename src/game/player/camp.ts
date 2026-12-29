@@ -62,7 +62,7 @@ export class CampView {
   }
   private get memory(): Memory {
     const p = this.g.profile;
-    return { runs: p.stats.runs, wins: p.stats.wins, letters: p.letters.length, last: p.last };
+    return { runs: p.stats.runs, dawn: p.dawn, letters: p.letters.length, last: p.last };
   }
 
   load() {

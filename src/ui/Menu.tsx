@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { LETTERS } from "@/game/data/story";
+import { DAWNS, LETTERS, TENTH } from "@/game/data/story";
 import { TALKS } from "@/game/data/talks";
-import { SPEAKERS } from "@/game/story";
+import { chapter, SPEAKERS } from "@/game/story";
 import { DIFFICULTIES, freePoints, levelFromXp, PLAYER_COLORS, xpForLevel } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
@@ -110,17 +110,31 @@ function Solo({ game, back, toHero }: { game: Game; back: () => void; toHero: ()
 
 function Story({ game, back }: { game: Game; back: () => void }) {
   const known = LETTERS.filter((l) => game.profile.letters.includes(l.id));
+  const dawns = DAWNS.slice(0, game.profile.dawn);
   const told = TALKS.filter((t) => game.profile.talks.includes(t.id));
   useEffect(() => () => game.voice.stop(), [game]);
   return (
     <Panel title="Почему темно" back={back}>
       <div className="scroll">
         <div className="story">
-          <p>Вастро светила островам тысячу лет, а потом треснула и погасла. Никто не слышал взрыва. Была только тишина, и из неё вышла Тишь: мотыльки, плакальщицы, пустые звонари. Они пьют любой свет, какой находят.</p>
-          <p>Люди ушли. Остались фарфоровые автоматы с тёплым фитилём внутри. Четверо из них знали мастера Горна, и каждому есть что исправить.</p>
-          <p>Каждую ночь Вера выводит трамвай номер ноль. Рельсы до самого неба проложил её отец, мастер Горн, и однажды он не вернулся. На каждом острове стоят три маяка. Когда загорается маяк, в мёртвой звезде над головой теплеет ещё одна трещина.</p>
-          <p>Девять маяков. Три хозяина островов. Потом рассвет, если повезёт.</p>
+          <p>До того вечера у нас и слова такого не было, «темно». Вастро висела над самыми крышами, и мы писали ей мелом на черепице: про двойки, про кошку, про кто в кого влюблён. И к утру она, честное слово, всё знала.</p>
+          <p>Мой папа, мастер Горн, чинил лампы. Когда она вдруг разгорелась, весь город побежал за ракушками, а он перестал спать. Решил, что она перегорит. И укрыл её медной крышкой, как укрывают ребёнка. Никто не подумал, что ей будет сниться. А сны полезли наружу, и мы зовём их Тишью: они ходят по островам и заглядывают в каждую лампу, пока та не погаснет.</p>
+          <p>Кто в тот вечер смотрел вверх, так и стоит, белый, фарфоровый. А меня папа посадил в нулевой трамвай и сунул в руки фонарь. «Держи повыше, говорит, я следующим».</p>
+          <p>Двадцать лет держу. По дороге посветила в лицо четверым, и они проснулись: у каждого, видно, осталось недоделанное дело. Теперь ездим вместе. Девять маяков, три хозяина островов, и в крышке на двадцать заклёпок меньше. А там, глядишь, и утро.</p>
+          <p className="muted">Вера, вожатая</p>
           <button className="secondary" onClick={() => game.playIntro()}>Посмотреть вступление</button>
+        </div>
+        <h3>Рассветы: {dawns.length} из {DAWNS.length}</h3>
+        {dawns.length === 0 && <p className="muted">В крышке сто сорок заклёпок. Каждая победа над Затмением срывает двадцать и дарит одно утро.</p>}
+        <div className="diary">
+          {dawns.map((d, i) => (
+            <details key={d.title}>
+              <summary>{i + 1}. {d.title}</summary>
+              <p>{d.text}</p>
+              {chapter(i + 1, game.profile.cls).map(([who, text], k) => <p key={k}><b>{SPEAKERS[who]}:</b> {text}</p>)}
+            </details>
+          ))}
+          {dawns.length === DAWNS.length && <details><summary>{TENTH.title}</summary><p>{TENTH.text}</p></details>}
         </div>
         <h3>Письма мастера Горна: {known.length} из {LETTERS.length}</h3>
         {known.length === 0 && <p className="muted">На островах остались почтовые ящики. В них письма, которые никто не отправил.</p>}

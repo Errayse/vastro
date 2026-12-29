@@ -36,6 +36,7 @@ describe("saved progress", () => {
     expect(p.settings.voice).toBe(1);
     expect(p.letters).toEqual([]);
     expect(p.heard).toEqual([]);
+    expect(p.dawn).toBe(2);
     expect(p.upgrades).toEqual({ spare: upgrades.spare });
     expect(spentOn(p.upgrades)).toBe(640);
     expect(p.embers).toBe(embers + back);

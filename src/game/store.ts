@@ -115,7 +115,7 @@ export interface UiState {
   locked: boolean;
   /** The big map covers the screen. */
   map: boolean;
-  end: (RunResult & { embers: number; xp: number; parts: number; levelUp: number; light: number; points: number; names: { slot: number; name: string; color: number; kills: number }[] }) | null;
+  end: (RunResult & { embers: number; xp: number; parts: number; levelUp: number; light: number; points: number; /** The dawn of the plot this victory brought. */ dawn: number; names: { slot: number; name: string; color: number; kills: number }[] }) | null;
   profileRev: number;
 }
 
