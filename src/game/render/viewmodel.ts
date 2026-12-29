@@ -169,6 +169,7 @@ export class ViewModel {
   private guard = 0;
 
   /** `look` tells how a weapon left the bench, `who` whose arms these are. */
+  private warm = 3;
   /** Whose hands these are when it is not the hero of the profile. */
   hero: ClassId | null = null;
 
@@ -457,6 +458,15 @@ export class ViewModel {
       if (h.eye.kind === "scope" && this.sight > 0.86) this.root.position.y = -9;
     }
     this.trail.update(dt);
+    // Everything that lights up only now and then is drawn unseen at first, so that no blow or spell waits for its shader.
+    if (this.warm > 0 && this.root.visible) {
+      this.warm--;
+      for (const m of [this.trail.mesh, this.palm, this.shell]) {
+        if (m.visible) continue;
+        m.visible = true;
+        m.scale.setScalar(m === this.trail.mesh ? 1 : 1e-4);
+      }
+    }
     this.flashT = Math.max(0, this.flashT - dt * 17);
     (this.flash.material as THREE.ShaderMaterial).uniforms.uA.value = this.flashT;
     this.flash.scale.setScalar((0.7 + this.flashT * 0.6) * lerp(1, 0.55, this.sight));
