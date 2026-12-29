@@ -122,10 +122,12 @@ public sealed class Sim
         }
     }
 
+    private static readonly double[] cycle = [62, 5, 20];
+    /// Сразу полная вода: для снимков.
+    public void Flood() => (TideOn, tideT) = (2, cycle[2]);
     private void TideTick(double dt)
     {
         if (W.Rule != "tide") return;
-        double[] cycle = [62, 5, 20];
         if ((tideT -= dt) <= 0)
         {
             TideOn = (TideOn + 1) % 3;

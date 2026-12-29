@@ -11,6 +11,8 @@ public partial class Main : Node
 {
     public override void _Ready()
     {
+        // Главный узел живёт и на паузе, иначе Esc не снял бы её.
+        ProcessMode = ProcessModeEnum.Always;
         var args = OS.GetCmdlineUserArgs();
         if (Arg(args, "--view", "") is { Length: > 0 } view)
         {
@@ -29,8 +31,10 @@ public partial class Main : Node
         AddChild(over);
         if (args.Contains("--bot")) { _ = Trial(args); return; }
         if (args.Contains("--scene")) { _ = Scenes(args); return; }
+        if (args.Contains("--flow")) prefs.Full = false;
         Apply();
         Home();
+        if (args.Contains("--flow")) _ = Flow(Arg(args, "--out", "/tmp/flow"));
     }
 
     private Prefs prefs = null!;
@@ -147,6 +151,62 @@ public partial class Main : Node
         GD.Print($"итог: {(over == 1 ? "победа" : over == -1 ? "гибель" : "время вышло")}, {g.Sim.Age:F0} с, погашено {g.Sim.Kills}, маяки {string.Join("/", g.Sim.Charge.Select(c => c.ToString("F2")))}, врагов сразу до {most}, уровень {g.Sim.Level}");
         GD.Print($"кадров {ms.Count}: обычный {ms[ms.Count / 2]:F2} мс, 99% быстрее {ms[(int)(ms.Count * 0.99)]:F2}, 99.9% {ms[(int)(ms.Count * 0.999)]:F2}, самый долгий {ms[^1]:F2}");
         GD.Print($"память: {(GC.GetTotalAllocatedBytes() - mem) / 1024.0 / ms.Count:F1} КБ на кадр, уборок {GC.CollectionCount(0) - g0}, полных {GC.CollectionCount(2) - g2}, пауз всего {(GC.GetTotalPauseDuration() - pause).TotalMilliseconds:F1} мс");
+        Exit();
+    }
+
+    /// Проходит путь игрока настоящими клавишами и мышью: меню, игра, стрельба, пауза.
+    private async Task Flow(string dir)
+    {
+        System.IO.Directory.CreateDirectory(dir);
+        async Task Shot(string name)
+        {
+            await Frames(3);
+            if (DisplayServer.GetName() != "headless") GetViewport().GetTexture().GetImage().SaveJpg($"{dir}/{name}.jpg", 0.92f);
+        }
+        void Press(Godot.Key k, bool down) => Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = k, Keycode = k, Pressed = down });
+        void Say(string what, bool ok) => GD.Print($"{(ok ? "да " : "НЕТ")} {what}");
+        void Click(string text) => menu.FindChildren("*", "Button", true, false).OfType<Button>().First(b => b.Text == text && !b.IsQueuedForDeletion()).EmitSignal(BaseButton.SignalName.Pressed);
+        await Shot("menu");
+        Click("Играть");
+        while (game is not { Playing: true }) await Frames(1);
+        var g = game!;
+        g.God = true;
+        await Frames(20);
+        var at = g.Body.P;
+        Press(Godot.Key.W, true);
+        await Frames(20);
+        Press(Godot.Key.W, false);
+        Say($"идёт по W: {(g.Body.P - at).Len:F1} м", (g.Body.P - at).Len > 1);
+        var yaw = g.Body.Yaw;
+        Input.ParseInputEvent(new InputEventMouseMotion { Relative = new(200, 0), Position = new(300, 200) });
+        await Frames(3);
+        Say($"мышь поворачивает: {g.Body.Yaw - yaw:F2}", Math.Abs(g.Body.Yaw - yaw) > 0.05);
+        Press(Godot.Key.Key2, true);
+        await Frames(2);
+        Press(Godot.Key.Key2, false);
+        await Frames(20);
+        Say($"оружие по цифре: {g.Cur}", g.Cur == 1);
+        var had = g.Ammo;
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = new(300, 200) });
+        await Frames(20);
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = new(300, 200) });
+        Say($"стреляет: {had} и {g.Ammo}", g.Ammo < had);
+        Press(Godot.Key.Escape, true);
+        Press(Godot.Key.Escape, false);
+        await Shot("pause");
+        var age = g.Sim.Age;
+        await Frames(5);
+        Say("пауза держит игру", GetTree().Paused && menu.Visible && g.Sim.Age == age);
+        Press(Godot.Key.Escape, true);
+        Press(Godot.Key.Escape, false);
+        await Frames(5);
+        Say("Esc снимает паузу", !GetTree().Paused && !menu.Visible && g.Sim.Age > age);
+        End(true);
+        await Shot("end");
+        Click("Ещё один остров");
+        while (game == g || game is not { Playing: true }) await Frames(1);
+        await Frames(5);
+        Say("новый остров после победы", game!.Sim.Age > 0 && !menu.Visible);
         Exit();
     }
 
