@@ -7,6 +7,7 @@ import { shared, stylize } from "../../game/render/materials";
 import { Sky } from "../../game/render/sky";
 import { CORE_INFO, LAMP_R, TEAMS, type Core, type Team } from "../data";
 import { CELL, COLS, HALF_X, HALF_Z, ROWS, type ArenaMap } from "../map";
+import { RIVER, riverAt, WATER_Y, wayAt } from "../terrain";
 import type { LampSnap, WorkSnap } from "../protocol";
 
 /** The mode's own weather: the gardens at deep dusk, with clearer air for long sights. */
@@ -95,7 +96,7 @@ export class ArenaLand {
       c.left = c.bottom = -44;
       c.right = c.top = 44;
       c.near = 1;
-      c.far = 190;
+      c.far = 230;
       this.sun.shadow.bias = -0.0006;
       this.sun.shadow.normalBias = 0.05;
       this.sun.shadow.intensity = 0.8;
@@ -104,6 +105,7 @@ export class ArenaLand {
     this.owners = { value: map.lamps.map((l) => new THREE.Vector4(l.x, l.z, l.home ?? -1, 0)) };
 
     this.ground();
+    this.water();
     if (q.grass > 0) this.grass();
     this.rocks();
     const glowing = () => this.track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
@@ -130,21 +132,32 @@ export class ArenaLand {
     return b;
   }
 
-  /** Distance from a point to the nearest road between lamps. */
-  private road(x: number, z: number) {
-    let best = 99;
-    for (const l of this.map.lamps) {
-      best = Math.min(best, Math.hypot(x - l.x, z - l.z) - (l.home === null ? 4.5 : 12));
-      for (const n of l.near) {
-        if (n < l.id) continue;
-        const o = this.map.lamps[n];
-        const dx = o.x - l.x;
-        const dz = o.z - l.z;
-        const t = clamp01(((x - l.x) * dx + (z - l.z) * dz) / (dx * dx + dz * dz));
-        best = Math.min(best, Math.hypot(x - l.x - dx * t, z - l.z - dz * t));
-      }
-    }
-    return best;
+  /** The river, a ribbon of moving water between its banks. */
+  private water() {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    const line = RIVER.map(([x, z]) => new THREE.Vector3(x, WATER_Y, Math.max(-HALF_Z + 7, Math.min(HALF_Z - 7, z))));
+    line.forEach((p, i) => {
+      for (const side of [-15, 15]) pos.push(p.x + side, p.y, p.z);
+      if (i) idx.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
+    });
+    const g = this.track(new THREE.BufferGeometry());
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    const m = this.track(new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: shared.uTime, deep: { value: new THREE.Color(0x0f4a66) }, glow: { value: new THREE.Color(0x6fe9e0) } },
+      vertexShader: "#include <fog_pars_vertex>\nvarying vec3 vW; void main(){ vW = position; vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}",
+      fragmentShader: `#include <fog_pars_fragment>
+        varying vec3 vW; uniform float uTime; uniform vec3 deep, glow; ${NOISE}
+        void main(){ vec2 p = vW.xz; float flow = uTime * 1.5;
+          float a = tn(vec2(p.x * 0.9, p.y * 0.35 - flow)), b = tn(vec2(p.x * 1.7 + 9.0, p.y * 0.7 - flow * 1.6));
+          float foam = smoothstep(0.62, 0.8, a * 0.6 + b * 0.5);
+          gl_FragColor = vec4(mix(deep, glow, foam * 0.75 + b * 0.16), 0.74 + foam * 0.2);
+          #include <fog_fragment>
+        }`,
+    }));
+    this.group.add(new THREE.Mesh(g, m));
   }
 
   private ground() {
@@ -158,7 +171,7 @@ export class ArenaLand {
         const x = i * CELL - HALF_X;
         const z = j * CELL - HALF_Z;
         pos.set([x, this.map.heights[k], z], k * 3);
-        road[k] = this.road(x, z);
+        road[k] = wayAt(x, z);
       }
     }
     const idx: number[] = [];
@@ -197,9 +210,12 @@ export class ArenaLand {
           float layers = tn(vec2(vW.y * 1.3 + tn(vW.xz * 0.2) * 2.0, (vW.x + vW.z) * 0.12));
           vec3 rock = mix(rockA, rockB, smoothstep(0.25, 0.85, layers) * 0.8 + fine * 0.15);
           float flatness = smoothstep(0.62, 0.8, wn.y + (fine - 0.5) * 0.12);
-          float path = smoothstep(3.6, 1.6, vRoad + (fine - 0.5) * 2.2);
+          float path = smoothstep(-0.4, -2.6, vRoad + (fine - 0.5) * 2.4);
           vec3 slab = mix(dirt * 0.8, dirt * 1.15, fine);
           diffuseColor.rgb = mix(rock, mix(grass, slab, path * 0.85), flatness);
+          float snow = smoothstep(19.0, 25.0, vW.y + (big - 0.5) * 7.0) * smoothstep(0.35, 0.72, wn.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.86, 0.96) * (0.85 + 0.15 * fine), snow * (1.0 - path * 0.55));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.52, 0.36) * (0.75 + 0.4 * fine), smoothstep(1.7, 0.6, vW.y) * 0.85);
           diffuseColor.rgb *= 0.85 + 0.3 * tn(vW.xz * 0.5);
           // Whose land this is: the nearest lamp, and how far the next one's land is.
           float d1 = 1e9, d2 = 1e9, o1 = -1.0, o2 = -1.0; vec2 p1 = vec2(0.0), p2 = vec2(0.0);
@@ -210,7 +226,7 @@ export class ArenaLand {
           }
           float rim = (d2 * d2 - d1 * d1) / max(2.0 * distance(p1, p2), 0.01);
           vec3 tc = o1 < 0.0 ? vec3(0.55, 0.62, 0.7) : (o1 < 0.5 ? tA : tB);
-          diffuseColor.rgb = mix(diffuseColor.rgb, tc * (0.35 + 0.65 * fine), o1 < 0.0 ? 0.0 : 0.17 * flatness);`)
+          diffuseColor.rgb = mix(diffuseColor.rgb, tc * (0.35 + 0.65 * fine), o1 < 0.0 ? 0.0 : 0.12 * flatness);`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
           float line = smoothstep(0.32, 0.1, abs(rim - 0.35)) * (0.55 + 0.45 * sin((vW.x + vW.z) * 2.4 - uTime * 2.0));
           totalEmissiveRadiance += tc * line * (o1 < 0.0 ? 0.12 : o1 == o2 ? 0.1 : 1.1) * flatness;`);
@@ -261,7 +277,7 @@ export class ArenaLand {
           const x = cx + r() * size;
           const z = cz + r() * size;
           const y = this.map.height(x, z);
-          if (y < -3 || this.road(x, z) < 3 || this.map.normal(x, z).y < 0.8) continue;
+          if (y < -3 || wayAt(x, z) < -1.5 || riverAt(x, z) < 7.5 || y > 21 || this.map.normal(x, z).y < 0.8) continue;
           const s = range(r, 0.8, 1.6);
           list.push(new THREE.Matrix4().compose(this.P.set(x, y - 0.04, z), this.Q.setFromAxisAngle(this.Y, r() * TAU), this.S.set(1.15, s, 1.15)));
         }

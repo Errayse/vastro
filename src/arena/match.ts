@@ -162,7 +162,7 @@ export class ArenaMatch {
     s.audio.setMusic("run", 1);
     const home = map.lamps[this.team];
     this.body.gravity = 1;
-    this.body.place({ x: home.x * 0.9, y: map.height(home.x * 0.9, home.z), z: home.z }, this.team === 0 ? Math.PI / 2 : -Math.PI / 2);
+    this.body.place({ x: home.x * 0.93, y: map.height(home.x * 0.93, home.z), z: home.z }, this.team === 0 ? Math.PI / 2 : -Math.PI / 2);
     store.set({ feed: [], banner: null, note: null, map: false, end: null });
     this.banner(`За ${TEAMS[this.team].name}!`, "Захватывай маяки, строй и погаси главный маяк врага", "stage");
   }

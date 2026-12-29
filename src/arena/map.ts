@@ -1,16 +1,19 @@
-import { clamp, makeNoise, makeRng, smoothstep, type Rng, type V3 } from "../game/core/util";
+import { clamp, makeNoise, makeRng, type Rng, type V3 } from "../game/core/util";
+import { BASE_R, HOME, landHeight, LANE_LAMPS, PEAK_LAMPS, PITS, riverAt, SPOTS, TRADERS, wayAt } from "./terrain";
 import { BUILDINGS, type BuildingId, type CampId, type Side, type Team } from "./data";
 
 /** The island is a grid of square cells; soldiers walk on it, and buildings stand on it. */
 export const CELL = 2;
-export const COLS = 92;
-export const ROWS = 60;
+export const COLS = 176;
+export const ROWS = 120;
 export const HALF_X = (COLS * CELL) / 2;
 export const HALF_Z = (ROWS * CELL) / 2;
 const N = COLS * ROWS;
 const GX = COLS + 1;
 /** Below the clouds. */
 const VOID_Y = -60;
+/** The land is drawn by hand and does not change from match to match, so it can be learned. */
+const LAND_SEED = 1717;
 /** Lower than any land. */
 export const CLIFF_Y = -4;
 
@@ -61,33 +64,28 @@ export interface Hit {
   id: number;
 }
 
-const LANES = [-38, 0, 38] as const;
-const BASE_X = 76;
-const NEAR_X = 42;
-export const BASE_R = 15;
-
+export { BASE_R };
 export const lampId = (lane: number, col: number) => 2 + lane * 3 + col;
+const PEAK = 11;
 
 function layLamps(): Lamp[] {
   const out: Lamp[] = [
-    { id: 0, x: -BASE_X, z: 0, home: 0, lane: 1, near: [lampId(0, 0), lampId(1, 0), lampId(2, 0)] },
-    { id: 1, x: BASE_X, z: 0, home: 1, lane: 1, near: [lampId(0, 2), lampId(1, 2), lampId(2, 2)] },
+    { id: 0, x: HOME[0], z: HOME[1], home: 0, lane: 1, near: [lampId(0, 0), lampId(1, 0), lampId(2, 0)] },
+    { id: 1, x: -HOME[0], z: -HOME[1], home: 1, lane: 1, near: [lampId(0, 2), lampId(1, 2), lampId(2, 2)] },
   ];
-  LANES.forEach((z, lane) => {
-    [-NEAR_X, 0, NEAR_X].forEach((x, col) => {
-      const near = [col > 0 ? lampId(lane, col - 1) : 0, col < 2 ? lampId(lane, col + 1) : 1];
-      if (lane > 0) near.push(lampId(lane - 1, col));
-      if (lane < 2) near.push(lampId(lane + 1, col));
-      out.push({ id: lampId(lane, col), x, z, home: null, lane, near });
-    });
+  LANE_LAMPS.forEach((road, lane) => {
+    road.forEach(([x, z], col) => out.push({ id: lampId(lane, col), x, z, home: null, lane, near: [col > 0 ? lampId(lane, col - 1) : 0, col < 2 ? lampId(lane, col + 1) : 1] }));
+  });
+  // The high ground touches both roads beside it, on its bank and at the river.
+  PEAK_LAMPS.forEach(([x, z], i) => {
+    const col = x < 0 ? 0 : 2;
+    const lane = z < 0 ? 0 : 2;
+    const near = [lampId(lane, col), lampId(1, col), lampId(lane, 1), lampId(1, 1)];
+    out.push({ id: PEAK + i, x, z, home: null, lane: 1, near });
+    for (const n of near) out[n].near.push(PEAK + i);
   });
   return out;
 }
-
-/** Camps of the first team's half; the other half is the same, turned around. The bell sits in the middle. */
-const HALF_CAMPS: readonly [CampId, number, number][] = [
-  ["pack", -61, -22], ["pack", -61, 22], ["shell", -24, -19], ["wicks", -24, 19], ["cluster", -20, -53], ["cogs", -20, 53],
-];
 
 const TREES = ["tree_a", "tree_b", "tree_c"] as const;
 /** Radius and height of a model at scale 1, as they are solid. */
@@ -117,10 +115,10 @@ export class ArenaMap {
   private readonly fields = new Map<number, { v: number; d: Int32Array }>();
 
   constructor(readonly seed: number) {
-    for (const [kind, x, z] of HALF_CAMPS) {
+    for (const [kind, x, z] of SPOTS) {
       this.camps.push({ id: this.camps.length, kind, x, z }, { id: this.camps.length + 1, kind, x: -x, z: -z });
     }
-    this.camps.push({ id: this.camps.length, kind: "bell", x: 0, z: -19 }, { id: this.camps.length + 1, kind: "bell", x: 0, z: 19 });
+    for (const p of PITS) this.camps.push({ id: this.camps.length, kind: "bell", x: p.x, z: p.z });
     for (let c = 0; c < N; c++) {
       let best = Infinity;
       for (const l of this.lamps) {
@@ -131,10 +129,7 @@ export class ArenaMap {
         }
       }
     }
-    for (let attempt = 0; attempt < 24; attempt++) {
-      this.lay(makeRng(seed + attempt * 7919));
-      if (this.connected()) break;
-    }
+    this.lay(makeRng(LAND_SEED));
     for (const r of this.rocks) {
       const y = this.height(r.x, r.z);
       this.stones.push({ x: r.x, z: r.z, r: r.r, y0: y - 3, y1: y + r.h });
@@ -142,43 +137,41 @@ export class ArenaMap {
     for (const s of this.stones) this.index(s);
   }
 
-  private edge = new Float32Array(0);
-
   private lay(rng: Rng) {
-    this.rocks = [];
-    this.solid.fill(0);
-    const noise = makeNoise(Math.floor(rng() * 2 ** 31));
+    const noise = makeNoise(LAND_SEED);
     // Every formula is read at a point and at its mirror, so both teams get the same land.
     const both = (x: number, z: number, f: number) => (noise.fbm(x * f, z * f, 3) + noise.fbm(-x * f, -z * f, 3)) / 2;
-    this.edge = new Float32Array(GX * (ROWS + 1));
+    const edge = new Float32Array(GX * (ROWS + 1));
     for (let j = 0; j <= ROWS; j++) {
       for (let i = 0; i <= COLS; i++) {
         const x = i * CELL - HALF_X;
         const z = j * CELL - HALF_Z;
         // A rounded box with a ragged shore.
-        const ax = Math.max(0, Math.abs(x) - (HALF_X - 22));
-        const az = Math.max(0, Math.abs(z) - (HALF_Z - 22));
-        const shore = 18 + both(x + 300, z + 300, 0.06) * 7 - Math.sqrt(ax * ax + az * az);
-        let h = both(x, z, 0.022) * 7;
-        for (const l of this.lamps) h *= smoothstep(l.home === null ? 7 : BASE_R, l.home === null ? 17 : BASE_R + 12, Math.sqrt((x - l.x) ** 2 + (z - l.z) ** 2));
-        this.edge[j * GX + i] = shore;
-        this.heights[j * GX + i] = shore < 0 ? VOID_Y : h - (1 - smoothstep(0, 5, shore)) * 2;
+        const ax = Math.max(0, Math.abs(x) - (HALF_X - 26));
+        const az = Math.max(0, Math.abs(z) - (HALF_Z - 26));
+        const shore = 21 + both(x + 300, z + 300, 0.05) * 8 - Math.sqrt(ax * ax + az * az);
+        edge[j * GX + i] = shore;
+        this.heights[j * GX + i] = shore < 0 ? VOID_Y : landHeight(x, z, both);
       }
     }
+    const H = this.heights;
     for (let c = 0; c < N; c++) {
       const k = Math.floor(c / COLS) * GX + (c % COLS);
-      if (Math.min(this.edge[k], this.edge[k + 1], this.edge[k + GX], this.edge[k + GX + 1]) < 1.5) this.solid[c] = 1;
+      const four = [k, k + 1, k + GX, k + GX + 1];
+      const hs = four.map((q) => H[q]);
+      // Too steep to walk: cliffs and mountain sides.
+      if (Math.min(...four.map((q) => edge[q])) < 1.5 || Math.max(...hs) - Math.min(...hs) > 2.7) this.solid[c] = 1;
     }
-    const roads = this.lamps.flatMap((l) => l.near.filter((n) => n > l.id).map((n) => [l, this.lamps[n]] as const));
     const spare = (x: number, z: number, r: number) =>
-      this.lamps.every((l) => (l.x - x) ** 2 + (l.z - z) ** 2 > ((l.home === null ? 9 : BASE_R + 3) + r) ** 2)
-      && this.camps.every((c) => (c.x - x) ** 2 + (c.z - z) ** 2 > (6.5 + r) ** 2)
-      && roads.every(([a, b]) => apart(x, z, a.x, a.z, b.x, b.z) > 4 + r);
+      wayAt(x, z) > r + 0.6
+      && riverAt(x, z) > 7 + r
+      && this.lamps.every((l) => (l.x - x) ** 2 + (l.z - z) ** 2 > ((l.home === null ? 9 : BASE_R + 2) + r) ** 2)
+      && this.camps.every((c) => (c.x - x) ** 2 + (c.z - z) ** 2 > ((c.kind === "bell" ? 13 : 8) + r) ** 2)
+      && [1, -1].every((k) => TRADERS.every(([tx, tz]) => Math.hypot(tx * k - x, tz * k - z) > 5 + r));
     const place = (model: string, x: number, z: number, s: number, yaw: number) => {
       const b = BULK[model];
       const r = b.r * s;
-      if (!spare(x, z, r)) return false;
-      if (this.solid[cellOf(x, z)]) return false;
+      if (!spare(x, z, r) || this.solid[cellOf(x, z)] || this.height(x, z) < 0.5) return false;
       for (const k of [1, -1]) {
         const rock = { model, x: x * k, z: z * k, yaw: k > 0 ? yaw : yaw + Math.PI, s, r, h: b.h * s };
         this.rocks.push(rock);
@@ -186,24 +179,19 @@ export class ArenaMap {
       }
       return true;
     };
-    // Ridges break the sight between the roads, groves and ruins fill the rest.
-    let left = 15;
-    for (let i = 0; i < 260 && left > 0; i++) {
-      const x = -rng() * (HALF_X - 8);
-      const z = (rng() - 0.5) * (HALF_Z * 2 - 12);
-      const grove = rng() < 0.42;
-      const n = grove ? 4 + Math.floor(rng() * 4) : 2 + Math.floor(rng() * 3);
+    // Woods and ruins between the roads.
+    let left = 95;
+    for (let i = 0; i < 900 && left > 0; i++) {
+      let x = -rng() * (HALF_X - 10);
+      let z = (rng() - 0.5) * (HALF_Z * 2 - 16);
+      const grove = rng() < 0.72;
       let ok = 0;
-      let px = x;
-      let pz = z;
-      const dx = rng() - 0.5;
-      const dz = rng() - 0.5;
-      for (let q = 0; q < n; q++) {
-        const model = grove ? TREES[Math.floor(rng() * TREES.length)] : rng() < 0.72 ? "rock_a" : rng() < 0.5 ? "rock_b" : rng() < 0.5 ? "pillar" : "statue";
-        const s = model === "rock_a" ? 1.3 + rng() * 1.2 : model === "rock_b" ? 1.1 + rng() * 0.6 : 0.85 + rng() * 0.4;
-        if (place(model, px, pz, s, rng() * 6.28)) ok++;
-        px += (grove ? 4.4 : 3.8) * (dx * 1.6 + (rng() - 0.5) * 1.1);
-        pz += (grove ? 4.4 : 3.8) * (dz * 1.6 + (rng() - 0.5) * 1.1);
+      for (let q = grove ? 5 : 3; q > 0; q--) {
+        const model = grove ? TREES[Math.floor(rng() * TREES.length)] : rng() < 0.62 ? "rock_a" : rng() < 0.5 ? "rock_b" : rng() < 0.5 ? "pillar" : "statue";
+        const s = model === "rock_a" ? 1 + rng() * 0.9 : model === "rock_b" ? 1 + rng() * 0.6 : 0.85 + rng() * 0.45;
+        if (place(model, x, z, s, rng() * 6.28)) ok++;
+        x += (rng() - 0.5) * 11;
+        z += (rng() - 0.5) * 11;
       }
       if (ok) left--;
     }
@@ -559,12 +547,6 @@ export const SHAPE: Record<BuildingId, { r: number; h: number }> = {
 const DI = [1, -1, 0, 0, 1, 1, -1, -1];
 const DJ = [0, 0, 1, -1, 1, -1, 1, -1];
 
-function apart(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
-  return Math.sqrt((x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2);
-}
 
 export const enemyOf = (t: Team): Team => (t === 0 ? 1 : 0);
 export const isTeam = (s: Side): s is Team => s !== 2;

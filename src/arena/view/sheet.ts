@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { clamp01, type V3 } from "../../game/core/util";
 import { BUILDINGS, CAMPS, CORE_INFO, CORES, TEAMS, type Side, type Team } from "../data";
 import { CELL, cellOf, COLS, HALF_X, HALF_Z, ROWS, type ArenaMap } from "../map";
+import { WATER_Y, wayAt } from "../terrain";
 import type { LampSnap, WorkSnap } from "../protocol";
 
 const FONT = "'Golos Text', system-ui, sans-serif";
@@ -42,6 +43,8 @@ export class Sheet {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly base = document.createElement("canvas");
   private readonly shade: Float32Array;
+  /** The land as it looks from above, before anybody owns it. */
+  private readonly paper: Uint8ClampedArray;
   private owners = "";
   private readonly v = new THREE.Vector3();
   private openK = 0;
@@ -53,13 +56,22 @@ export class Sheet {
     this.base.width = COLS * LAND;
     this.base.height = ROWS * LAND;
     this.shade = new Float32Array(this.base.width * this.base.height);
+    this.paper = new Uint8ClampedArray(this.shade.length * 3);
     const step = CELL / LAND;
     for (let j = 0; j < this.base.height; j++) {
       for (let i = 0; i < this.base.width; i++) {
+        const k = j * this.base.width + i;
         const x = (i + 0.5) * step - HALF_X;
         const z = (j + 0.5) * step - HALF_Z;
         const h = map.height(x, z);
-        this.shade[j * this.base.width + i] = h < -6 ? 0 : map.solid[cellOf(x, z)] ? 0.42 : 0.72 + (map.height(x - 1.5, z - 1.5) - h) * 0.09;
+        if (h < -3) continue;
+        const n = map.normal(x, z);
+        const t = clamp01(h / 26);
+        const way = wayAt(x, z) < -1;
+        const c = h < WATER_Y ? [46, 122, 158] : h > 24 && map.solid[cellOf(x, z)] ? [214, 224, 238] : way ? [150 + 50 * t, 134 + 50 * t, 104 + 70 * t] : [58 + 78 * t, 104 + 34 * t, 88 + 40 * t];
+        const light = h < WATER_Y ? 1 : Math.max(0.35, Math.min(1.3, 0.78 - (n.x + n.z) * 0.62));
+        this.shade[k] = light;
+        c.forEach((v, q) => { this.paper[k * 3 + q] = v * light; });
       }
     }
   }
@@ -85,8 +97,9 @@ export class Sheet {
         const own = lamps[sector]?.owner ?? null;
         const rim = this.map.sector[Math.min(cell + 1, COLS * ROWS - 1)] !== sector || this.map.sector[Math.min(cell + COLS, COLS * ROWS - 1)] !== sector;
         const t = tint[own ?? 2];
-        const v = s * (own === null ? 0.62 : 0.82) * (rim ? 1.35 : 1);
-        img.data.set([Math.min(255, t[0] * v), Math.min(255, t[1] * v), Math.min(255, t[2] * v), 235], k * 4);
+        const k2 = rim ? 0.6 : own === null ? 0 : 0.3;
+        for (let q = 0; q < 3; q++) img.data[k * 4 + q] = this.paper[k * 3 + q] * (1 - k2) + t[q] * Math.min(1.1, s) * k2;
+        img.data[k * 4 + 3] = 245;
       }
     }
     c.putImageData(img, 0, 0);
