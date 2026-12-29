@@ -508,6 +508,7 @@ export class Environment {
     const M = new THREE.Matrix4();
     const Q = new THREE.Quaternion();
     const E = new THREE.Euler();
+    const tone = new THREE.Color();
     for (const [key, list] of groups) {
       const name = key.split("/")[0];
       const far = name.startsWith("far:");
@@ -521,6 +522,10 @@ export class Environment {
       list.forEach((p, i) => {
         Q.setFromEuler(E.set(0, p.yaw, 0));
         mesh.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q, new THREE.Vector3(p.s, p.s, p.s)));
+        // No two trees or stones are quite the same colour.
+        const own = Math.abs(Math.sin(p.x * 12.99 + p.z * 78.23) * 43758.5) % 1;
+        const [warm, light] = wood(p) ? [(own - 0.5) * 0.34, 0.86 + ((own * 7) % 1) * 0.26] : [(own - 0.5) * 0.1, 0.9 + ((own * 7) % 1) * 0.16];
+        mesh.setColorAt(i, tone.setRGB(light * (1 + warm * 0.35), light * (1 - warm * 0.55), light * (1 + warm * 0.5)));
       });
       mesh.castShadow = mesh.receiveShadow = this.q.shadow > 0 && !far;
       mesh.computeBoundingSphere();
