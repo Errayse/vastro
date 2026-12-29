@@ -205,6 +205,17 @@ export class IslandView {
         audio.play("shard_break", { at: p, vol: 0.9 });
         fx.shell(p, 0.5, 14, 0.8, 0xff5a7a);
         break;
+      case "ambush":
+      case "clear":
+      case "drill":
+      case "hush":
+      case "coal":
+      case "feed":
+      case "tune":
+      case "flare":
+      case "zap":
+        this.g.abyss.cue(c, p);
+        break;
       default:
         assertNever(c);
     }

@@ -1,4 +1,5 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
+import { BOT_PARTS, deepHarm, deepHp, WAYS, type Way } from "../data/abyss";
 import { AFFIXES, ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
 import { planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
@@ -8,6 +9,7 @@ import { campWorld } from "../world/camp";
 import { ABYSS_Y, World, type Poi } from "../world/world";
 import { dumpWorld } from "../world/dump";
 import { Flow } from "../world/flow";
+import { Abyss } from "./abyss";
 import { aiEclipse, aiQueen, aiRinger } from "./bosses";
 import { aiBrute, aiCog, aiCrab, aiDoll, aiDuelist, aiGunner, aiJelly, aiMoth, aiMourner, aiShade, aiWeaver, aiWick } from "./brains";
 import { Island } from "./island";
@@ -110,6 +112,10 @@ const LEAP_SPEED = 45;
 export class HostSim {
   world!: World;
   island!: Island;
+  /** Set once the crew has gone through the rift; there is no way back. */
+  abyss: Abyss | null = null;
+  /** Who stands at the rift. */
+  private readonly divers = new Set<number>();
   private quests = 0;
   readonly players = new Map<number, SimPlayer>();
   readonly enemies = new Map<number, Enemy>();
@@ -123,7 +129,7 @@ export class HostSim {
   beacons = [0, 0, 0];
   active = -1;
   ended = false;
-  private seed = 1;
+  seed = 1;
   private camps = false;
   rng: Rng = Math.random;
   private nextId = 1;
@@ -168,6 +174,8 @@ export class HostSim {
   removePlayer(slot: number) {
     this.players.delete(slot);
     this.ready.delete(slot);
+    this.divers.delete(slot);
+    this.abyss?.votes.delete(slot);
     this.emit({ k: "leave", slot });
   }
 
@@ -185,7 +193,7 @@ export class HostSim {
   }
 
   private stageMsg(): HostMsg {
-    return { k: "stage", seed: this.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum, camp: this.world.camp !== null };
+    return { k: "stage", seed: this.world.seed, stage: this.stage, difficulty: this.difficulty, level: this.level, isle: this.world.level, sum: this.world.sum, camp: this.world.camp !== null };
   }
 
   loadStage(stage: number, level: Level = planRun(this.seed)[stage]) {
@@ -204,6 +212,21 @@ export class HostSim {
     }
   }
 
+  /** Through the rift, and from floor to floor. Everything above stays behind. */
+  dive(way: Way = "calm") {
+    this.abyss ??= new Abyss(this);
+    this.enter(this.stage, this.abyss.descend(way), "abyss");
+  }
+
+  /** The whole crew must want it, and stand together at the rift. */
+  private gather() {
+    const rift = this.divers.size ? this.world.pois.find((p) => p.kind === "rift") : undefined;
+    if (!rift) return;
+    const alive = this.alive();
+    for (const slot of this.divers) if (!alive.some((p) => p.slot === slot && Math.hypot(p.s.x - rift.x, p.s.z - rift.z) < 14)) this.divers.delete(slot);
+    if (alive.length && this.divers.size >= alive.length) this.dive();
+  }
+
   private enter(stage: number, world: World, phase: Phase) {
     this.stage = stage;
     this.world = world;
@@ -215,6 +238,7 @@ export class HostSim {
     this.drops.clear();
     this.used.clear();
     this.ready.clear();
+    this.divers.clear();
     this.beacons = [0, 0, 0];
     this.active = -1;
     this.lit = 0;
@@ -288,6 +312,17 @@ export class HostSim {
       case "ready":
         if (this.phase === "depart" || this.phase === "camp") this.ready.add(slot);
         break;
+      case "feed":
+        this.abyss?.feed(p);
+        this.emit(this.hud());
+        break;
+      case "tune":
+        this.abyss?.tune(p, m.id, BOT_PARTS.find((b) => b.id === m.id)?.max ?? 0);
+        this.emit(this.hud());
+        break;
+      case "flare":
+        this.abyss?.flare(p, m.p);
+        break;
       case "chart":
         dumpWorld(this.world).forEach((part, i, all) => this.emit({ k: "chart", i, n: all.length, sum: this.world.sum, part }, slot));
         break;
@@ -319,6 +354,21 @@ export class HostSim {
       case "quest":
         this.island.start(poi);
         break;
+      case "font":
+      case "hearth":
+        break;
+      case "rift":
+        if (this.phase !== "boss") this.divers.add(p.slot);
+        break;
+      case "door":
+        this.abyss?.vote(p.slot, id);
+        break;
+      case "cache":
+        this.abyss?.cache(p.slot, poi);
+        this.used.add(id);
+        this.emit({ k: "used", id, by: p.slot });
+        break;
+      case "shrine":
       case "chest":
       case "altar":
       case "mailbox":
@@ -348,6 +398,20 @@ export class HostSim {
     this.emit({ k: "used", id, by: -1 });
   }
 
+  get bossAlive() {
+    return this.boss !== null;
+  }
+  /** The master of a lair in the abyss: it comes without a seal, and its fall ends only the floor. */
+  callBoss(type: EnemyId) {
+    const a = this.world.arena;
+    const b = this.spawn(type, a.x, a.z, false);
+    b.maxHp = b.hp = b.def.hp * this.diff.hp * (1 + 0.55 * (this.players.size - 1)) * (1 + 0.06 * (this.abyss?.depth ?? 0)) * 1.045 ** Math.max(0, (this.abyss?.depth ?? 0) - 8);
+    b.t = 2.4;
+    b.y = a.y + (b.def.flying ? 11 : 0);
+    this.boss = b;
+    this.emit({ k: "phase", phase: "abyss", boss: type });
+  }
+
   private startBoss() {
     const type = STAGE_BOSS[this.stage % STAGE_BOSS.length];
     this.phase = "boss";
@@ -366,7 +430,7 @@ export class HostSim {
   spawn(type: EnemyId, x: number, z: number, elite: boolean): Enemy {
     const def = ENEMIES[type];
     const n = this.players.size;
-    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + this.minutes * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1);
+    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + this.minutes * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1) * (this.abyss ? deepHp(this.abyss.depth) : 1);
     const ground = this.world.height(x, z);
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
@@ -385,7 +449,7 @@ export class HostSim {
   }
 
   dmgOut(e: Enemy) {
-    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + this.minutes * 0.013) * (e.elite ? 1.35 : 1));
+    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + this.minutes * 0.013) * (e.elite ? 1.35 : 1) * (this.abyss ? deepHarm(this.abyss.depth) * (WAYS[this.abyss.way].harm ?? 1) : 1));
   }
 
   // ---------------------------------------------------------------- damage
@@ -499,8 +563,10 @@ export class HostSim {
     if (e.type === "wick" && by >= 0) this.explode(c, 4.6, 70 * (1 + this.stage * 0.5), "fire", 9, by, 1);
     if (e.type === "wick") this.emit({ k: "boom", p: c, r: 4.6, el: "void", by: -1 });
     this.island.onKill(e, by);
+    this.abyss?.onKill(e, by, c);
     if (e.affix === "blaze") this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 3.6, dur: 5, dmg: Math.round(this.dmgOut(e) * 0.25) });
-    if (e.def.boss) this.bossDown(c);
+    if (e.def.boss && this.abyss) this.boss = null;
+    else if (e.def.boss) this.bossDown(c);
     else if (by >= 0 && (e.elite || this.rng() < 0.055 + e.def.cost * 0.008)) {
       const n = e.elite ? 2 : 1;
       for (let i = 0; i < n; i++) this.dropAt(c.x + range(this.rng, -1.5, 1.5), c.z + range(this.rng, -1.5, 1.5));
@@ -594,6 +660,7 @@ export class HostSim {
       beacons: this.beacons.map((b) => Math.round(b * 1000) / 1000), active: this.active,
       boss: this.boss ? { type: this.boss.type, hp: Math.max(0, this.boss.hp / this.boss.maxHp) } : null,
       ...this.island.hud(), used: [...this.used], ready: [...this.ready], kills: Array.from(kills, (k) => k ?? 0),
+      votes: this.abyss ? [...this.abyss.votes.keys()] : [...this.divers], abyss: this.abyss?.hud() ?? null,
     };
   }
 
@@ -618,7 +685,11 @@ export class HostSim {
     this.objectives(dt);
     if (!camp) {
       this.island.tick(dt);
-      this.director(dt);
+      if (this.abyss) this.abyss.tick(dt);
+      else {
+        this.director(dt);
+        this.gather();
+      }
     }
     this.wellsTick(dt);
     for (const e of [...this.enemies.values()]) if (!e.dead) this.enemyTick(e, dt);
@@ -635,7 +706,7 @@ export class HostSim {
   }
 
   /** Puts everybody back on their feet. Word of it takes a moment, so the count towards a defeat starts over. */
-  private raise() {
+  raise() {
     this.wipeT = 0;
     this.emit({ k: "respawn" });
   }
@@ -656,7 +727,7 @@ export class HostSim {
     for (const p of this.players.values()) kills[p.slot] = p.kills;
     const result: RunResult = {
       win, time: this.age, stage: this.stage, kills: Array.from(kills, (k) => k ?? 0), beacons: this.litTotal, bosses: this.bosses, quests: this.quests + this.island.done,
-      difficulty: this.difficulty,
+      difficulty: this.difficulty, depth: this.abyss?.depth ?? 0,
     };
     this.emit({ k: "end", result });
   }
@@ -782,7 +853,7 @@ export class HostSim {
     const alive = this.alive();
     if (!alive.length || this.phase === "camp") return;
     for (const e of [...this.enemies.values()]) {
-      if (e.def.boss || e.nest >= 0 || this.island.keeps(e)) continue;
+      if (e.def.boss || e.nest >= 0 || this.island.keeps(e) || this.abyss?.keeps(e)) continue;
       if (alive.every(({ s }) => Math.hypot(s.x - e.x, s.z - e.z) > LEFT)) this.enemies.delete(e.id);
     }
   }
@@ -825,14 +896,14 @@ export class HostSim {
     return f.flow;
   }
 
-  private spawnPoint(p: V3 & { yaw: number }, center: V3 | null) {
+  spawnPoint(p: V3 & { yaw: number }, center: V3 | null, reach: readonly [number, number] = center ? [19, 32] : [26, 46]) {
     const c = center ?? p;
     const { walk } = this.world;
     let best: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
     for (let i = 0; i < 14; i++) {
       const a = this.rng() * TAU;
-      const d = range(this.rng, center ? 19 : 26, center ? 32 : 46);
+      const d = range(this.rng, reach[0], reach[1]);
       const x = c.x + Math.cos(a) * d;
       const z = c.z + Math.sin(a) * d;
       const h = this.world.height(x, z);

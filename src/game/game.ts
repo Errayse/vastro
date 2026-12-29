@@ -6,7 +6,9 @@ import type { LinkState } from "../net/types";
 import { AudioSys } from "./audio/audio";
 import { SnapClock } from "./core/clock";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
+import { deepPoints, FLARES, giftAt, lightFor, WAYS, type BotPart, type Way } from "./data/abyss";
 import { BIOMES } from "./data/biomes";
+import { foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./data/boons";
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
@@ -18,6 +20,7 @@ import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
 import { applyTree, flagsOf, UPGRADES, type Flag } from "./data/tree";
 import { ELEMENT_COLOR, ELEMENTS, isFlying, WEAPONS, type Element, type WeaponId } from "./data/weapons";
+import { AbyssView } from "./player/abyss";
 import { Body } from "./player/body";
 import { CampView, type Use } from "./player/camp";
 import { center, Combat, hex, spellScale, type Slot } from "./player/combat";
@@ -58,6 +61,8 @@ interface Pick {
   style?: boolean;
   /** Offers sealed weapons. */
   arms?: Trophy[];
+  /** Offers gifts of the underground instead of shards. */
+  boons?: Tier;
 }
 /** Sparks that make the shop worth opening before the first island. */
 const PURSE = 45;
@@ -66,6 +71,12 @@ const SPARE_PRICE = 140;
 const GIFTS = ["purse", "reroll", "spare", "kit"] as const;
 const SEALS: readonly Element[] = ["fire", "frost", "shock", "void", "light"];
 const QUEST_EMBERS = 25;
+/** Embers for a floor of the abyss, times its depth. */
+const FLOOR_EMBERS = 9;
+/** Sparks for a gift that nobody dared to take. */
+const NO_GIFT = 40;
+/** Metres a flare flies at most. */
+const THROW = 24;
 /** Seconds of silence before the crew starts to chat. */
 const CHAT_AFTER = 28;
 /** How far the menu camera stands to the side of the tram door, radians. */
@@ -82,7 +93,7 @@ const DOWN_TIME = 40;
 const DENSITY = { low: 0.45, medium: 0.75, high: 1 } as const;
 /** Milliseconds before asking the host for the same drop again. */
 const TAKE_AGAIN = 500;
-const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, used: [], ready: [], kills: [] };
+const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, used: [], ready: [], kills: [], votes: [], abyss: null };
 
 /** Owns the frame loop and glues session, simulation views, player and UI together. */
 export class Game {
@@ -100,6 +111,7 @@ export class Game {
   readonly voice: Narrator;
   readonly island: IslandView;
   readonly camp: CampView;
+  readonly abyss: AbyssView;
   readonly meter = new Meter();
   enemies!: Enemies;
   combat: Combat | null = null;
@@ -158,6 +170,10 @@ export class Game {
   /** What this run has already paid out, and how much of the gifts it has given. */
   private paid = { embers: 0, xp: 0, kills: 0, bosses: 0 };
   private runParts = 0;
+  /** Embers and light the abyss has given in this run, and whether the font here has already sanctified something. */
+  private delved = { embers: 0, light: 0, points: 0 };
+  private blessedHere = false;
+  private flareT = 0;
   private startLevel = 1;
   private readonly gifts: Record<(typeof GIFTS)[number], number> = { purse: 0, reroll: 0, spare: 0, kit: 0 };
   /** The hands as they were on arrival: a weapon taken on trial goes back to the rack. */
@@ -222,6 +238,7 @@ export class Game {
     this.voice = new Narrator(this.audio, () => this.profile, () => saveProfile(this.profile), () => this.stage, () => this.crewClasses(), (line) => this.store.set({ line }));
     this.island = new IslandView(this);
     this.camp = new CampView(this);
+    this.abyss = new AbyssView(this);
     this.input.onLock = (locked) => {
       this.store.set({ locked });
       if (!locked && this.playing && this.store.state.modal === "none" && !document.hidden) this.setModal("pause");
@@ -357,6 +374,7 @@ export class Game {
     this.body.gravity = w.biome.gravity;
     this.island.load();
     this.camp.load();
+    this.abyss.load();
     this.meter.reset();
   }
 
@@ -639,6 +657,7 @@ export class Game {
     if (first) {
       this.paid = { embers: 0, xp: 0, kills: 0, bosses: 0 };
       this.runParts = 0;
+      this.delved = { embers: 0, light: 0, points: 0 };
       this.startLevel = levelFromXp(this.profile.xp);
       for (const id of GIFTS) this.gifts[id] = 0;
       this.voice.reset();
@@ -666,7 +685,7 @@ export class Game {
       const got = this.settle(m.stage * 3, m.stage, false);
       if (got > 0) this.later(3, () => this.toast(`+${got} углей в мастерскую`, "gold", "Они твои, чем бы ни кончился рейс"));
     }
-    this.hud = { ...EMPTY_HUD, phase: m.camp ? "camp" : "beacons", kills: first ? [] : this.hud.kills, level: m.level, time: first ? 0 : this.hud.time };
+    this.hud = { ...EMPTY_HUD, phase: m.camp ? "camp" : m.isle.depth ? "abyss" : "beacons", kills: first ? [] : this.hud.kills, level: m.level, time: first ? 0 : this.hud.time };
     this.playing = true;
     this.clearKeepers();
     this.parts = [];
@@ -680,16 +699,22 @@ export class Game {
     this.downed = this.dead = false;
     this.phoenix = true;
     this.shop = null;
-    this.hp = Math.max(this.hp, this.stats.maxHp * (m.camp ? 1 : 0.7));
+    this.blessedHere = false;
+    // The abyss heals nobody on the way.
+    this.hp = Math.max(this.hp, this.stats.maxHp * (m.camp ? 1 : m.isle.depth ? 0.3 : 0.7));
     this.hands = m.camp && this.combat ? [{ ...this.combat.slots[0] }, { ...this.combat.slots[1] }] : null;
     this.stepOff();
     const b = this.world.biome;
     this.store.set({ screen: "game", modal: "none", end: null, shop: null, cards: null, toasts: [] });
     this.banner(b.name, b.lore, "stage", 6.5);
     this.audio.stopLoops();
-    this.audio.play("tram_arrive");
-    this.audio.setMusic("run", m.stage);
+    this.audio.play(m.isle.depth ? "land" : "tram_arrive");
+    this.audio.setMusic("run", m.isle.depth ? 2 : m.stage);
     this.sendXp();
+    if (m.isle.depth) {
+      if (m.isle.depth <= 2) this.later(6.5, () => this.toast("Не выходите из света", "bad", "Тьма жжёт сильнее с каждой секундой. G: бросить факел"));
+      return;
+    }
     if (m.camp) {
       if (m.stage === 0) this.later(2.4, () => this.voice.say("run"));
       return;
@@ -769,6 +794,7 @@ export class Game {
     this.shots.clear();
     this.hazards.clear();
     this.island.clear();
+    this.abyss.clear();
     this.voice.stop();
     this.audio.stopLoops();
     this.input.unlock();
@@ -782,7 +808,7 @@ export class Game {
     const kills = Math.min(MAX_PAID_KILLS, (r?.kills ?? this.hud.kills)[this.session?.slot ?? 0] ?? 0);
     const time = Math.min(MAX_PAID_TIME, r?.time ?? this.hud.time);
     const k = DIFFICULTIES[this.difficulty]?.reward ?? 1;
-    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (r?.quests ?? this.quests) * QUEST_EMBERS + (win ? 180 : 0)) * k);
+    const embers = Math.round((kills * 0.35 + beacons * 14 + bosses * 60 + (r?.quests ?? this.quests) * QUEST_EMBERS + (win ? 180 : 0) + this.delved.embers) * k);
     const xp = Math.round(embers * 1.5 + time * 0.15);
     const { paid, profile: p } = this;
     const more = Math.max(0, embers - paid.embers);
@@ -810,8 +836,8 @@ export class Game {
       p.stats.bestTime = p.stats.bestTime ? Math.min(p.stats.bestTime, r?.time ?? 0) : (r?.time ?? 0);
       p.maxDifficulty = Math.max(p.maxDifficulty, Math.min(DIFFICULTIES.length, this.difficulty + 2));
     }
-    this.settle(r?.beacons ?? this.stage * 3 + this.hud.beacons.filter((b) => b >= 1).length, r?.bosses ?? this.stage, win, r);
-    return { embers: this.paid.embers, xp: this.paid.xp, parts: this.runParts, levelUp: levelFromXp(p.xp) - this.startLevel };
+    this.settle(r?.beacons ?? this.stage * 3 + this.lit, r?.bosses ?? this.stage, win, r);
+    return { embers: this.paid.embers, xp: this.paid.xp, parts: this.runParts, levelUp: levelFromXp(p.xp) - this.startLevel, light: this.delved.light, points: this.delved.points };
   }
 
   /** Brass parts for the bench. They are saved at once. */
@@ -874,6 +900,9 @@ export class Game {
   private get slot() {
     return this.session?.slot ?? 0;
   }
+  get seat() {
+    return this.slot;
+  }
 
   private onMsg(m: HostMsg) {
     switch (m.k) {
@@ -914,6 +943,7 @@ export class Game {
         for (const id of m.used) if (!this.hud.used.includes(id)) this.env?.setPoiUsed(id);
         this.hud = m;
         this.island.hud(m);
+        this.abyss.hud(m);
         this.env?.setGate(m.phase === "gate");
         break;
       }
@@ -1011,12 +1041,45 @@ export class Game {
       case "fx":
         if (m.by !== this.slot) this.onMateFx(m.by, m.fx);
         break;
+      case "floor":
+        this.onFloor(m.depth, m.way);
+        break;
       case "end":
         this.finish(m.result);
         break;
       default:
         assertNever(m);
     }
+  }
+
+  /** A floor of the abyss is behind: its light is saved at once, so not even death takes it back. */
+  private onFloor(depth: number, way: Way) {
+    const p = this.profile;
+    const light = lightFor(depth, way);
+    const before = deepPoints(p.deep);
+    p.deep += light;
+    p.deepest = Math.max(p.deepest, depth);
+    const points = deepPoints(p.deep) - before;
+    this.delved.light += light;
+    this.delved.points += points;
+    this.delved.embers += FLOOR_EMBERS * depth;
+    this.settle(this.stage * 3 + this.lit, this.stage, false);
+    this.sparks += 20 + depth * 4;
+    const kind = giftAt(depth);
+    for (const tier of [kind, WAYS[way].gift]) if (tier) this.picks.push({ floor: "epic", title: TIER[tier].name, list: null, boons: tier });
+    this.audio.setMusic("run", 2);
+    this.audio.play("beacon_done");
+    this.flashFx = Math.max(this.flashFx, 0.5);
+    this.hazards.clear();
+    this.shots.clear();
+    this.banner(`Ярус ${depth} пройден`, points > 0 ? `Свет глубины: +${light}. Очков большого дерева: +${points}` : `Свет глубины: +${light}. Он останется с тобой`, "good", 5);
+    this.later(2.2, () => {
+      if (this.store.state.modal === "none" && !this.downed) this.openPicks();
+    });
+  }
+  /** Beacons lit on this island. */
+  private get lit() {
+    return this.hud.beacons.filter((b) => b >= 1).length;
   }
 
   private onQuest(m: Extract<HostMsg, { k: "quest" }>) {
@@ -1317,10 +1380,29 @@ export class Game {
         this.fx.burst(p, { n: 14, color: 0xffffff, color2: 0xffd98a, speed: 3, up: 3, size: 0.25, life: 0.8 });
         this.onLetter(by);
         break;
+      case "shrine":
+        this.audio.play("altar", { at: p });
+        this.fx.explosion(p, 4, 0xa040ff);
+        this.shakeAt(p, 0.5);
+        this.picks.push({ floor: "epic", title: "Осквернённый алтарь", list: null, boons: "corrupt" });
+        if (mine) this.later(0.6, () => {
+          if (this.store.state.modal === "none" && !this.downed) this.openPicks();
+        });
+        break;
+      case "cache":
+        this.audio.play("chest_open", { at: p });
+        this.fx.explosion(p, 2, 0xffb45c);
+        if (mine) this.toast("Тайник старателя", "gold", "Уголь, факел и две латуни для Крохи");
+        this.sparks += 15;
+        break;
       case "quest":
       case "beacon":
       case "gate":
       case "tram":
+      case "font":
+      case "rift":
+      case "door":
+      case "hearth":
         break;
       default:
         assertNever(poi.kind);
@@ -1355,6 +1437,14 @@ export class Game {
     switch (m.phase) {
       case "beacons":
       case "camp":
+        break;
+      case "abyss":
+        if (!m.boss) break;
+        this.banner(ENEMIES[m.boss].name, "Хозяин яруса. Света хватит только на одну схватку", "boss", 4.2);
+        this.audio.play("boss_intro");
+        this.later(1.1, () => this.audio.play("boss_roar"));
+        this.audio.setMusic("boss");
+        this.shake(0.8);
         break;
       case "gate":
         this.env?.setGate(true);
@@ -1408,6 +1498,7 @@ export class Game {
   }
 
   heal(v: number, quiet = false) {
+    v *= this.stats.heal;
     if (this.downed || this.dead || v <= 0) return;
     const before = this.hp;
     this.hp = Math.min(this.stats.maxHp, this.hp + v);
@@ -1445,6 +1536,14 @@ export class Game {
     return (m === "perks" || m === "trophy" || m === "letter") && this.pickOpen < 8;
   }
 
+  /** The dark takes a share of health; armor and shields know nothing about it. */
+  scorch(share: number) {
+    if (!this.standing || this.shielded) return;
+    this.hp -= share * this.stats.maxHp * this.stats.dark;
+    this.lastHurt = 0;
+    if (this.hp <= 0) this.fallDown();
+    else this.weak();
+  }
   /** Small repeated harm: it neither pushes nor gives a moment of safety. */
   chip(dmg: number) {
     if (this.downed || this.dead || dmg <= 0 || this.shielded) return;
@@ -1594,6 +1693,9 @@ export class Game {
         this.skills.update(dt, control);
       }
       this.island.update(dt);
+      this.abyss.update(dt);
+      this.flareT -= dt;
+      if (control && input.hit("flare")) this.throwFlare();
       this.scout(dt);
       combat.update(dt, control);
       this.zones(dt);
@@ -1642,7 +1744,7 @@ export class Game {
     });
     this.post(real);
     this.overlay.draw(dt, cam, {
-      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
+      crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" && !this.abyss.here ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
       spread: combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom, hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(),
     });
     this.uiT -= real;
@@ -1781,7 +1883,9 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    this.hp = Math.min(s.maxHp, this.hp + (s.regen + (this.lastHurt > 5 && !this.build.berserk ? 5 : 0)) * s.regenMul * dt);
+    const rest = this.lastHurt > 5 && !this.build.berserk && !s.drain ? 5 : 0;
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen + rest) * s.regenMul * s.heal * dt);
+    if (s.drain && !this.world.camp && this.hp > s.maxHp * 0.25) this.hp -= s.drain * s.maxHp * dt;
     if (this.shield > s.shield) this.shield = Math.max(s.shield, this.shield - (this.lastHurt > 3 ? 12 : 4) * dt);
     else if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * s.shieldRate * dt);
   }
@@ -1994,7 +2098,7 @@ export class Game {
         return { key: `r${slot}`, text: `Вернуть огонь: ${this.name(slot)}`, hold: 2, run: () => this.send({ k: "revive", slot }) };
       }
     }
-    const here = this.camp.use(b);
+    const here = this.camp.use(b) ?? this.abyss.use(b);
     if (here) return here;
     const beacons = this.world.pois.filter((p) => p.kind === "beacon");
     for (const p of this.world.pois) {
@@ -2039,11 +2143,53 @@ export class Game {
         }
         case "mailbox":
           return { key: `p${p.id}`, text: "Открыть почтовый ящик", hold: 0.3, run: use };
+        case "shrine":
+          return { key: `p${p.id}`, text: "Коснуться осквернённого алтаря: сила и расплата", hold: 0.7, run: use };
+        case "font":
+          return { key: `p${p.id}`, text: "Купель: смыть или освятить скверну", hold: 0.25, run: () => this.openFont() };
+        case "cache":
+          return { key: `p${p.id}`, text: "Открыть тайник старателя", hold: 0.4, run: use };
+        case "hearth":
+          if (this.abyss.now?.st !== "rest") break;
+          return { key: `p${p.id}`, text: "Присесть у костра: лавка", hold: 0.2, run: () => this.openShop() };
+        case "rift":
+          if (this.hud.votes.includes(this.slot) || this.hud.phase === "boss") break;
+          return { key: `p${p.id}`, text: "Шагнуть в бездну. Пути назад не будет", hold: 1.4, run: use };
+        case "door": {
+          const a = this.abyss.now;
+          const way = a?.st === "rest" ? a.ways[this.doorOf(p)] : undefined;
+          if (!way) break;
+          const w = WAYS[way];
+          return { key: `p${p.id}`, text: `${w.name}. ${w.risk}. ${w.gain}`, hold: 0.9, run: use };
+        }
         default:
           assertNever(p.kind);
       }
     }
     return null;
+  }
+
+  private doorOf(p: Poi) {
+    return this.world.pois.filter((q) => q.kind === "door").indexOf(p);
+  }
+  private throwFlare() {
+    const a = this.abyss.now;
+    if (!a || this.flareT > 0) return;
+    if ((a.flares[this.slot] ?? 0) <= 0) {
+      this.audio.play("denied");
+      this.toast("Факелы кончились", "info", `Они лежат в тайниках, и ещё один даёт каждый ярус. С собой помещается ${FLARES}`);
+      return;
+    }
+    this.flareT = 0.6;
+    const eye = this.body.eyePos();
+    const d = this.body.look();
+    const t = Math.max(1, (this.world.raycast(eye, d, THROW)?.t ?? THROW) - 0.6);
+    const x = eye.x + d.x * t;
+    const z = eye.z + d.z * t;
+    const p = { x, y: this.world.ground(x, z, eye.y + d.y * t + 0.5, 1) + 0.15, z };
+    this.fx.beam(eye, p, 0xff6a4a, 0.08, 0.25);
+    this.audio.play("dash", { vol: 0.5, rate: 1.4 });
+    this.send({ k: "flare", p });
   }
 
   /** This player is in the tram already and the others are not. */
@@ -2095,11 +2241,12 @@ export class Game {
       else if (modal === "perks" || modal === "trophy") this.resume();
       else if (modal === "none") this.toast("Осколков для выбора пока нет", "info");
     }
-    if (input.hit("map") && modal === "none") {
+    if (input.hit("map") && modal === "none" && this.abyss.here) this.toast("Карт бездны не бывает", "info", "Кроха помнит дорогу сам");
+    else if (input.hit("map") && modal === "none") {
       this.showMap(!this.mapOpen);
       this.audio.play(this.mapOpen ? "map_open" : "map_close");
     }
-    if (modal === "camp" && input.hit("use")) this.resume();
+    if ((modal === "camp" || modal === "bot" || modal === "font") && input.hit("use")) this.resume();
     if (modal === "letter") {
       this.pickOpen += 1 / 60;
       if (input.hit("use") || input.hit("perks")) this.resume();
@@ -2173,14 +2320,14 @@ export class Game {
       this.store.set({ modal: "trophy", cards: null, trophy: { list: p.arms, left: this.picks.length } });
       return;
     }
-    p.list ??= p.style ? rollStyles(this.rng, this.build, 3) : rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor, this.profile.cls);
+    p.list ??= p.boons ? rollBoons(this.rng, this.build, p.boons) : p.style ? rollStyles(this.rng, this.build, 3) : rollPerks(this.rng, this.build, this.stats.luck, 3, p.floor, this.profile.cls);
     if (!p.list.length) {
       this.picks.shift();
       this.sparks += 50;
       this.showPick();
       return;
     }
-    this.store.set({ modal: "perks", trophy: null, cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
+    this.store.set({ modal: "perks", trophy: null, cards: { list: p.list, floor: p.floor, title: p.title, style: !!p.style, tier: p.boons ?? null, rerolls: this.rerolls, left: this.picks.length }, build: this.buildList() });
   }
   choose(i: number) {
     const p = this.picks[0];
@@ -2192,7 +2339,7 @@ export class Game {
     if (!perk) return;
     this.gain(perk);
     this.picks.shift();
-    this.audio.play(p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
+    this.audio.play(p.boons === "corrupt" ? "altar" : p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
     this.pickOpen = 0;
     this.showPick();
   }
@@ -2213,6 +2360,62 @@ export class Game {
     this.audio.play("buy");
     this.showPick();
   }
+  /** Not everybody wants to pay the price of a corrupted gift. */
+  skipBoon() {
+    if (!this.picks[0]?.boons) return;
+    this.picks.shift();
+    this.sparks += NO_GIFT;
+    this.audio.play("buy");
+    this.pickOpen = 0;
+    this.showPick();
+  }
+  openFont() {
+    this.setModal("font");
+    this.showFont();
+    this.audio.play("heal", { vol: 0.7 });
+    this.input.unlock();
+  }
+  private showFont() {
+    this.store.set({ font: { list: foulIn(this.build), price: holyPrice(this.build, this.stage), sparks: this.sparks, spent: this.blessedHere }, build: this.buildList() });
+  }
+  /** Washes a corrupted gift off with everything it gave. */
+  wash(id: string) {
+    if (this.store.state.modal !== "font" || !foulIn(this.build).some((b) => b.id === id)) return;
+    delete this.build[id];
+    this.changed("heal");
+  }
+  /** Keeps the strength of a corrupted gift and takes the price off it. */
+  sanctify(id: string) {
+    const price = holyPrice(this.build, this.stage);
+    if (this.store.state.modal !== "font" || this.blessedHere || this.sparks < price || !foulIn(this.build).some((b) => b.id === id)) {
+      this.audio.play("denied");
+      return;
+    }
+    this.sparks -= price;
+    this.blessedHere = true;
+    delete this.build[id];
+    this.build[holyOf(id)] = 1;
+    this.flashFx = 0.8;
+    this.changed("card_legendary");
+  }
+  private changed(sound: string) {
+    this.recalc();
+    this.sendXp();
+    this.audio.play(sound);
+    this.showFont();
+  }
+  openBot() {
+    this.setModal("bot");
+    this.audio.play("ui_click");
+    this.input.unlock();
+  }
+  tune(id: BotPart) {
+    this.send({ k: "tune", id });
+  }
+  feed() {
+    this.send({ k: "feed" });
+  }
+
   reroll() {
     const p = this.picks[0];
     if (!p || this.rerolls <= 0) {
@@ -2233,7 +2436,7 @@ export class Game {
 
   /** The shop stands in the camp before an island and asks the prices of the one behind. */
   private price(base: number) {
-    return Math.round(base * (1 + Math.max(0, this.stage - 1) * 0.35));
+    return Math.round(base * (1 + Math.max(0, this.stage - 1) * 0.35) * (1 + 0.06 * (this.world.level.depth ?? 0)));
   }
   openShop() {
     this.shop ??= [
@@ -2336,11 +2539,34 @@ export class Game {
         case "mailbox":
           if (!used) out.push({ p: at(2.2), label: "", color: "#f4ecde", icon: "mailbox", clampEdge: false, maxDist: 42 });
           break;
+        case "shrine":
+          if (!used) out.push({ p: at(2.8), label: "Скверна", color: "#c04dff", icon: "shrine", clampEdge: false, maxDist: 60 });
+          break;
+        case "font":
+          if (!this.abyss.here || this.abyss.now?.st === "rest") out.push({ p: at(2.8), label: "Купель", color: "#8fe8ff", icon: "font", clampEdge: false, maxDist: 60 });
+          break;
+        case "rift":
+          out.push({ p: at(2.4), label: this.hud.votes.length ? `Бездна ${this.hud.votes.length}/${this.avatars.list.size + 1}` : "Бездна", color: "#a88aff", icon: "rift", clampEdge: this.hud.votes.length > 0, maxDist: this.hud.votes.length ? undefined : 70 });
+          break;
+        // In the dark a store shows itself only to those who come close.
+        case "cache":
+          if (!used) out.push({ p: at(2), label: "Тайник", color: "#ffb45c", icon: "chest", clampEdge: false, maxDist: 34 });
+          break;
+        case "door": {
+          const a = this.abyss.now;
+          const i = this.doorOf(p);
+          if (a?.st !== "rest" || !a.ways[i]) break;
+          out.push({ p: at(2.6), label: WAYS[a.ways[i]].name, color: "#e6dcff", icon: "rift", clampEdge: true });
+          break;
+        }
+        case "hearth":
+          if (this.abyss.now?.st === "rest") out.push({ p: at(2.8), label: "Привал", color: "#ffb45c", icon: "hearth", clampEdge: false, maxDist: 60 });
+          break;
         default:
           assertNever(p.kind);
       }
     }
-    out.push(...this.camp.markers());
+    out.push(...this.camp.markers(), ...this.abyss.markers());
     for (const g of this.island.goals()) out.push({ p: { ...g.p, y: g.p.y + 2.4 }, label: "", color: "#8ff0ff", icon: "goal", clampEdge: true, progress: g.k });
     for (const [slot, a] of this.avatars.list) {
       const s = a.snap;
@@ -2381,6 +2607,12 @@ export class Game {
         case "altar": if (known) add("#ff5c7a", "altar", "Алтарь"); break;
         case "well": if (known) add("#6fffe0", "well", "Источник"); break;
         case "mailbox": if (known) add("#f4ecde", "mailbox", "Почта"); break;
+        case "shrine": if (known) add("#c04dff", "shrine", "Осквернённый алтарь"); break;
+        case "font": if (known) add("#8fe8ff", "font", "Купель"); break;
+        case "rift": if (known) add("#a88aff", "rift", "Спуск в бездну"); break;
+        case "cache":
+        case "door":
+        case "hearth": break;
         case "quest": if (!used && p.quest && p.id !== this.island.questId) add("#8ff0ff", "quest", QUEST_INFO[p.quest].name); break;
         default: assertNever(p.kind);
       }
@@ -2396,10 +2628,14 @@ export class Game {
   }
 
   private objective() {
-    const lit = this.hud.beacons.filter((b) => b >= 1).length;
+    const { lit } = this;
     const { ready } = this.hud;
     if (ready.length && this.avatars.list.size) return `В вагоне: ${ready.length} из ${this.avatars.list.size + 1}`;
+    const { votes } = this.hud;
+    if (votes.length && this.avatars.list.size) return `${this.abyss.here ? "Выбрали ход" : "У спуска в бездну"}: ${votes.length} из ${this.avatars.list.size + 1}`;
     switch (this.hud.phase) {
+      case "abyss":
+        return this.abyss.objective();
       case "camp":
         return `Дальше: ${HOME[this.stage].name}`;
       case "beacons":
@@ -2416,7 +2652,7 @@ export class Game {
   }
 
   private hintText(): string {
-    if (this.hint === 0) return "";
+    if (this.hint === 0 || this.abyss.here) return "";
     // The beacons are explained where they stand.
     if (this.world.camp && this.hint > 6) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
     this.hintT += 0.07;
@@ -2461,7 +2697,7 @@ export class Game {
         skill: { cls: this.profile.cls, cd: Math.max(0, this.skills.cd), max: this.skills.max, active: this.skills.active, pips: this.skills.pips },
         down: this.downed || this.dead ? { t: this.dead ? 0 : this.spareT > 0 ? this.spareT : this.downT, spare: this.spareT > 0, dead: this.dead } : null,
         team: [...this.avatars.list].map(([s, a]) => ({ slot: s, name: this.name(s), color: this.colorOf(s), hp: a.snap.hp, down: !!(a.snap.flags & PF.down), dead: !!(a.snap.flags & PF.dead) })),
-        parts: this.profile.parts, meter: this.world.camp ? this.meter.read(this.clock) : null, objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), seal: slot.seal ?? null, hint: this.hintText(),
+        parts: this.profile.parts, meter: this.world.camp ? this.meter.read(this.clock) : null, objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), abyss: this.abyss.ui(), seal: slot.seal ?? null, hint: this.hintText(),
       },
     });
   }
@@ -2475,6 +2711,14 @@ export class Game {
       sparks: (n: number) => { this.sparks += n; },
       /** Takes a running solo game to the camp before island `n`. */
       camp: (n: number) => { if (this.session instanceof HostSession) this.session.sim?.loadCamp(n); },
+      /** Throws a running solo game down the abyss, `n` floors deep. */
+      dive: (n = 1, way: Way = "calm") => {
+        const sim = this.session instanceof HostSession ? this.session.sim : null;
+        if (!sim) return;
+        sim.dive(way);
+        for (let i = 1; i < n; i++) sim.dive(way);
+      },
+      boon: (tier: Tier) => { this.picks.unshift({ floor: "epic", title: TIER[tier].name, list: null, boons: tier }); this.openPicks(); },
       /** Takes a running solo game to a level by its id. */
       level: (id: string) => {
         const l = LEVELS.find((v) => v.id === id);
@@ -2496,6 +2740,7 @@ export class Game {
     this.voice.stop();
     this.island.dispose();
     this.camp.dispose();
+    this.abyss.dispose();
     this.input.dispose();
     this.shots.dispose();
     this.enemies?.dispose(this.view.scene);

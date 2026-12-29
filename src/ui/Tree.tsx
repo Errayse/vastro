@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
-import { freePoints, levelFromXp, takenBy } from "@/game/data/meta";
+import { freePoints, pointsOf, takenBy } from "@/game/data/meta";
 import { baseStats, settle } from "@/game/data/perks";
 import {
-  applyTree, BRANCH_IDS, BRANCHES, EDGES, follow, linesOf, NODES, pathTo, PLANS, POINTS_PER_LEVEL, pointsAt, rooted, spentOn, START, treeOf, UPGRADES,
+  applyTree, BRANCH_IDS, BRANCHES, EDGES, follow, linesOf, NODES, pathTo, PLANS, POINTS_PER_LEVEL, rooted, spentOn, START, treeOf, UPGRADES,
   type NodeDef, type Plan, type UpgradeDef,
 } from "@/game/data/tree";
 import type { Game } from "@/game/game";
@@ -56,7 +56,7 @@ export function Tree({ game }: { game: Game }) {
     }
     set([...taken, ...way], "tree_buy");
   };
-  const plan = (it: Plan) => set(follow(p.cls, it, pointsAt(levelFromXp(p.xp))), "tree_buy");
+  const plan = (it: Plan) => set(follow(p.cls, it, pointsOf(p)), "tree_buy");
   const zoom = (k: number) => setCam((c) => ({ ...c, k: Math.min(3, Math.max(1, c.k * k)) }));
   const move = (e: React.PointerEvent) => {
     const d = drag.current;

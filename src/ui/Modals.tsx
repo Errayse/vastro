@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { boonOf, TIER } from "@/game/data/boons";
 import { CLASSES } from "@/game/data/classes";
 import { RARITIES, RARITY } from "@/game/data/perks";
 import { LETTERS } from "@/game/data/story";
@@ -7,6 +8,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Art, Face, Gun, Lamps, tone } from "./art";
 import { Spark } from "./icons";
+import { BotSheet, FontSheet } from "./Abyss";
 import { CampMenu } from "./Camp";
 import { Kick } from "./Kick";
 import { SettingsPanel } from "./Settings";
@@ -25,6 +27,10 @@ export function Modals({ game, s }: { game: Game; s: UiState }) {
       return <Shop game={game} s={s} />;
     case "camp":
       return <CampMenu game={game} s={s} />;
+    case "bot":
+      return <BotSheet game={game} />;
+    case "font":
+      return <FontSheet game={game} s={s} />;
     case "pause":
       return <Pause game={game} s={s} />;
     default: {
@@ -40,24 +46,26 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
   return (
     <div className="modal modal-cards">
       <h2>{c.title}</h2>
+      {c.tier && <p className="lead">{TIER[c.tier].lead}</p>}
       {c.style && <p className="lead">Одна карточка на каждый остров. Она меняет то, как ты двигаешься и дерёшься, и берёт за это плату.</p>}
       <div className="cards" key={c.list.map((p) => p.id).join() + c.left}>
         {c.list.map((p, i) => {
           const n = game.build[p.id] ?? 0;
           return (
-            <button key={p.id} className={`card card-${c.style ? "style" : p.rarity}`} style={tone(c.style ? "#ffb45c" : RARITY[p.rarity].color, { "--i": i })} onClick={() => game.choose(i)}>
-              <span className="card-art"><Art id={p.id} />{p.cls && <Face who={p.cls} />}</span>
-              <span className="card-rank">{c.style ? "Стиль боя" : <>{RARITY[p.rarity].name}<Lamps n={RARITIES.indexOf(p.rarity) + 1} max={RARITIES.length} label="Редкость" /></>}</span>
+            <button key={p.id} className={`card card-${c.style ? "style" : c.tier ?? p.rarity}`} style={tone(c.style ? "#ffb45c" : c.tier ? TIER[c.tier].color : RARITY[p.rarity].color, { "--i": i })} onClick={() => game.choose(i)}>
+              <span className="card-art"><Art id={p.art ?? p.id} />{p.cls && <Face who={p.cls} />}</span>
+              <span className="card-rank">{c.style ? "Стиль боя" : c.tier ? TIER[c.tier].name : <>{RARITY[p.rarity].name}<Lamps n={RARITIES.indexOf(p.rarity) + 1} max={RARITIES.length} label="Редкость" /></>}</span>
               <b>{p.name}</b>
               <span className="card-text">{p.desc}</span>
               {"price" in p && typeof p.price === "string" && <span className="card-price"><small>Плата</small>{p.price}</span>}
-              <span className="card-foot"><kbd>{i + 1}</kbd>{!c.style && (n > 0 ? `Есть ${n} из ${p.max}` : p.cls ? `Только ${CLASSES[p.cls].name}` : "Новый")}</span>
+              <span className="card-foot"><kbd>{i + 1}</kbd>{!c.style && !c.tier && (n > 0 ? `Есть ${n} из ${p.max}` : p.cls ? `Только ${CLASSES[p.cls].name}` : "Новый")}</span>
             </button>
           );
         })}
       </div>
       <div className="actions">
         <button className="secondary" disabled={c.rerolls <= 0} onClick={() => game.reroll()}><kbd>R</kbd> Перебросить, осталось {c.rerolls}</button>
+        {c.tier && <button className="secondary" onClick={() => game.skipBoon()}>Отказаться, взять 40 искр</button>}
         <button className="secondary" onClick={() => game.resume()}><kbd>Tab</kbd> Позже{c.left > 1 ? `, в очереди ${c.left}` : ""}</button>
       </div>
       <BuildRow s={s} />
@@ -109,11 +117,11 @@ function LetterSheet({ game, s }: { game: Game; s: UiState }) {
   );
 }
 
-function BuildRow({ s }: { s: UiState }) {
+export function BuildRow({ s }: { s: UiState }) {
   if (!s.build.length) return null;
   return (
     <ul className="build" aria-label="Собранные осколки">
-      {s.build.map(({ perk, n }) => <li key={perk.id} title={`${perk.name}: ${perk.desc}`} style={tone(RARITY[perk.rarity].color)}><Art id={perk.id} />{n > 1 && <b>{n}</b>}</li>)}
+      {s.build.map(({ perk, n }) => <li key={perk.id} title={`${perk.name}: ${perk.desc}`} style={tone(boonOf(perk.id) ? TIER[boonOf(perk.id)?.tier ?? "divine"].color : RARITY[perk.rarity].color)}><Art id={perk.art ?? perk.id} />{n > 1 && <b>{n}</b>}</li>)}
     </ul>
   );
 }
@@ -121,9 +129,11 @@ function BuildRow({ s }: { s: UiState }) {
 function Shop({ game, s }: { game: Game; s: UiState }) {
   const shop = s.shop;
   if (!shop) return null;
+  const camp = game.world.camp !== null;
   return (
     <div className="modal modal-shop">
-      <header><Face who="vera" /><div><h2>Лавка в вагоне</h2><p>Вера держит дверь, пока ты выбираешь.</p></div><span className="purse"><Spark />{shop.sparks}</span></header>
+      {camp ? <header><Face who="vera" /><div><h2>Лавка в вагоне</h2><p>Вера держит дверь, пока ты выбираешь.</p></div><span className="purse"><Spark />{shop.sparks}</span></header>
+        : <header><Art id="embers" className="face" /><div><h2>Привал</h2><p>Кто-то оставил костёр, котелок и мешок с товаром. Записка просит платить честно.</p></div><span className="purse"><Spark />{shop.sparks}</span></header>}
       <div className="wares">
         {shop.items.map((it, i) => {
           const poor = shop.sparks < it.price;
@@ -140,8 +150,8 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
       </div>
       <BuildRow s={s} />
       <div className="actions">
-        <button className="primary" onClick={() => game.depart()}>Отправляемся</button>
-        <button className="secondary" onClick={() => game.resume()}>Остаться в лагере</button>
+        {camp && <button className="primary" onClick={() => game.depart()}>Отправляемся</button>}
+        <button className={camp ? "secondary" : "primary"} onClick={() => game.resume()}>{camp ? "Остаться в лагере" : "Встать от костра"}</button>
       </div>
     </div>
   );
@@ -149,7 +159,7 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
 
 const KEYS: [string, string][] = [
   ["WASD", "Бег"], ["Пробел", "Прыжок, дважды в воздухе"], ["Shift", "Рывок"], ["C", "Подкат"], ["ЛКМ", "Огонь"], ["ПКМ", "Гарпун"],
-  ["Q, E", "Заклинания"], ["V", "Способность класса, ещё нажатие колеса мыши"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"], ["M", "Карта острова"],
+  ["Q, E", "Заклинания"], ["V", "Способность класса, ещё нажатие колеса мыши"], ["R", "Перезарядка"], ["X, колесо", "Сменить оружие"], ["F", "Действие"], ["Tab", "Выбор осколков"], ["M", "Карта острова"], ["G", "Бросить факел в бездне"],
 ];
 
 function Pause({ game, s }: { game: Game; s: UiState }) {

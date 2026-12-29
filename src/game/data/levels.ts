@@ -36,6 +36,8 @@ export interface Level {
   /** How many of the four chests stand on floating rocks, 0 to 3. */
   secrets?: number;
   mood?: Mood;
+  /** Set only on the floors of the abyss, from 1 down. They have no beacons, no tram and no light. */
+  depth?: number;
   rule: Rule;
   /** Who comes out of the dark, and how often against the others. */
   enemies: Partial<Record<EnemyId, number>>;
@@ -155,7 +157,8 @@ export function planRun(seed: number): readonly Level[] {
   });
 }
 
-const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "rule", "enemies", "events"];
+export const MAX_DEPTH = 9999;
+const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "depth", "rule", "enemies", "events"];
 /** Foes the errands bring themselves, and the target of the camp range. */
 const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy"];
 export const ROAMERS: readonly EnemyId[] = ENEMY_IDS.filter((id) => !ENEMIES[id].boss && !GUESTS.includes(id));
@@ -181,6 +184,7 @@ export function levelProblems(v: unknown): string[] {
   word("trees", AMOUNTS);
   word("mood", MOODS);
   word("rule", RULES, true);
+  say(l.depth === undefined || (Number.isInteger(l.depth) && (l.depth as number) >= 1 && (l.depth as number) <= MAX_DEPTH && l.land === "cave"), "depth: целое число от 1, только для land: \"cave\". Ярусы бездны игра делает сама.");
   say(l.land !== "cave" || l.rule !== "gaze", "rule: gaze не работает в cave, под землёй нет неба. Выберите tide или geysers.");
   say(l.secrets === undefined || [0, 1, 2, 3].includes(l.secrets as number), "secrets: 0, 1, 2 или 3.");
   const foes = typeof l.enemies === "object" && l.enemies !== null && !Array.isArray(l.enemies) ? Object.entries(l.enemies) : [];

@@ -38,7 +38,7 @@ export function dumpWorld(w: World): string[] {
 }
 
 type Fields = Record<string, unknown>;
-const POIS = ["beacon", "chest", "altar", "well", "gate", "tram", "nest", "quest", "mailbox"];
+const POIS = ["beacon", "chest", "altar", "well", "gate", "tram", "nest", "quest", "mailbox", "shrine", "font", "rift", "cache", "door", "hearth"];
 
 /** The host is another player: nothing it sends may break this side. `models` are those the game can draw. */
 export function readDump(raw: string, models: readonly string[]): Dump | null {
