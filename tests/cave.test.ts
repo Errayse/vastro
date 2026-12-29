@@ -83,4 +83,39 @@ describe.each(CAVES)("under the ground: %s", (_, l) => {
       }
     }
   });
+
+  it("keeps a frozen enemy out of the rock when it is pushed, and the boss where it fits", () => {
+    const sim = new HostSim(() => {}, 1);
+    sim.addPlayer({ slot: 0, name: "A", color: 0, level: 1, weapons: ["revolver", "smg"] });
+    sim.start(9);
+    sim.loadStage(l.chapter, l);
+    const w = sim.world;
+    const stand = (x: number, z: number) => sim.setState(0, { x, y: w.height(x, z), z, vx: 0, vz: 0, yaw: 0, pitch: 0, hp: 1, weapon: "revolver", flags: PF.ground });
+    for (let a = 0; a < 12; a++) {
+      const e = sim.spawn("shade", w.spawn.x, w.spawn.z, false);
+      stand(w.spawn.x, w.spawn.z);
+      for (let i = 0; i < 90; i++) {
+        e.frozen = 1;
+        e.kx = Math.cos((a / 12) * TAU) * 18;
+        e.kz = Math.sin((a / 12) * TAU) * 18;
+        sim.update(1 / 30);
+        if (!e.dead) expect(w.room(e.x, e.z), `push ${a}`).toBeGreaterThan(1.4);
+      }
+      sim.enemies.clear();
+    }
+    // The player leads the boss from the hall toward the tram.
+    const boss = sim.spawn(STAGE_BOSS[l.chapter], w.arena.x, w.arena.z, false);
+    const size = boss.def.flying ? boss.def.r * 2 : boss.def.h;
+    let at = { x: w.arena.x, z: w.arena.z };
+    for (let i = 0; i < 30 * 40 && !boss.dead; i++) {
+      const next = i % 2 ? null : w.walk.next(w, at.x, at.z);
+      if (next && Math.hypot(at.x - w.arena.x, at.z - w.arena.z) < 55) {
+        const d = Math.hypot(next.x - at.x, next.z - at.z) || 1;
+        at = { x: at.x + ((next.x - at.x) / d) * Math.min(d, 0.4), z: at.z + ((next.z - at.z) / d) * Math.min(d, 0.4) };
+      }
+      stand(at.x, at.z);
+      sim.update(1 / 30);
+      expect(w.room(boss.x, boss.z), `${boss.type} step ${i}`).toBeGreaterThan(size);
+    }
+  });
 });

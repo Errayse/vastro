@@ -896,6 +896,14 @@ export class HostSim {
   }
 
   private enemyTick(e: Enemy, dt: number) {
+    const px = e.x;
+    const pz = e.z;
+    this.act(e, dt);
+    // Whatever moved it, its own will or a push while it was frozen.
+    if (this.world.roof && !e.dead) this.confine(e, px, pz);
+  }
+
+  private act(e: Enemy, dt: number) {
     e.retarget -= dt;
     e.reactCd -= dt;
     e.room = Math.min(BOSS_ROOM, e.room + dt / BOSS_TIME);
@@ -959,8 +967,6 @@ export class HostSim {
       }
     }
     if (e.way) e.way.to = target;
-    const px = e.x;
-    const pz = e.z;
     const slow = (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
     switch (e.type) {
       case "shade": aiShade(this, e, target, dt, slow); break;
@@ -981,13 +987,14 @@ export class HostSim {
       default: assertNever(e.type);
     }
     this.island.hold(e);
-    if (this.world.roof) this.confine(e, px, pz);
   }
 
   /** Under a vault nobody walks into the rock or flies through the ceiling. */
   private confine(e: Enemy, px: number, pz: number) {
     const w = this.world;
-    const need = Math.min(5, e.def.h * e.scale + 0.4);
+    // A boss stays where it fits whole. The rest may bow their heads in the lowest tunnels rather than get stuck.
+    const tall = (e.def.flying ? e.def.r * 2 + 0.3 : e.def.h * e.scale) + 0.4;
+    const need = e.def.boss ? tall : Math.min(4, tall);
     const now = w.room(e.x, e.z);
     if (now < need && now < w.room(px, pz)) {
       // Along the wall if one of the two axes is free.
