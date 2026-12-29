@@ -24,6 +24,7 @@ describe("level descriptions", () => {
     const wrong = (patch: object) => levelProblems({ ...HOME[0], ...patch }).join(" ");
     for (const v of [null, [], "x", 5]) expect(levelProblems(v)).toHaveLength(1);
     expect(wrong({ land: "lava" })).toMatch(/^land: .*canyon/);
+    expect(wrong({ land: "cave", rule: "gaze" })).toMatch(/cave/);
     expect(wrong({ chapter: 3 })).toMatch(/^chapter/);
     expect(wrong({ enemies: { shade: 1, moth: 1, eclipse: 1 } })).toMatch(/eclipse/);
     expect(wrong({ enemies: { shade: 1e9, moth: 1, crab: 1 } })).toMatch(/shade/);
@@ -147,6 +148,7 @@ describe("the same island for everybody", () => {
       if (!dump) throw new Error(l.id);
       for (let i = 0; i < w.heights.length; i++) {
         top = Math.max(top, w.heights[i]);
+        if (w.roof && Math.abs((dump.roof?.[i] ?? NaN) - w.roof[i]) > 0.005) throw new Error(`${l.id}: vault`);
         if (Math.abs(dump.heights[i] - w.heights[i]) > 0.005) throw new Error(`${l.id}: ${w.heights[i]} became ${dump.heights[i]}`);
       }
     }
@@ -164,10 +166,10 @@ describe("the same island for everybody", () => {
 
 describe("finding the way", () => {
   it("leads around walls and over bridges without a step into the abyss", () => {
-    for (const land of ["canyon", "archipelago", "ring", "mountains"] as const) {
+    for (const land of ["canyon", "archipelago", "ring", "mountains", "cave"] as const) {
       const l = of(land);
       const w = new World(1234, l.chapter, l);
-      const flow = new Flow(w.heights, w.arena.x, w.arena.z);
+      const flow = new Flow(w.footing, w.arena.x, w.arena.z);
       const at = { x: w.spawn.x, z: w.spawn.z };
       for (let i = 0; i < 9000 && flow.far(at.x, at.z) > 6; i++) {
         const g = flow.next(w, at.x, at.z);
@@ -181,7 +183,7 @@ describe("finding the way", () => {
     }
   });
 
-  it.each(["canyon", "archipelago", "ring", "mountains"] as const)("brings a walker to a player far away: %s", (land) => {
+  it.each(["canyon", "archipelago", "ring", "mountains", "cave"] as const)("brings a walker to a player far away: %s", (land) => {
     const l = of(land);
     for (const seed of [1234, 15, ...seeds(4)]) {
       const sim = new HostSim(() => {}, 0);
@@ -189,7 +191,7 @@ describe("finding the way", () => {
       sim.start(seed);
       sim.loadStage(l.chapter, l);
       const w = sim.world;
-      const flow = new Flow(w.heights, w.spawn.x, w.spawn.z);
+      const flow = new Flow(w.footing, w.spawn.x, w.spawn.z);
       // The nearest place that cannot be reached in a straight line, no farther than an enemy still remembers its prey.
       const from = w.pois.filter((p) => !p.high && p.kind !== "tram" && !w.open(p.x, p.z, w.spawn.x, w.spawn.z) && flow.far(p.x, p.z) < 240 && Math.hypot(p.x - w.spawn.x, p.z - w.spawn.z) < 110)
         .sort((a, b) => flow.far(b.x, b.z) - flow.far(a.x, a.z))[0];
@@ -248,7 +250,7 @@ describe("errands on every land", () => {
       go(lamps[3]);
       sim.update(1 / 30);
       expect(sim.island.quest?.n).toBe(0);
-      const flow = (a: readonly number[], b: readonly number[]) => new Flow(sim.world.heights, a[0], a[2]).far(b[0], b[2]);
+      const flow = (a: readonly number[], b: readonly number[]) => new Flow(sim.world.footing, a[0], a[2]).far(b[0], b[2]);
       let at: readonly number[] = [poi.x, poi.y, poi.z];
       for (const p of lamps) {
         // 8 m/s along the streets of the grid, which are longer than the real way.

@@ -30,6 +30,8 @@ export interface Place {
 }
 export interface Ground {
   heights: Float32Array;
+  /** Height of the vault over each grid point, under the ground only. Where it is lower than the floor there is rock. */
+  roof: Float32Array | null;
   /** How much of a trodden road each grid point is, 0 to 1. */
   trail: Float32Array;
   /** The gate first, then the tram, the three beacons and the rest. */
@@ -164,7 +166,17 @@ export const LAND: Record<LandType, Land> = {
       return lerp(9 + c.noise.fbm(x * 0.03, z * 0.03, 4) * 15 * c.tall, VOID, edge);
     },
   },
+  // The floor climbs into the vault all around the halls and tunnels: what lies beyond is rock.
+  cave: {
+    spots: 8, gap: 41, reach: 94, road: 5, bank: 4, apron: 5, loops: [1, 4, 7], trees: 70,
+    route: (c, x, z) => 14 + c.noise.fbm(x * 0.012, z * 0.012, 2) * 22 * c.tall,
+    base: (c, x, z, d, h) => h + c.noise.fbm(x * 0.06, z * 0.06, 2) * 1.6 + smoothstep(7, 16, d + c.noise.fbm(x * 0.05, z * 0.05, 3) * 11) * 62,
+  },
 };
+
+/** How high the vault hangs over a place; a tunnel has `TUNNEL`. */
+const vault = (p: Place) => (p.k === "gate" ? 36 : p.k === "beacon" ? 20 : p.k === "tram" ? 15 : 8 + p.r * 0.7);
+const TUNNEL = 8;
 
 /** Radius of the ring at scale 1. */
 const RING = 91;
@@ -243,7 +255,8 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
       if (c.places.every((q) => away(q, p) > gap + (q.r - 9) * 0.8)) c.places.push(p);
     }
   };
-  const anywhere = () => polar("spot", rng() * TAU, Math.sqrt(rng()) * reach, 9);
+  const cave = level.land === "cave";
+  const anywhere = () => polar("spot", rng() * TAU, Math.sqrt(rng()) * reach, cave ? range(rng, 10, 23) : 9);
   const loops = (n: number) => {
     const spare: [number, number][] = [];
     for (let i = 0; i < c.places.length; i++) for (let j = i + 1; j < c.places.length; j++) if (!joined(i, j) && cost(i, j) < 85 * spread) spare.push([i, j]);
@@ -333,6 +346,7 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
 
   const heights = new Float32Array(grid * grid).fill(VOID);
   const trail = new Float32Array(grid * grid);
+  const roof = cave ? new Float32Array(grid * grid) : null;
   const roads = links.map(([i, j]) => {
     const a = c.places[i];
     const b = c.places[j];
@@ -375,7 +389,8 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
             mass += w;
           }
           const road = mass > 0 ? sum / mass : 0;
-          let h = land.base(c, x, z, Math.min(near, rim + land.road), road);
+          const d = Math.min(near, rim + land.road);
+          let h = land.base(c, x, z, d, road);
           h = lerp(h, road, 1 - smoothstep(land.road, land.road + land.bank, near));
           for (const p of c.close) {
             const w = 1 - smoothstep(p.r, p.r + land.apron, dist(x - p.x, z - p.z));
@@ -383,10 +398,21 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
           }
           const k = j * grid + i;
           heights[k] = h;
+          if (roof) {
+            let level = road;
+            let high = TUNNEL;
+            for (const p of c.close) {
+              const s = dist(x - p.x, z - p.z);
+              level = lerp(level, p.h, 1 - smoothstep(p.r, p.r + land.apron, s));
+              high = Math.max(high, lerp(vault(p), TUNNEL, smoothstep(p.r * 0.55, p.r + 9, s)));
+            }
+            const spike = Math.max(0, noise.noise(x * 0.21, z * 0.21) - 0.3) * 0.45;
+            roof[k] = level + high * (1 - spike) + noise.fbm(x * 0.07 + 60, z * 0.07, 3) * 2.4 - Math.max(0, d - land.road) * 0.35;
+          }
           trail[k] = 1 - smoothstep(land.road * 0.45, land.road * 0.85, near);
         }
       }
     }
   }
-  return { heights, trail, places: c.places, links };
+  return { heights, roof, trail, places: c.places, links };
 }

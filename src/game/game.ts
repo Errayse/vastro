@@ -727,8 +727,8 @@ export class Game {
   private stepOff() {
     const slot = Math.max(0, this.session?.slot ?? 0);
     const s = this.world.spawn;
-    const { arena, heights, tramYaw: a } = this.world;
-    const to = new Flow(heights, arena.x, arena.z).next(this.world, s.x, s.z) ?? arena;
+    const { arena, footing, tramYaw: a } = this.world;
+    const to = new Flow(footing, arena.x, arena.z).next(this.world, s.x, s.z) ?? arena;
     const x = s.x - Math.sin(a) * (slot - 1.5) * 1.6;
     const z = s.z + Math.cos(a) * (slot - 1.5) * 1.6;
     this.body.place({ x, y: this.world.ground(x, z, s.y + 3, 1), z }, Math.atan2(to.x - s.x, to.z - s.z));

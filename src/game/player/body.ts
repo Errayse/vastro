@@ -361,6 +361,7 @@ export class Body {
           this.p.z = oz + this.v.z * h;
         }
       }
+      if (w.roof) this.squeeze(ox, oz, h, w);
       if (w.resolve(this.p, R, HEIGHT, this.grounded || this.v.y > 0 ? STEP : 0.25)) {
         const rx = (this.p.x - ox) / h;
         const rz = (this.p.z - oz) / h;
@@ -377,6 +378,7 @@ export class Body {
           this.v.y = 0;
         }
       }
+      if (w.roof) this.p.y = Math.min(this.p.y, w.vault(this.p.x, this.p.z) - HEIGHT);
       const g = w.ground(this.p.x, this.p.z, Math.max(oy, this.p.y), STEP);
       const snap = was && this.v.y <= 0.01 && this.dashT <= 0 && this.lungeT <= 0 ? 0.55 : 0;
       if (this.p.y <= g || (snap && this.p.y - g < snap && g > -20)) {
@@ -394,6 +396,29 @@ export class Body {
     } else {
       if (was) this.jumpsLeft = Math.max(this.jumpsLeft, 1);
       this.air += dt;
+    }
+  }
+
+  /** Where the vault comes down to the floor there is a wall: slide along it. */
+  private squeeze(ox: number, oz: number, h: number, w: World) {
+    const tight = () => w.room(this.p.x, this.p.z) < HEIGHT + 0.5;
+    if (!tight()) return;
+    const nx = w.room(ox + 0.8, oz) - w.room(ox - 0.8, oz);
+    const nz = w.room(ox, oz + 0.8) - w.room(ox, oz - 0.8);
+    const l = Math.hypot(nx, nz) || 1;
+    const into = Math.min(0, (this.v.x * nx + this.v.z * nz) / l);
+    this.v.x -= (nx / l) * into;
+    this.v.z -= (nz / l) * into;
+    this.p.x = ox + this.v.x * h;
+    this.p.z = oz + this.v.z * h;
+    if (!tight()) return;
+    this.p.x = ox;
+    this.p.z = oz;
+    this.v.x = this.v.z = 0;
+    // Thrown into a crack by something else: the rock lets go toward the open.
+    if (tight()) {
+      this.p.x += (nx / l) * 0.1;
+      this.p.z += (nz / l) * 0.1;
     }
   }
 

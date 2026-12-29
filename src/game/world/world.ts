@@ -6,7 +6,7 @@ import { PLACED, type Quest } from "../data/story";
 import type { Camp } from "./camp";
 import type { Dump } from "./dump";
 import { Flow } from "./flow";
-import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, type Place } from "./lands";
+import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, VOID, type Place } from "./lands";
 
 export { ARENA_R, CELL };
 export const ABYSS_Y = -26;
@@ -119,6 +119,10 @@ export class World {
   readonly half: number;
   readonly scale: number;
   heights!: Float32Array;
+  /** The vault over an underground level, on the same grid. Null under the open sky. */
+  roof: Float32Array | null = null;
+  /** The same heights without the rock, for whoever looks for a way on foot. */
+  footing!: Float32Array;
   /** Trodden roads on the same grid, 0 to 1. */
   trail!: Float32Array;
   colliders: Collider[] = [];
@@ -159,7 +163,8 @@ export class World {
       this.grid = Math.round(Math.sqrt(this.heights.length));
       this.half = halfOf(this.grid);
       for (const c of colliders) this.addCollider(c);
-      this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
+      this.footing = this.walkable();
+      this.walk = new Flow(this.footing, this.spawn.x, this.spawn.z);
     } else {
       for (; ; this.attempt++) {
         this.build(makeRng(seed ^ (stage * 7919 + 13) ^ Math.imul(this.attempt, 0x9e3779b1)));
@@ -187,6 +192,8 @@ export class World {
     this.noise = makeNoise(Math.floor(rng() * 2 ** 31));
     const ground = layGround(this.level, this.biome, rng, this.noise);
     this.heights = ground.heights;
+    this.roof = ground.roof;
+    this.footing = this.walkable();
     this.trail = ground.trail;
     this.places = ground.places;
     this.links = ground.links;
@@ -211,7 +218,7 @@ export class World {
     this.addCollider({ t: "b", x: tx, z: tz, hx: 1.8, hz: 5.8, c: Math.cos(-tramA), s: Math.sin(-tramA), y0: ty - 1, y1: ty + 4 });
     this.props.push({ model: "tram", x: tx, y: ty + 0.3, z: tz, yaw: -tramA, s: 1 });
     this.spawn = { x: tram.x - Math.cos(tramA) * 3, y: ty, z: tram.z - Math.sin(tramA) * 3 };
-    this.walk = new Flow(this.heights, this.spawn.x, this.spawn.z);
+    this.walk = new Flow(this.footing, this.spawn.x, this.spawn.z);
 
     this.scatterIslets(rng);
     this.scatterPois(rng);
@@ -228,10 +235,10 @@ export class World {
     if (count("beacon") !== 3) out.push("маяков не три");
     for (const [k, n] of this.wanted()) if (count(k) < n) out.push(`не хватило места: ${k}`);
     if (this.level.rule === "geysers" && this.vents.length < this.many(6)) out.push("мало гейзеров");
-    if (this.pads.length < this.many(3)) out.push("мало батутов");
+    if (!this.roof && this.pads.length < this.many(3)) out.push("мало батутов");
     if (this.level.rule === "gaze" && this.shelter() < 0.6) out.push("негде прятаться от взгляда");
     if (this.level.rule === "tide") {
-      const land = this.heights.filter((h) => h > -4);
+      const land = this.heights.filter((h, k) => h > -4 && !this.rock(k));
       const wet = land.filter((h) => h < this.tideY).length / land.length;
       if (wet > 0.55) out.push("прилив топит больше половины");
     }
@@ -259,6 +266,7 @@ export class World {
     let h = 0x811c9dc5;
     const add = (v: number) => { h = Math.imul(h ^ Math.round(v * 32), 0x01000193); };
     for (const v of this.heights) add(v);
+    for (const v of this.roof ?? []) add(v);
     for (const c of this.colliders) { add(c.x); add(c.z); add(c.y1); }
     for (const p of [...this.pois, ...this.pads, ...this.vents]) { add(p.x); add(p.z); add(p.y); }
     return h >>> 0;
@@ -266,8 +274,12 @@ export class World {
 
   /** Solid ground all around a point. */
   firm(x: number, z: number, r: number) {
-    if (this.height(x, z) < -1) return false;
-    for (let i = 0; i < 8; i++) if (this.height(x + Math.cos((i / 8) * TAU) * r, z + Math.sin((i / 8) * TAU) * r) < -3) return false;
+    if (this.height(x, z) < -1 || this.room(x, z) < 3) return false;
+    for (let i = 0; i < 8; i++) {
+      const px = x + Math.cos((i / 8) * TAU) * r;
+      const pz = z + Math.sin((i / 8) * TAU) * r;
+      if (this.height(px, pz) < -3 || this.room(px, pz) < 3) return false;
+    }
     return true;
   }
 
@@ -278,7 +290,7 @@ export class World {
     let was = this.height(ax, az);
     for (let i = 1; i <= n; i++) {
       const h = this.height(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n);
-      if (h < -3 || Math.abs(h - was) > (d / n) * CLIMB * 1.15) return false;
+      if (h < -3 || (this.roof && this.room(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n) < 2.4) || Math.abs(h - was) > (d / n) * CLIMB * 1.15) return false;
       was = h;
     }
     return true;
@@ -286,7 +298,7 @@ export class World {
 
   /** Height that the given share of the land lies below. */
   private shareBelow(share: number) {
-    const land = this.heights.filter((h) => h > -3).sort();
+    const land = this.heights.filter((h, k) => h > -3 && !this.rock(k)).sort();
     return land[Math.floor(land.length * share)] ?? 0;
   }
 
@@ -302,6 +314,27 @@ export class World {
   }
 
   height(x: number, z: number) {
+    return this.sample(this.heights, x, z);
+  }
+  /** Height of the vault, endless under the open sky. */
+  vault(x: number, z: number) {
+    return this.roof ? this.sample(this.roof, x, z) : Infinity;
+  }
+  /** Metres between the floor and the vault, below zero inside the rock. */
+  room(x: number, z: number) {
+    return this.roof ? this.sample(this.roof, x, z) - this.sample(this.heights, x, z) : Infinity;
+  }
+  /** Is this grid point inside the rock? */
+  rock(k: number) {
+    return this.roof !== null && this.roof[k] - this.heights[k] < 1;
+  }
+
+  private walkable() {
+    const { heights, roof } = this;
+    return roof ? heights.map((h, k) => (roof[k] - h < 3 ? VOID : h)) : heights;
+  }
+
+  private sample(H: Float32Array, x: number, z: number) {
     const { grid, half } = this;
     const fx = clamp((x + half) / CELL, 0, grid - 1.001);
     const fz = clamp((z + half) / CELL, 0, grid - 1.001);
@@ -310,7 +343,6 @@ export class World {
     const u = fx - i;
     const v = fz - j;
     const k = j * grid + i;
-    const H = this.heights;
     // Same diagonal as the render mesh, so feet never sink into a triangle.
     return u + v < 1
       ? H[k] + (H[k + 1] - H[k]) * u + (H[k + grid] - H[k]) * v
@@ -437,7 +469,8 @@ export class World {
 
   private scatterIslets(rng: Rng) {
     const keep = this.places.filter((p) => p.k !== "spot");
-    for (let n = 0, tries = 0; n < this.many(15, 1.5) && tries < 2000; tries++) {
+    const most = this.roof ? 12000 : 2000;
+    for (let n = 0, tries = 0; n < this.many(15, 1.5) && tries < most; tries++) {
       const a = rng() * TAU;
       const d = Math.sqrt(rng()) * 112 * this.scale;
       const x = Math.cos(a) * d;
@@ -446,6 +479,7 @@ export class World {
       // Between the pieces of a broken island the rocks hang level with its ground.
       const ground = this.height(x, z) < -4 ? this.arena.y - 9 : this.height(x, z);
       const y = ground + range(rng, 9, 19);
+      if (this.vault(x, z) < y + 4.5 || this.room(x, z) < 9) continue;
       if (this.islets.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 7)) continue;
       if (keep.some((p) => Math.hypot(p.x - x, p.z - z) < r + (p.k === "gate" ? 20 : 8))) continue;
       // No cliff may grow through a rock.
@@ -471,6 +505,7 @@ export class World {
         if (!own.add(x, z)) continue;
         const model = list[Math.floor(rng() * list.length)];
         const s = range(rng, s0, s1);
+        if (this.roof && this.room(x, z) < (SOLID[model]?.h ?? 8) * s + 1) continue;
         this.props.push({ model, x, y: this.height(x, z) - 0.15 * s, z, yaw: rng() * TAU, s });
         if (model === "arch") {
           const p = this.props[this.props.length - 1];
@@ -513,7 +548,7 @@ export class World {
     for (const [i, j] of this.links) {
       const a = this.places[i];
       const b = this.places[j];
-      const flow = new Flow(this.heights, b.x, b.z, Math.hypot(a.x - b.x, a.z - b.z) * 1.7 + 30);
+      const flow = new Flow(this.footing, b.x, b.z, Math.hypot(a.x - b.x, a.z - b.z) * 1.7 + 30);
       let p: { x: number; z: number } | null = { x: a.x, z: a.z };
       for (let k = 0; k < 60 && p && lamps.length < this.many(44, 1.2); k++) {
         const q: { x: number; z: number } | null = flow.next(this, p.x, p.z);
@@ -569,7 +604,7 @@ export class World {
         const h = y + (t < rise ? vy * t - (RISE * t * t) / 2 : top - (FALL * (t - rise) ** 2) / 2);
         const px = x + Math.cos(a) * v * t;
         const pz = z + Math.sin(a) * v * t;
-        clear = this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
+        clear = this.vault(px, pz) > h + 2.2 && this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
       }
       if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
     }
@@ -625,9 +660,14 @@ export class World {
 
   /** Lowest collider underside above the feet, for ceilings. */
   ceiling(x: number, z: number, y: number) {
-    let top = Infinity;
+    let top = this.vault(x, z);
     for (const c of this.near(x, z)) if (c.y0 > y + 0.5 && c.y0 < top && inside(c, x, z, 0)) top = c.y0;
     return top;
+  }
+
+  /** Inside the ground or above the vault. */
+  private buried(x: number, y: number, z: number) {
+    return y < this.height(x, z) || (this.roof !== null && y > this.vault(x, z));
   }
 
   raycast(o: V3, d: V3, max: number): RayHit | null {
@@ -646,16 +686,17 @@ export class World {
         prev = t;
         continue;
       }
-      if (o.y + d.y * t < this.height(x, z)) {
+      if (this.buried(x, o.y + d.y * t, z)) {
         let a = prev;
         let b = t;
         for (let i = 0; i < 7; i++) {
           const m = (a + b) / 2;
-          if (o.y + d.y * m < this.height(o.x + d.x * m, o.z + d.z * m)) b = m;
+          if (this.buried(o.x + d.x * m, o.y + d.y * m, o.z + d.z * m)) b = m;
           else a = m;
         }
         const n = this.normal(o.x + d.x * b, o.z + d.z * b);
-        best = { t: b, nx: n.x, ny: n.y, nz: n.z };
+        const under = o.y + d.y * b > this.vault(o.x + d.x * b, o.z + d.z * b) - 0.1;
+        best = under ? { t: b, nx: 0, ny: -1, nz: 0 } : { t: b, nx: n.x, ny: n.y, nz: n.z };
         max = b;
         break;
       }

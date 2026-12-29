@@ -3,7 +3,7 @@ import { ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
 import { PLACED, type Quest } from "./story";
 
 /** The lie of the land: it decides how the level plays, not only how it looks. */
-export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring"] as const;
+export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring", "cave"] as const;
 export type LandType = (typeof LANDS)[number];
 export const SIZES = ["small", "medium", "large", "huge"] as const;
 export const RELIEFS = ["low", "normal", "high"] as const;
@@ -71,6 +71,11 @@ export const LEVELS: readonly Level[] = [
     lore: "Море прорезало здесь улицы и каждый день приходит проверить, все ли дома.",
     enemies: { shade: 4.6, crab: 2.4, jelly: 1.8, moth: 1.4 }, events: ["fireflies", "valves"],
   },
+  {
+    id: "sunken-vaults", chapter: 0, name: "Затонувшие своды", land: "cave", rule: "tide", secrets: 1,
+    lore: "Море ушло не всё. Часть спряталась под садами и ждёт, пока о ней забудут.",
+    enemies: { shade: 4.6, crab: 2.4, jelly: 2, moth: 1.4 }, events: ["pearls", "fireflies"],
+  },
   // ---------------------------------------------------------------- chapter 1: the amber terraces
   {
     id: "terraces", chapter: 1, name: "Янтарные террасы", land: "hills", size: "large", rule: "geysers", secrets: 1,
@@ -97,6 +102,11 @@ export const LEVELS: readonly Level[] = [
     lore: "Котёл рванул в конце смены. Цех разлетелся, но работу никто не отменял.",
     enemies: { shade: 2.8, moth: 2, wick: 2, cog: 1.4, gunner: 2 }, events: ["valves", "pearls"],
   },
+  {
+    id: "boiler-deeps", chapter: 1, name: "Нижняя котельная", land: "cave", rule: "geysers", paths: "many", secrets: 1,
+    lore: "Под террасами до сих пор топят. Кто и для кого, в журнале не записано.",
+    enemies: { shade: 2.8, wick: 2.6, cog: 2.6, gunner: 1, brute: 1.4 }, events: ["valves", "forge"],
+  },
   // ---------------------------------------------------------------- chapter 2: the porcelain waste
   {
     id: "porcelain", chapter: 2, name: "Фарфоровая пустошь", land: "hills", size: "huge", rule: "gaze", secrets: 1,
@@ -122,6 +132,11 @@ export const LEVELS: readonly Level[] = [
     id: "cracked-plain", chapter: 2, name: "Треснувшее блюдце", land: "canyon", size: "large", rule: "gaze", mood: "dusk", secrets: 2,
     lore: "По фарфору пошли трещины. В самых глубоких можно спрятаться от неба.",
     enemies: { doll: 3.2, shade: 2, mourner: 2.2, brute: 1.2, weaver: 1 }, events: ["duel", "valves"],
+  },
+  {
+    id: "shard-hollow", chapter: 2, name: "Нутро осколка", land: "cave", size: "large", rule: "geysers", secrets: 2,
+    lore: "Осколок пробил землю и остался внутри. Здесь темно, потому что весь свет он держит при себе.",
+    enemies: { doll: 3, shade: 2.6, mourner: 2, weaver: 1.4, brute: 1 }, events: ["bells", "duel"],
   },
 ];
 
@@ -166,6 +181,7 @@ export function levelProblems(v: unknown): string[] {
   word("trees", AMOUNTS);
   word("mood", MOODS);
   word("rule", RULES, true);
+  say(l.land !== "cave" || l.rule !== "gaze", "rule: gaze не работает в cave, под землёй нет неба. Выберите tide или geysers.");
   say(l.secrets === undefined || [0, 1, 2, 3].includes(l.secrets as number), "secrets: 0, 1, 2 или 3.");
   const foes = typeof l.enemies === "object" && l.enemies !== null && !Array.isArray(l.enemies) ? Object.entries(l.enemies) : [];
   for (const [id, w] of foes) {

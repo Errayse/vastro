@@ -819,7 +819,7 @@ export class HostSim {
     const at = Flow.at(this.world.grid, s.x, s.z);
     let f = this.flows.get(slot);
     if (!f || (f.at !== at && this.time - f.t > 0.4)) {
-      f = { at, t: this.time, flow: new Flow(this.world.heights, s.x, s.z, CHASE) };
+      f = { at, t: this.time, flow: new Flow(this.world.footing, s.x, s.z, CHASE) };
       this.flows.set(slot, f);
     }
     return f.flow;
@@ -959,6 +959,8 @@ export class HostSim {
       }
     }
     if (e.way) e.way.to = target;
+    const px = e.x;
+    const pz = e.z;
     const slow = (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
     switch (e.type) {
       case "shade": aiShade(this, e, target, dt, slow); break;
@@ -979,6 +981,29 @@ export class HostSim {
       default: assertNever(e.type);
     }
     this.island.hold(e);
+    if (this.world.roof) this.confine(e, px, pz);
+  }
+
+  /** Under a vault nobody walks into the rock or flies through the ceiling. */
+  private confine(e: Enemy, px: number, pz: number) {
+    const w = this.world;
+    const need = Math.min(5, e.def.h * e.scale + 0.4);
+    const now = w.room(e.x, e.z);
+    if (now < need && now < w.room(px, pz)) {
+      // Along the wall if one of the two axes is free.
+      if (w.room(e.x, pz) >= need) e.z = pz;
+      else if (w.room(px, e.z) >= need) e.x = px;
+      else {
+        e.x = px;
+        e.z = pz;
+      }
+    }
+    const floor = w.height(e.x, e.z);
+    const top = w.vault(e.x, e.z) - (e.def.flying ? e.def.r + 0.3 : e.def.h * e.scale);
+    if (e.y > top) {
+      e.y = Math.max(floor + (e.def.flying ? e.def.r : 0), top);
+      e.vy = Math.min(e.vy, 0);
+    }
   }
 
   /** The sea is home for some and a burden for the rest. */
