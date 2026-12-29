@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { assertNever, clamp, clamp01, lerp, type V3 } from "../core/util";
-import { ENEMIES, FROZEN_DOLL, PLATE, WARD } from "../data/enemies";
+import { ENEMIES, FROZEN_DOLL, ICED, PLATE, SHOCKED, WARD } from "../data/enemies";
 import { NATIVE } from "../data/classes";
 import { FAR, gunDef, type GunDef } from "../data/gear";
 import { isNative, masteryLevel } from "../data/meta";
@@ -305,6 +305,7 @@ export class Combat {
     if (blade) {
       this.audioBlade(def);
       this.g.kick(def.kick * 0.4);
+      this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 7).map(round) } });
       return;
     }
     vm.shot(def.kick, last ? 0xfff0a0 : def.color);
@@ -707,7 +708,7 @@ export class Combat {
     const boss = ENEMIES[v.type].boss;
     dmg *= (v.status & SF.ward ? WARD : 1) * (v.type === "doll" && v.state === ES.idle ? FROZEN_DOLL : 1);
     this.hits.push([v.id, Math.round(dmg * 10) / 10 + (build.snuffer && !boss && v.hp < 0.14 ? 9e4 : 0), crit ? 1 : 0, ELEMENTS.indexOf(el)]);
-    this.g.meter.add(this.g.simTime, dmg, crit);
+    this.g.meter.add(this.g.simTime, dmg * (v.status & SF.shock ? SHOCKED : 1) * (v.state === ES.frozen ? ICED : 1), crit);
     v.flash = 1;
     overlay.number(p, dmg, crit, el !== "none" ? hex(ELEMENT_COLOR[el]) : crit ? "#ffd35c" : "#fff6e8", v.id);
     overlay.hitmark(crit);
