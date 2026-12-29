@@ -311,6 +311,42 @@ describe("the room", () => {
     host.close();
   });
 
+  it("lets latecomers in only where the computer plays, and never after the end", async () => {
+    const open = async (bots: boolean) => {
+      const host = await ArenaHost.open(me, { format: "2x2", bots, even: true, quick: false, open: null }, quiet);
+      const sent: [string, HostMsg][] = [];
+      const setMeta = vi.fn();
+      const net = { code: "AAAAA", setMeta, kick: vi.fn(), close: vi.fn(), broadcast: vi.fn(), send: (id: string, raw: string) => sent.push([id, JSON.parse(raw) as HostMsg]) };
+      const inside = host as unknown as { net: typeof net; receive(peer: string, raw: string): void };
+      inside.net = net;
+      const hello = (id: string) => {
+        inside.receive(id, JSON.stringify({ k: "arena", v: ARENA_VERSION, name: id, cls: "stoker", color: 1 }));
+        return sent.filter(([to]) => to === id).map(([, m]) => m.k);
+      };
+      return { host, hello, meta: () => setMeta.mock.lastCall?.[0] as { players: number; inRun: boolean } };
+    };
+    const strict = await open(false);
+    strict.hello("a");
+    strict.host.start();
+    expect(strict.hello("late")).toEqual(["refuse"]);
+    expect(strict.meta()).toMatchObject({ players: 4, inRun: true });
+    strict.host.close();
+
+    const free = await open(true);
+    free.host.start();
+    expect(free.meta()).toMatchObject({ players: 1, inRun: true });
+    expect(free.hello("late")).toEqual(expect.arrayContaining(["welcome", "start", "place"]));
+    const { sim } = free.host;
+    if (!sim) throw new Error("no match");
+    sim.winner = 0;
+    expect(free.hello("later")).toEqual(["refuse"]);
+    free.host.kick(0);
+    free.host.toRoom();
+    expect(free.meta()).toMatchObject({ players: 2, inRun: false });
+    expect(free.hello("again")).toContain("welcome");
+    free.host.close();
+  });
+
   it("brings two lonely searches together, never both ways", () => {
     const room = (code: string, players = 1, inRun = false) => ({ code, players, inRun, name: "", isPublic: true, stage: 0, arena: "5x5" });
     expect(shouldMove("BBBBB", room("AAAAA"))).toBe(true);

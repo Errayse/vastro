@@ -159,7 +159,9 @@ export class ArenaHost implements ArenaSession {
   /** The emptier team goes first; in a running match only heroes of the computer can be taken. */
   private freeSeat(): Seat | undefined {
     const { seats } = this.room;
-    const free = seats.filter((s) => s.who !== "human");
+    if (this.sim && this.sim.winner !== null) return undefined;
+    // A seat that was empty at the start has no hero in the match.
+    const free = seats.filter((s) => (this.sim ? s.who === "bot" : s.who !== "human"));
     const share = (t: Team) => seats.filter((s) => s.team === t && s.who === "human").length / seats.filter((s) => s.team === t).length;
     return free.sort((a, b) => share(a.team) - share(b.team) || a.slot - b.slot)[0];
   }
@@ -248,7 +250,8 @@ export class ArenaHost implements ArenaSession {
     this.room.live = !!this.sim && this.sim.winner === null;
     this.room.code = this.code;
     this.emit({ k: "room", room: structuredClone(this.room) });
-    this.net?.setMeta({ players: 1 + this.peers.size, inRun: this.room.live, arena: this.room.format });
+    // A match that nobody can enter counts as full, so that searches pass it by.
+    this.net?.setMeta({ players: this.freeSeat() ? 1 + this.peers.size : this.room.seats.length, inRun: this.room.live, arena: this.room.format });
   }
 
   // --- the match ------------------------------------------------------------
