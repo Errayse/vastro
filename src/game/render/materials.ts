@@ -121,7 +121,7 @@ const STUFF: Record<string, Stuff | undefined> = {
   tram: { ...BRASS, moss: 0, gloss: 0.45 }, boat: { ...WOOD, moss: 0.6 },
   c_gunner: CERAMIC, c_runner: CERAMIC, c_stoker: CERAMIC, c_stargazer: CERAMIC, vera: CERAMIC, keeper: CERAMIC, doll: { ...CERAMIC, gloss: 0.9 }, cog: BRASS, gunner: BRASS, ringer: { ...BRASS, moss: 0 },
   kroha: { ...BRASS, moss: 0 }, sooter: { gloss: 0.12, relief: 1, grain: 0.9 }, blind: { ...CERAMIC, gloss: 0.75 }, palm: { ...CERAMIC, gloss: 0.8 }, nanny: { ...CERAMIC, gloss: 0.6 },
-  heart: { gloss: 0.7, relief: 0.8, grain: 0.3, through: 0.6 }, cap: { ...BRASS, moss: 0, gloss: 0.3 }, choir: { ...CERAMIC, gloss: 0.8 }, cradle: { ...CERAMIC, gloss: 0.55 }, stalker: { gloss: 0.25, relief: 0.9, grain: 0.7 },
+  heart: { gloss: 0.7, relief: 0.8, grain: 0.3, through: 0.6 }, cap: { ...BRASS, moss: 0, gloss: 0.3 }, choir: { ...CERAMIC, gloss: 0.8 }, cradle: { ...CERAMIC, gloss: 0.55 }, amalgam: { gloss: 0.4, relief: 0.9, grain: 0.7 }, bell: { ...BRASS, moss: 0, gloss: 0.35 }, stalker: { gloss: 0.25, relief: 0.9, grain: 0.7 },
   crab: { gloss: 0.6, metal: 0.8, relief: 0.8, grain: 0.6 }, jelly: { gloss: 0.9, relief: 0.4, through: 0.9 }, moth: { gloss: 0.2, through: 0.7 }, mothqueen: { gloss: 0.25, through: 0.6, relief: 0.8 },
 };
 export const stuffOf = (model: string): Stuff => STUFF[model] ?? (model.startsWith("w_") ? { metal: 1, gloss: 0.6, relief: 0.7, grain: 0.8 } : model.startsWith("camp_") ? WOOD : { relief: 0.7, grain: 0.5, gloss: 0.3, metal: 0.7 });

@@ -73,8 +73,8 @@ export const BELTS: readonly Belt[] = [
 export const BELT = 5;
 export const beltAt = (depth: number) => Math.min(BELTS.length - 1, Math.floor((Math.max(1, depth) - 1) / BELT));
 export const beltOf = (depth: number): Belt => BELTS[beltAt(depth)];
-/** Below the last belt the masters come back one after another, stronger every time. */
-export const masterOf = (depth: number): EnemyId => (depth <= BELTS.length * BELT ? beltOf(depth).master : BELTS[(Math.floor(depth / BELT) - 1) % BELTS.length].master);
+/** Below the last belt waits the one they have all grown into, and then each comes back in turn, stronger every time. */
+export const masterOf = (depth: number): EnemyId => (depth <= BELTS.length * BELT ? beltOf(depth).master : (["amalgam", ...BELTS.map((b) => b.master)] as const)[(Math.floor(depth / BELT) - BELTS.length - 1) % (BELTS.length + 1)]);
 
 /** What a floor asks of the crew: no two in a row are the same. */
 export const TRIALS = ["siege", "hearts", "chase", "hunt", "mute"] as const;

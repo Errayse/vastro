@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clamp01, damp, lerp, wrapAngle, type V3 } from "../core/util";
 import type { ClassId } from "../data/classes";
 import { ENEMIES, ENEMY_IDS, type EnemyId } from "../data/enemies";
 import { SKINS, type GunGear, type SkinId } from "../data/gear";
+import { GRAFT, GRAFTS, graftsOf, PART_WARN, type GraftId } from "../data/grafts";
 import { RANKS, sizeOf } from "../data/ranks";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
@@ -33,6 +35,8 @@ export interface EnemyView extends EnemySnap {
   /** The blow still felt: how far the body is pushed over in the world, and how fast. `jolted` counts the seconds since. */
   push: Push;
   jolted: number;
+  /** Foreign parts by place: how long each has been there, and what is left of its warning. */
+  parts: { age: number; warn: number }[];
 }
 
 export function weakPoint(e: EnemyView): V3 & { r: number } {
@@ -134,6 +138,39 @@ export function play(r: Rig, clip: string, opts: { once?: boolean; speed?: numbe
   r.current = clip;
 }
 
+/** Places for foreign parts on a body, in shares of its half-width, height and half-depth: the hump, then one shoulder, then the other. The face stays free. */
+const SEATS = [
+  { x: 0.08, y: 0.93, z: -0.45, pitch: -0.38, roll: 0.1, yaw: 0, k: 1 },
+  { x: 0.92, y: 0.68, z: -0.2, pitch: -0.12, roll: -0.75, yaw: 0.45, k: 0.82 },
+  { x: -0.95, y: 0.56, z: -0.12, pitch: -0.1, roll: 0.85, yaw: -0.5, k: 0.82 },
+] as const;
+/** Fused bodies seen at once. */
+const FUSED_CAP = 24;
+/** A clot with bumps and creases. */
+function lump(): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(1, 5);
+  raw.deleteAttribute("uv");
+  raw.deleteAttribute("normal");
+  const g = mergeVertices(raw, 1e-3);
+  const p = g.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+    const k = 1 + 0.16 * Math.sin(x * 5.1 + y * 2.3) + 0.13 * Math.sin(y * 6.7 - z * 4.1) + 0.09 * Math.sin(z * 11.3 + x * 7.9);
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+interface Box { x: number; y: number; z: number; low: number; mid: THREE.Vector3; size: number }
+function boxOf(g: THREE.BufferGeometry): Box {
+  g.computeBoundingBox();
+  const s = new THREE.Vector3();
+  const mid = new THREE.Vector3();
+  g.boundingBox?.getSize(s);
+  g.boundingBox?.getCenter(mid);
+  return { x: s.x / 2, y: s.y, z: s.z / 2, low: mid.y - s.y / 2, mid, size: Math.cbrt(s.x * s.y * s.z) };
+}
+
 export class Enemies {
   readonly views = new Map<number, EnemyView>();
   readonly group = new THREE.Group();
@@ -144,6 +181,11 @@ export class Enemies {
   private readonly veils: THREE.InstancedMesh;
   /** A ring of light at the feet of those who are more than common. */
   private readonly rings: THREE.InstancedMesh;
+  /** Parts of other foes grown into a body, and the dark flesh that holds them. */
+  private readonly grafts = new Map<GraftId, Swarm & { box: Box }>();
+  private readonly flesh: THREE.InstancedMesh;
+  private readonly seats = new Map<EnemyId, Box>();
+  private readonly L = new THREE.Matrix4();
   private readonly C = new THREE.Color();
   private readonly corpses: { rig: Rig; type: EnemyId; t: number }[] = [];
   private readonly M = new THREE.Matrix4();
@@ -181,6 +223,10 @@ export class Enemies {
       const cap = ENEMIES[id].boss ? 1 : CAP;
       const fx = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
       const move = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage);
+      // Arms spread wide are not shoulders: the seats keep to the trunk.
+      const box = boxOf(geometry);
+      const [bx, bz] = [Math.min(box.x, ENEMIES[id].r * 1.1), Math.min(box.z, ENEMIES[id].r * 1.1)];
+      this.seats.set(id, { ...box, x: bx, z: bz, size: Math.cbrt(bx * bz * 4 * box.y) * (ENEMIES[id].boss ? 0.8 : 1) });
       geometry.setAttribute("iFx", fx);
       geometry.setAttribute("iMove", move);
       const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.7, side: THREE.DoubleSide }), {
@@ -195,6 +241,28 @@ export class Enemies {
       this.swarms.set(id, { mesh, fx, move, n: 0 });
       this.group.add(mesh);
     }
+    for (const id of GRAFTS) {
+      const def = GRAFT[id];
+      const { geometry, map } = staticMesh(def.model);
+      const box = boxOf(geometry);
+      const fx = new THREE.InstancedBufferAttribute(new Float32Array(FUSED_CAP * 4), 4).setUsage(THREE.DynamicDrawUsage);
+      const move = new THREE.InstancedBufferAttribute(new Float32Array(FUSED_CAP * 2), 2).setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute("iFx", fx);
+      geometry.setAttribute("iMove", move);
+      const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.7, side: THREE.DoubleSide }), { instanced: true, stuff: { ...stuffOf(def.model), moss: 0 }, size: 0.35, glow: 1.9, rim: 0.9, flap: id === "wings" || id === "moth" ? box.x : undefined });
+      const mesh = new THREE.InstancedMesh(geometry, mat, FUSED_CAP);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.castShadow = shadow;
+      mesh.count = 0;
+      this.grafts.set(id, { mesh, fx, move, n: 0, box });
+      this.group.add(mesh);
+    }
+    this.flesh = new THREE.InstancedMesh(lump(), new THREE.MeshStandardMaterial({ color: 0x2a1220, roughness: 0.28, emissive: 0x3a0c28, emissiveIntensity: 0.25 }), FUSED_CAP * 3);
+    this.flesh.frustumCulled = false;
+    this.flesh.castShadow = shadow;
+    this.flesh.count = 0;
+    this.group.add(this.flesh);
     scene.add(this.group);
     // One body of each kind is made in advance: building it when the foe appears would stop the picture.
     for (const id of SKINNED) {
@@ -214,10 +282,11 @@ export class Enemies {
     for (const s of list) {
       const v = this.views.get(s.id);
       if (!v || v.type !== s.type) {
-        this.views.set(s.id, { ...s, flash: 0, heat: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, jolted: 9 });
+        this.views.set(s.id, { ...s, flash: 0, heat: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, jolted: 9, parts: [0, 1, 2].map(() => ({ age: 9, warn: 0 })) });
         continue;
       }
       if (v.state !== s.state) v.stateT = 0;
+      if (v.grafts !== s.grafts) graftsOf(s.grafts).forEach((_, i) => { if (!((v.grafts >> (i * 4)) & 15)) v.parts[i].age = 0; });
       v.speed = Math.hypot(s.x - v.x, s.z - v.z);
       Object.assign(v, s);
       v.seen = true;
@@ -258,6 +327,8 @@ export class Enemies {
 
   update(dt: number) {
     for (const s of this.swarms.values()) s.n = 0;
+    for (const s of this.grafts.values()) s.n = 0;
+    this.flesh.count = 0;
     let veils = 0;
     let rings = 0;
     for (const v of this.views.values()) {
@@ -299,6 +370,10 @@ export class Enemies {
         this.animate(r, v);
         r.mixer.update(v.state === ES.frozen ? 0 : dt);
         if (shaken) this.bend(r);
+        if (v.grafts) {
+          r.root.updateMatrix();
+          this.dressed(v, r.root.matrix, dt, frozen, burn, moving);
+        }
         continue;
       }
       const s = this.swarms.get(v.type);
@@ -317,6 +392,7 @@ export class Enemies {
       }
       this.M.compose(this.P, this.Q, this.S);
       s.mesh.setMatrixAt(i, this.M);
+      if (v.grafts) this.dressed(v, this.M, dt, frozen, burn, moving);
       s.fx.setXYZW(i, v.flash, frozen, burn + (v.status & SF.elite ? 0.5 : 0), (v.id * 0.37) % 1);
       s.move.setXY(i, v.state === ES.frozen ? 0 : moving, v.heat);
     }
@@ -329,6 +405,11 @@ export class Enemies {
       s.mesh.count = s.n;
       s.mesh.instanceMatrix.needsUpdate = s.fx.needsUpdate = s.move.needsUpdate = true;
     }
+    for (const s of this.grafts.values()) {
+      s.mesh.count = s.n;
+      if (s.n) s.mesh.instanceMatrix.needsUpdate = s.fx.needsUpdate = s.move.needsUpdate = true;
+    }
+    if (this.flesh.count) this.flesh.instanceMatrix.needsUpdate = true;
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const c = this.corpses[i];
       c.t += dt;
@@ -340,6 +421,53 @@ export class Enemies {
         this.corpses.splice(i, 1);
       }
     }
+  }
+
+  /** Part `i` of a fused one draws itself up before it strikes. */
+  warn(id: number, i: number) {
+    const p = this.views.get(id)?.parts[i];
+    if (p) p.warn = PART_WARN;
+  }
+  /** Sets the foreign parts onto a body that stands at `body`. */
+  private dressed(v: EnemyView, body: THREE.Matrix4, dt: number, frozen: number, burn: number, moving: number) {
+    const d = ENEMIES[v.type];
+    const b = this.seats.get(v.type) ?? { x: d.r * 0.85, y: d.h, z: d.r * 0.6, low: 0, mid: new THREE.Vector3(), size: Math.cbrt(d.r * d.r * 2.4 * d.h) };
+    const P = this.P;
+    graftsOf(v.grafts).forEach((id, i) => {
+      const s = this.grafts.get(id);
+      const part = v.parts[i];
+      part.age += dt;
+      part.warn = Math.max(0, part.warn - dt);
+      if (!s || s.n >= FUSED_CAP) return;
+      const seat = SEATS[i];
+      const t = v.age * 1.7 + i * 2 + v.id;
+      // It swells out of the flesh, and shivers before a blow.
+      const out = 1 - (1 - clamp01(part.age / 0.7)) ** 3;
+      const up = part.warn > 0 ? Math.sin((1 - part.warn / PART_WARN) * Math.PI) : 0;
+      const longest = Math.max(s.box.x, s.box.z, s.box.y / 2) * 2;
+      const size = b.size * GRAFT[id].size * seat.k * (0.15 + 0.85 * out) * (1 + 0.28 * up + 0.03 * Math.sin(t));
+      const k = size / longest;
+      const cx = b.mid.x + seat.x * b.x;
+      const cy = b.low + seat.y * b.y;
+      const cz = b.mid.z + seat.z * b.z;
+      this.E.set(seat.pitch + 0.06 * Math.sin(t) - 0.3 * up, seat.yaw + 0.05 * Math.sin(t * 0.7), seat.roll + 0.07 * Math.sin(t * 1.3) + (up > 0 ? 0.07 * Math.sin(v.age * 60) : 0));
+      this.B.setFromEuler(this.E);
+      // Its own foot is sunk into the body: the middle of the part stands off by less than half of it.
+      this.A.set(0, s.box.y * k * 0.3, 0).applyQuaternion(this.B);
+      P.copy(s.box.mid).multiplyScalar(-k).applyQuaternion(this.B).add(this.A);
+      P.x += cx;
+      P.y += cy;
+      P.z += cz;
+      this.L.compose(P, this.B, this.S.setScalar(k)).premultiply(body);
+      const n = s.n++;
+      s.mesh.setMatrixAt(n, this.L);
+      s.fx.setXYZW(n, Math.max(v.flash, up * 0.75, 1 - out), frozen, burn, (v.id * 0.37 + i * 0.31) % 1);
+      s.move.setXY(n, v.state === ES.frozen ? 0 : moving, v.heat);
+      const f = b.size * 0.21 * seat.k * (0.7 + 0.3 * out) * (1 + 0.05 * Math.sin(t * 2.2));
+      this.E.set(t * 0.02 + i, v.id + i * 2, i);
+      this.L.compose(P.set(cx, cy, cz), this.B.setFromEuler(this.E), this.S.set(f * 1.15, f * 0.85, f)).premultiply(body);
+      this.flesh.setMatrixAt(this.flesh.count++, this.L);
+    });
   }
 
   /** Moves the blow on through the body. Leaves the lean in `T`; false when there is nothing to show. */
@@ -633,6 +761,24 @@ export class Enemies {
         } else if (v.state === ES.stun) pitch = 0.4;
         break;
       }
+      case "amalgam": {
+        // Every leg has an owner of its own.
+        const w = Math.sin(t * 2.8);
+        roll = w * 0.08 * moving + Math.sin(t * 0.9) * 0.025;
+        y += Math.abs(w) * 0.2 * moving;
+        pitch = 0.05 * moving;
+        if (v.state === ES.slam || v.state === ES.swing) pitch = lerp(-0.3, 0.34, clamp01((v.stateT - 0.7) * 6)) * clamp01(2.6 - v.stateT * 1.2);
+        else if (v.state === ES.leap) pitch = lerp(-0.25, 0.35, clamp01(v.stateT));
+        else if (v.state === ES.wind) pitch = -0.2 * clamp01(v.stateT * 3);
+        else if (v.state === ES.roll) pitch = 0.5;
+        else if (v.state === ES.roar || v.state === ES.cast) sx = 1 + Math.sin(v.stateT * 17) * 0.02;
+        else if (v.state === ES.stun) {
+          roll = Math.sin(v.stateT * 23) * 0.06;
+          sx = 1 + Math.sin(v.stateT * 31) * 0.035;
+          v.flash = Math.max(v.flash, 0.4 * clamp01(1.6 - v.stateT));
+        }
+        break;
+      }
       case "duelist":
       case "brute":
       case "ringer":
@@ -697,7 +843,10 @@ export class Enemies {
     this.veils.geometry.dispose();
     (this.veils.material as THREE.Material).dispose();
     this.veils.dispose();
-    for (const s of this.swarms.values()) {
+    this.flesh.geometry.dispose();
+    (this.flesh.material as THREE.Material).dispose();
+    this.flesh.dispose();
+    for (const s of [...this.swarms.values(), ...this.grafts.values()]) {
       s.mesh.geometry.dispose();
       (s.mesh.material as THREE.Material).dispose();
       s.mesh.dispose();

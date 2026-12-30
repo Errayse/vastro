@@ -15,6 +15,7 @@ import { FRESH, foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
+import { FUSED_COLOR, fusedName, GRAFT, graftsOf } from "./data/grafts";
 import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { beltOf, TRIAL } from "./data/belts";
 import { DAWNS, LETTERS, QUEST_INFO, type Letter } from "./data/story";
@@ -1265,6 +1266,12 @@ export class Game {
       case "lull":
         this.abyss.sing(m);
         break;
+      case "graft":
+        this.abyss.graft(m);
+        break;
+      case "bond":
+        this.abyss.tie(m);
+        break;
       case "revive":
         if (m.slot === this.slot && this.downed && !this.dead) {
           this.stand(0.45);
@@ -2506,12 +2513,12 @@ export class Game {
     const out: Plate[] = [];
     const eye = this.body.eyePos();
     for (const v of this.enemies.views.values()) {
-      if (!v.rank || v.state === ES.spawn) continue;
+      if ((!v.rank && !v.grafts) || v.state === ES.spawn || ENEMIES[v.type].boss) continue;
       const def = ENEMIES[v.type];
       const h = def.h * sizeOf(v);
       const p = { x: v.x, y: v.y + (def.flying ? h * 0.6 : h) + 0.55, z: v.z };
       const d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z);
-      if (d > (v.rank === 1 ? 24 : 48)) continue;
+      if (d > (v.rank < 2 ? 24 : 48)) continue;
       let s = this.sight.get(v.id);
       if (!s || this.simTime > s.t) {
         s = { t: this.simTime + 0.2, ok: this.world.clear(eye, { ...p, y: p.y - 0.6 }) };
@@ -2522,7 +2529,10 @@ export class Game {
         this.met.add(v.id);
         this.toast(nameOf(v.type, 3), "bad", UNIQUES[v.type]?.line);
       }
-      out.push({ p, name: nameOf(v.type, v.rank), color: RANKS[v.rank].color, hp: v.hp, rank: v.rank, traits: affixesOf(v.affixes).map((a) => AFFIX[a].name).join(" · ") });
+      out.push({
+        p, name: v.grafts && v.rank < 3 ? fusedName(v.type, v.grafts) : nameOf(v.type, v.rank), color: v.rank > 1 || !v.grafts ? RANKS[v.rank].color : FUSED_COLOR, hp: v.hp, rank: v.rank,
+        traits: [...graftsOf(v.grafts).map((g) => GRAFT[g].act), ...affixesOf(v.affixes).map((a) => AFFIX[a].name)].join(" · "),
+      });
     }
     return out;
   }

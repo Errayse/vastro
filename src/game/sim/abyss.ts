@@ -5,9 +5,11 @@ import {
 } from "../data/abyss";
 import { beltOf, masterOf, type Belt, type Trial } from "../data/belts";
 import { ENEMIES, type EnemyId } from "../data/enemies";
+import { BODIES, fusedOdds, GRAFT, graftsOf, MASTER_GRAFTS, rollGrafts } from "../data/grafts";
 import { Flow } from "../world/flow";
 import { botAt, offRail, railOf, type Rail } from "../world/rail";
 import { World } from "../world/world";
+import { Bonds, grow } from "./grafts";
 import type { Enemy, HostSim, SimPlayer } from "./host";
 import { ES, type AbyssState } from "./protocol";
 
@@ -74,9 +76,13 @@ export class Abyss {
   private sprung = false;
   private nextItem = 1;
   private zapT = 0;
+  readonly bonds: Bonds;
+  /** Somebody fused has already come out on this floor. */
+  private fused = false;
 
   constructor(private readonly sim: HostSim) {
     this.fuel = tankOf(this.bot);
+    this.bonds = new Bonds(sim);
   }
 
   /** The world of the next floor; the sim enters it. */
@@ -85,6 +91,8 @@ export class Abyss {
     this.depth += WAYS[way].skip ?? 1;
     this.s = this.t = 0;
     this.sprung = false;
+    this.fused = false;
+    this.bonds.clear();
     this.trial = isLair(this.depth) ? "" : trialOf(this.sim.seed, this.depth);
     this.belt = beltOf(this.depth);
     this.wall = this.trial === "chase" ? WALL_START : -1;
@@ -184,6 +192,7 @@ export class Abyss {
       case "lair":
         // The master is all there is: the crew can wait for nothing.
         if (!sim.bossAlive) this.passed();
+        else for (const e of sim.enemies.values()) if (e.def.boss) this.sprout(e);
         break;
       case "rest": {
         const was = this.t;
@@ -199,8 +208,32 @@ export class Abyss {
     sim.pressure = (WAYS[this.way].crowd ?? 1) * (1.15 + this.depth * 0.06) * (this.st === "drill" ? 1.45 : this.st === "lair" ? 0.3 : this.trial === "hunt" ? 0.75 : this.trial === "chase" ? 1.2 : 1);
     this.silence(dt);
     this.raise(dt);
+    this.bonds.tick(dt, this.depth, this.st === "rest" || this.st === "lair");
     this.things(alive, dt);
     this.zap(dt);
+  }
+
+  /** Some come out of the dark already fused, and at least one on every floor below the first. Returns how many parts it got. */
+  fuse(e: Enemy): number {
+    const { sim } = this;
+    if (e.rank > 1 || e.free || !BODIES.includes(e.type)) return 0;
+    const due = !this.fused && this.depth > 1 && this.s > this.length * 0.2;
+    if (!due && sim.rng() >= fusedOdds(this.depth)) return 0;
+    this.fused = true;
+    // Whoever is marked already has a power of his own.
+    const list = rollGrafts(sim.rng, e.type, this.depth).slice(0, e.rank ? 1 : 3);
+    for (const g of list) grow(sim, e, g, false);
+    return list.length;
+  }
+  /** The master weakens, and those who fell before him grow into him. */
+  private sprout(e: Enemy) {
+    const has = graftsOf(e.grafts);
+    for (const [share, g] of MASTER_GRAFTS[e.type] ?? []) {
+      if (e.hp / e.maxHp > share || has.includes(g) || e.state === ES.spawn) continue;
+      grow(this.sim, e, g, true);
+      this.sim.emit({ k: "ring", p: { x: e.x, y: this.sim.world.height(e.x, e.z), z: e.z }, speed: 13, max: 26, dmg: Math.round(this.sim.dmgOut(e) * 0.6), color: GRAFT[g].color });
+      return;
+    }
   }
 
   private trap() {
@@ -222,7 +255,9 @@ export class Abyss {
         continue;
       }
       const at = this.fits(type, x, z) ? { x, z } : { x: p.x + Math.cos(a) * 7, z: p.z + Math.sin(a) * 7 };
-      this.pack.add(sim.spawn(type, at.x, at.z, i === 0).id);
+      const e = sim.spawn(type, at.x, at.z, i === 0);
+      this.fuse(e);
+      this.pack.add(e.id);
       i++;
     }
     sim.emit({ k: "cue", c: "ambush", p });

@@ -1,5 +1,6 @@
 import type { Rng } from "../core/util";
 import { ENEMIES, type EnemyId } from "./enemies";
+import { FUSED, graftsOf } from "./grafts";
 
 /** How strong a foe has come out: common, marked, rare, or one with a name of its own. */
 export type Rank = 0 | 1 | 2 | 3;
@@ -114,6 +115,7 @@ export function payOf(type: EnemyId, rank: Rank, affixes: number): number {
   return d.sparks * COMMON_PAY * RANKS[rank].pay * (1 + affixesOf(affixes).reduce((a, x) => a + AFFIX[x].pay, 0));
 }
 
-export const sizeOf = (e: { rank: Rank }) => RANKS[e.rank].size;
+/** Rank, and every foreign part grown into the body. Masters stay as big as they are. */
+export const sizeOf = (e: { type: EnemyId; rank: Rank; grafts: number }) => RANKS[e.rank].size * (ENEMIES[e.type].boss ? 1 : 1 + FUSED.size * graftsOf(e.grafts).length);
 /** Multiplier of everything it deals. */
 export const harmOf = (e: { rank: Rank; affixes: number }) => RANKS[e.rank].dmg * (has(e.affixes, "savage") ? SAVAGE : 1);

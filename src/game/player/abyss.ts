@@ -101,9 +101,21 @@ export class AbyssView {
   /** Hearts and masters put out in this run. */
   trophies = 0;
   private dread = 0;
+  /** Two foes growing together, and the cord between them. */
+  private bond: { a: number; b: number; t: number; all: number } | null = null;
+  private readonly cord = wait(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10, 24, true), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uTime: shared.uTime, uK: { value: 0 } },
+    vertexShader: `uniform float uTime, uK; varying vec2 vU; varying float vF; void main(){ vU = uv; vec3 p = position; float mid = sin(uv.y * 3.1416);
+      float w = 0.05 + (1.0 - mid) * (0.16 + 0.3 * uK) + 0.05 * uK * sin(uv.y * 30.0 - uTime * 22.0); p.xz *= w;
+      p.x += mid * 0.16 * sin(uTime * 9.0 + uv.y * 7.0); p.z += mid * 0.16 * cos(uTime * 7.0 + uv.y * 9.0);
+      vec4 mv = modelViewMatrix * vec4(p, 1.0); vF = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uTime, uK; varying vec2 vU; varying float vF; void main(){ float run = 0.55 + 0.45 * sin(vU.y * 40.0 - uTime * (10.0 + 22.0 * uK));
+      gl_FragColor = vec4(mix(vec3(0.62, 0.2, 1.0), vec3(1.0, 0.75, 1.0), uK * run) * (0.6 + 1.5 * uK) * run * (0.35 + 0.65 * vF), 1.0); }`,
+  })));
 
   constructor(private readonly g: Game) {
-    g.view.scene.add(this.root, this.sample);
+    this.cord.frustumCulled = false;
+    g.view.scene.add(this.root, this.sample, this.cord);
   }
 
   get here() {
@@ -224,6 +236,8 @@ export class AbyssView {
     this.bot = null;
     this.eyes?.dispose();
     this.eyes = null;
+    this.bond = null;
+    this.cord.visible = false;
     this.lull = this.blow = null;
     this.gone = this.dread = 0;
     for (const l of ["bot_hum", "heart_loop", "deep_wall"]) this.g.audio.loop(l, 0);
@@ -310,6 +324,7 @@ export class AbyssView {
     this.haunt(dt, a, p, light);
     this.hearing(dt, a, p, close);
     this.holdStill(dt);
+    this.growing(dt);
     if (this.blow && (this.blow.t -= dt) <= 0) this.blow = null;
     const flares = a ? [...a.lights].sort((q, w) => this.far(q) - this.far(w)) : [];
     this.lamps.forEach((l, i) => {
@@ -598,6 +613,69 @@ export class AbyssView {
     }
   }
 
+  /** A foreign part has grown into a body, or is about to strike. */
+  graft(m: { id: number; i: number; on: boolean }) {
+    const { audio, enemies, fx } = this.g;
+    const v = enemies.views.get(m.id);
+    if (!v) return;
+    const def = ENEMIES[v.type];
+    const p = { x: v.x, y: v.y + (def.flying ? 0 : def.h * 0.6), z: v.z };
+    if (!m.on) {
+      enemies.warn(m.id, m.i);
+      audio.play("doll_crack", { at: p, reach: 34, vol: 0.55, rate: 0.7, vary: 0.15, gap: 0.15 });
+      return;
+    }
+    audio.play("deep_rise", { at: p, reach: def.boss ? 200 : 80, rate: 0.7 });
+    audio.play("deep_bell", { at: p, reach: def.boss ? 200 : 70, vol: 0.8 });
+    fx.shell(p, 0.4, def.boss ? 9 : 3.6, 0.6, 0xd58bff);
+    fx.burst(p, { n: def.boss ? 70 : 34, color: 0xffd8ff, color2: 0x7a1ac8, speed: def.boss ? 12 : 6, up: 3, size: 0.34, life: 0.8, streak: 1, gravity: 7 });
+    if (!def.boss) return;
+    this.g.shake(0.8);
+    this.g.toast("В него вросло чужое", "bad", "Хозяин слабеет, и в него врастают те, кто пал раньше");
+  }
+  /** Two of them grow together before your eyes; `t` is zero when it is over. */
+  tie(m: { a: number; b: number; t: number }) {
+    const { audio, fx } = this.g;
+    if (!m.t) {
+      this.bond = null;
+      this.cord.visible = false;
+      return;
+    }
+    const a = this.g.enemies.views.get(m.a);
+    this.bond = { a: m.a, b: m.b, t: m.t, all: m.t };
+    if (!a) return;
+    audio.play("weaver_thread", { at: a, reach: 90, rate: 0.6 });
+    audio.play("deep_whisper", { at: a, reach: 90, vol: 1 });
+    fx.shell({ x: a.x, y: a.y + 1, z: a.z }, 3, 0.4, 0.8, 0xd58bff);
+    if (this.told < 3) {
+      this.told++;
+      this.g.toast("Двое срастаются", "bad", "Убейте одного, пока они не стали одним. Второй на миг оцепенеет");
+    }
+  }
+  private told = 0;
+  private growing(dt: number) {
+    const { bond, cord } = this;
+    if (!bond) return;
+    bond.t -= dt;
+    const a = this.g.enemies.views.get(bond.a);
+    const b = this.g.enemies.views.get(bond.b);
+    cord.visible = !!a && !!b && bond.t > -1;
+    if (!a || !b) return;
+    const mid = (v: typeof a) => new THREE.Vector3(v.x, v.y + (ENEMIES[v.type].flying ? 0 : ENEMIES[v.type].h * 0.55), v.z);
+    const [p, q] = [mid(a), mid(b)];
+    const d = q.clone().sub(p);
+    cord.position.copy(p).addScaledVector(d, 0.5);
+    // Close together the two bodies hide what is left of it.
+    const far = d.length();
+    const thick = clamp01((far - 0.8) / 2.5);
+    cord.visible &&= thick > 0;
+    cord.scale.set(thick, Math.max(0.1, far), thick);
+    cord.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    const k = clamp01(1 - bond.t / bond.all);
+    cord.material.uniforms.uK.value = k;
+    if (Math.random() < dt * (12 + 40 * k)) this.g.fx.burst(p.lerp(q, Math.random()), { n: 1, color: 0xf0c0ff, color2: 0x7a1ac8, speed: 1.4, up: 1, size: 0.2, life: 0.6, spread: 0.4 });
+  }
+
   cue(c: DeepCue, p: V3) {
     const { fx, audio } = this.g;
     const up = { ...p, y: p.y + 1.3 };
@@ -772,6 +850,9 @@ export class AbyssView {
     this.coalMat.dispose();
     this.holeGeo.dispose();
     leave(this.sample);
-    this.g.view.scene.remove(this.root, this.sample);
+    leave(this.cord);
+    this.cord.geometry.dispose();
+    this.cord.material.dispose();
+    this.g.view.scene.remove(this.root, this.sample, this.cord);
   }
 }
