@@ -170,6 +170,28 @@ describe("perks", () => {
   });
 });
 
+describe("damage told back to the player", () => {
+  it("tells a spell from a burn that goes on by itself", () => {
+    const rows: [number, number, number, number][] = [];
+    const sim = new HostSim((m, to) => { if (m.k === "dn" && to === 0) rows.push(...m.list); }, 0);
+    sim.addPlayer(lobby(0));
+    sim.start(77);
+    const c = new World(77, 0).spawn;
+    sim.setState(0, state(c));
+    const e = sim.spawn("crab", c.x + 3, c.z, false);
+    e.hp = e.maxHp = 1e5;
+    e.state = 1;
+    const p = { x: e.x, y: e.y + 0.8, z: e.z };
+    sim.handle(0, { k: "boom", p, r: 5, dmg: 100, el: "fire", kb: 0, fx: false, rx: 1 });
+    run(sim, 1.5);
+    sim.handle(0, { k: "cast", s: "frost", p: { x: e.x, y: e.y + 0.8, z: e.z }, d: { x: 0, y: 0, z: 1 }, pow: 1, r: 8, rx: 1 });
+    run(sim, 0.1);
+    const mine = rows.filter((r) => r[0] === e.id);
+    expect(mine.filter((r) => r[2] === 0 && r[3] !== 0).length).toBeGreaterThanOrEqual(2);
+    expect(mine.filter((r) => r[2] === 2).length).toBeGreaterThan(0);
+  });
+});
+
 describe("host session", () => {
   it("reports a finished run as joinable lobby, not as a live run", () => {
     const seen: boolean[] = [];

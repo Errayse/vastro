@@ -11,7 +11,7 @@ const FEATHER = { speed: 62, fly: 0.75, wait: 4, touch: 40, strike: 150 } as con
 /** The boiler door: strength, half of the angle it covers, seconds of a perfect catch, share kept per second of rest. */
 export const DOOR = { base: 60, health: 0.35, half: 1.15, perfect: 0.22, mend: 0.28, wait: 1.4, broken: 5, slow: 0.62, gap: 2.2 } as const;
 /** The star: seconds of life, reach, share of a hit it repeats, how often it may answer. */
-const STAR = { life: 6, reach: 14, share: 0.45, beat: 0.12, near: 8 } as const;
+export const STAR = { life: 6, reach: 14, share: 0.45, beat: 0.12, near: 8 } as const;
 
 interface Feather {
   p: V3;
@@ -380,7 +380,7 @@ export class Tricks {
     this.tell(p, null, true);
     this.used();
   }
-  /** One hit of the hero: the star remembers its share of it. */
+  /** One hit of the hero, by a weapon or a spell: the star remembers its share of it. */
   echo(dmg: number) {
     if (!this.star) return;
     this.star.due += dmg * STAR.share;
@@ -405,8 +405,9 @@ export class Tricks {
         combat.hit(v, s.due, false, "none", c, false);
         audio.play("star_hit", { at: s.p, vol: 0.35, rate: 1.6, vary: 0.2, gap: 0.08 });
         s.sum += s.due;
+        // With nobody near it keeps the blow for the next one to come.
+        s.due = 0;
       }
-      s.due = 0;
     }
     if (s.t <= 0) this.fall(s);
   }

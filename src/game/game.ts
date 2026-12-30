@@ -1216,6 +1216,8 @@ export class Game {
         break;
       case "dn":
         for (const [id, dmg, crit, el] of m.list) {
+          // Spells and explosions are counted by the host, so the star hears of them here.
+          if (crit !== 2) this.tricks.echo(dmg);
           const v = this.enemies.views.get(id);
           if (!v) continue;
           v.flash = Math.max(v.flash, 0.7);

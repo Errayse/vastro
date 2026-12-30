@@ -882,10 +882,10 @@ export class Combat {
     return best;
   }
 
-  /** Registers damage on this client's behalf. `proc` lets perks chain off it once. */
-  hit(v: EnemyView, dmg: number, crit: boolean, el: Element, p: V3, proc: boolean, dull = false) {
+  /** Registers damage on this client's behalf. `proc` lets perks chain off it once. Returns what the enemy really took. */
+  hit(v: EnemyView, dmg: number, crit: boolean, el: Element, p: V3, proc: boolean, dull = false): number {
     const { audio, overlay, fx, build, stats } = this.g;
-    if (v.state === ES.spawn && ENEMIES[v.type].boss) return;
+    if (v.state === ES.spawn && ENEMIES[v.type].boss) return 0;
     const boss = ENEMIES[v.type].boss;
     dmg *= (v.status & SF.ward ? WARD : 1) * (v.type === "doll" && v.state === ES.idle ? FROZEN_DOLL : 1);
     // What the ways of the elements add against those already touched by them.
@@ -902,7 +902,7 @@ export class Combat {
     overlay.hitmark(crit, dull || (v.status & SF.ward) > 0);
     audio.play(crit ? "hit_crit" : "hit", { vol: crit ? 0.8 : 0.6, vary: 0.08, gap: 0.045 });
     if (stats.lifesteal > 0) this.g.heal(Math.min(dmg * stats.lifesteal, 7), true);
-    if (!proc) return;
+    if (!proc) return dmg;
     this.g.tricks.echo(dmg);
     this.g.skills.hit(v);
     if (build.nova && ++this.novaN >= 12) {
@@ -928,6 +928,7 @@ export class Combat {
       this.shardT = this.g.simTime + 0.35;
       this.g.boom(p, 4.2, 90 * stats.dmg * spellScale(this.g.stage), "none", 4);
     }
+    return dmg;
   }
   private tempestN = 0;
   private shardT = 0;
@@ -986,7 +987,7 @@ export class Combat {
           seen.add(cur.id);
           fx.lightning(from, c, ELEMENT_COLOR.shock, 0.26, 0.32);
           fx.burst(c, { n: 8, color: 0xffffff, color2: ELEMENT_COLOR.shock, speed: 9, size: 0.25, life: 0.35, streak: 1 });
-          this.hit(cur, dmg * 0.9 ** n, false, "shock", c, false);
+          this.g.tricks.echo(this.hit(cur, dmg * 0.9 ** n, false, "shock", c, false));
           from = c;
           cur = this.nearest(c, 14, seen);
         }
