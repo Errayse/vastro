@@ -24,7 +24,7 @@ describe("hints of the first run", () => {
     l.did("leap");
     l.did("dash");
     l.did("move");
-    expect(wait(l, 1.5)?.text).toContain("гарпун");
+    expect(wait(l, 1.5)?.text).toContain("приём героя");
   });
 
   it("lets a lesson go after the second try, but keeps the beacon", () => {
@@ -42,7 +42,7 @@ describe("hints of the first run", () => {
 
   it("leaves beacons, foes and the map for the island", () => {
     const l = new Lessons();
-    for (const a of ["move", "leap", "dash", "hook", "slide", "aim", "spell"] satisfies Act[]) l.did(a);
+    for (const a of ["move", "leap", "dash", "trick", "slide", "aim", "spell"] satisfies Act[]) l.did(a);
     expect(l.next(0.1, true, {})).toBeNull();
     expect(l.next(0.1, false, {})?.text).toContain("маяк");
   });

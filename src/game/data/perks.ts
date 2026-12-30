@@ -28,7 +28,7 @@ export interface Stats {
   jumps: number;
   dashes: number;
   dashCd: number;
-  hookCd: number;
+  trickCd: number;
   spell: number;
   spellCd: number;
   lifesteal: number;
@@ -85,7 +85,7 @@ export interface Stats {
 export const ARMOR_CAP = 0.6;
 export const baseStats = (): Stats => ({
   dmg: 1, fireRate: 1, reload: 1, mag: 1, crit: 0, critMul: 2, maxHp: 120, hpMul: 1, regen: 0, armor: 0, shield: 0,
-  speed: 1, jumps: 2, dashes: 2, dashCd: 1, hookCd: 1, spell: 1, spellCd: 1, lifesteal: 0, aoe: 1, xp: 1, luck: 0,
+  speed: 1, jumps: 2, dashes: 2, dashCd: 1, trickCd: 1, spell: 1, spellCd: 1, lifesteal: 0, aoe: 1, xp: 1, luck: 0,
   burn: 0, frost: 0, shock: 0, multishot: 0, jump: 1, grav: 1, dashPow: 1, skill: 1, skillCd: 1, glide: 0, skate: 0,
   gun: 1, melee: 1, swing: 1, reach: 1, leech: 0, guard: 1, taken: 1, noncrit: 1, shieldMul: 1, shieldRate: 1, regenMul: 1, attune: 0, weight: 0, heal: 1, dark: 1, drain: 0,
   ignite: 1, cold: 1, spread: 0,
@@ -147,7 +147,7 @@ const MOD_LIST = {
   jumps: add("jumps", (v) => `${num(v)} прыжок в воздухе`),
   dashes: add("dashes", (v) => `${num(v)} рывок`),
   dashCd: less("dashCd", "к ожиданию рывка"),
-  hookCd: less("hookCd", "к ожиданию гарпуна"),
+  trickCd: less("trickCd", "к ожиданию приёма"),
   spellCd: less("spellCd", "к перезарядке заклинаний"),
   skill: add("skill", (v) => `${pc(v)} к силе умения`),
   skillCd: less("skillCd", "к перезарядке умения"),
@@ -268,7 +268,7 @@ export const PERKS: readonly PerkDef[] = [
   P("close", "rare", "hand", "Лицом к лицу", "+28% к урону ближе 9 метров", 2),
   P("far", "rare", "eye", "Дальний свет", "+28% к урону дальше 24 метров", 2),
   P("thorns", "rare", "glass", "Осколочный фарфор", "Получив удар, взрываешься осколками", 2),
-  P("hook", "rare", "hook", "Цепкий гарпун", "Гарпун готов вдвое чаще, после зацепа +30% к урону на 2,5 с", 1, (s, n) => { s.hookCd *= 0.5 ** n; }),
+  { ...P("trick", "rare", "hand", "Отточенный приём", "Приём героя готов на 35% чаще, после него +30% к урону на 2,5 с", 1, (s, n) => { s.trickCd *= 0.65 ** n; }), art: "duel" },
 
   P("phoenix", "epic", "wing", "Феникс", "Раз за остров встаёшь после смертельного удара", 1),
   P("alchemy", "epic", "flask", "Алхимик", "Стихийные реакции вдвое сильнее", 1),
@@ -307,7 +307,7 @@ export const STYLES: readonly StyleDef[] = [
   S("berserk", "flame", "Огарок", "Чем меньше здоровья, тем ты злее: до +70% к урону и +25% к бегу", "Здоровье не растёт само вне боя"),
   S("duel", "duel", "Дуэль", "Каждое попадание подряд в одного врага: +5% к урону, до +75%", "Смена цели сбрасывает счёт"),
   S("juggler", "swap", "Жонглёр", "Смена оружия мгновенно заряжает его и даёт +50% к урону на 1,5 с", "Перезарядка на 40% дольше", (s) => { s.reload /= 1.4; }),
-  S("harpoon", "hook", "Гарпунщик", "Притянись к врагу и ударь ногами. Удар возвращает гарпун", "Рывок копится на 25% дольше", (s) => { s.dashCd *= 1.25; }),
+  { ...S("trickster", "swap", "Фокусник", "Каждый приём героя возвращает рывок и треть магазина", "Рывок копится на 25% дольше", (s) => { s.dashCd *= 1.25; }), art: "swap" },
   S("blood", "drop", "Масло из жил", "Заклинания можно читать без перезарядки за 14% здоровья", "Здоровье уходит, даже если промахнулся"),
   S("casings", "burst", "Дождь гильз", "Перезарядка выпускает волну. Чем пустее магазин, тем она сильнее", "−20% к магазину", (s) => { s.mag -= 0.2; }),
 ];

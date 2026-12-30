@@ -52,7 +52,7 @@ export interface HudUi {
   dashes: number;
   maxDashes: number;
   dashFill: number;
-  hook: number;
+  trick: { cls: ClassId; k: number; cd: number; on: boolean };
   sparks: number;
   parts: number;
   /** The damage counter of the range. */

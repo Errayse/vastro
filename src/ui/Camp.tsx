@@ -3,6 +3,7 @@ import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
 import { isNative, ownsWeapon, type Profile } from "@/game/data/meta";
+import { movesOf } from "@/game/data/moves";
 import { SHELF, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
@@ -219,7 +220,7 @@ function Rack({ game }: { game: Game }) {
         </div>
       </div>
       <div className="plate note" style={tone(w.color)}>
-        <div><b>{w.name}</b><span>{w.desc}</span></div>
+        <div><b>{w.name}</b><span>{w.desc}</span>{movesOf(id).map((t) => <small key={t}>{t}</small>)}</div>
         {!ownsWeapon(p, id) && <button className="primary" disabled={p.embers < w.cost} onClick={() => pay(game, "embers", w.cost, "buy", (q) => { q.weapons.push(id); })}>Оставить себе <Ember />{w.cost}</button>}
       </div>
     </Side>

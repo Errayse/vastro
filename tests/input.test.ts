@@ -23,7 +23,7 @@ it("lets a mouse button work an open window without firing or taking page clicks
   input.endFrame();
   click(0);
   click(2);
-  expect([input.hit("use"), input.hit("hook")]).toEqual([false, false]);
+  expect([input.hit("use"), input.hit("trick")]).toEqual([false, false]);
   input.locked = true;
   click(4);
   click(0);

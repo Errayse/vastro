@@ -200,7 +200,8 @@ export type PlayerFx =
   | { f: "nade"; p: V3; v: V3 }
   | { f: "throw"; w: WeaponId; p: V3; v: V3 }
   | { f: "dash"; p: V3 }
-  | { f: "hook"; p: V3 | null }
+  /** The right button: a jump from `p` to `to`, a door raised or lowered, a star hung or gone. */
+  | { f: "trick"; c: ClassId; p: V3; to: V3 | null; on: boolean }
   | { f: "swarm"; p: V3; ids: number[] }
   | { f: "fireball"; p: V3; v: V3 }
   /** Class ability: `b` is where it goes, or everything it strikes. */

@@ -110,7 +110,9 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
                   <Art id={sp.id} /><kbd>{key(i ? "spell2" : "spell1")}</kbd>{sp.cd > 0 && <span>{Math.ceil(sp.cd)}</span>}
                 </div>
               ))}
-              <div className={h.hook >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.hook, color: "#7cf0dc" } as React.CSSProperties}><Art id="hook" /><kbd>{key("hook")}</kbd></div>
+              <div className={h.trick.on || h.trick.k >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.trick.k, color: css(CLASSES[h.trick.cls].color) } as React.CSSProperties}>
+                <Art id={CLASSES[h.trick.cls].trick.art} /><kbd>{key("trick")}</kbd>{h.trick.cd > 0 && !h.trick.on && <span>{Math.ceil(h.trick.cd)}</span>}
+              </div>
             </div>
             <div className="ammo">
               <div><span style={{ color: css(h.seal ? ELEMENT_COLOR[h.seal] : WEAPONS[h.weapon].color) }}>{h.seal && <Icon name="seal" className="seal" />}{WEAPONS[h.weapon].name}</span><small><kbd>{key("swap")}</kbd> {WEAPONS[h.other].name}</small></div>

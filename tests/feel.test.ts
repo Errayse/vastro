@@ -79,7 +79,7 @@ test("every weapon has a place for the hands, every blade its own series", () =>
 
 test("a blow runs from the pose it began in without a jump", () => {
   for (const [id, f] of Object.entries(FENCES)) {
-    for (const b of [...f.chain, f.heavy]) {
+    for (const b of [...f.chain, f.heavy, f.thrust, f.over, f.sweep, f.rise]) {
       expect(blowAt(f.rest, b, 0)).toEqual([...f.rest]);
       let was = blowAt(f.rest, b, 0);
       for (let t = 0.005; t <= 1; t += 0.005) {

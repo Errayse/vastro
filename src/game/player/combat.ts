@@ -3,6 +3,7 @@ import { assertNever, clamp, clamp01, lerp, type V3 } from "../core/util";
 import { ENEMIES, FROZEN_DOLL, ICED, PLATE, SHOCKED, WARD } from "../data/enemies";
 import { NATIVE } from "../data/classes";
 import { FAR, gunDef, type GunDef } from "../data/gear";
+import { KNACK, moveAt, MOVES, type Move } from "../data/moves";
 import { isNative, masteryLevel } from "../data/meta";
 import { sizeOf } from "../data/ranks";
 import { SPELLS, type SpellId } from "../data/spells";
@@ -42,7 +43,8 @@ export class Combat {
   bloom = 0;
   fired = 0;
   breathT = 0;
-  hookT = 0;
+  /** Seconds a trick just done still helps. */
+  trickT = 0;
   perpetual = 0;
   /** Seconds a weapon that lives on kills stays satisfied. */
   private fed = 0;
@@ -61,6 +63,13 @@ export class Combat {
   private burstT = 0;
   /** How far the barrels have spun up, 0 to 1. */
   private spun = 0;
+  /** A blow that waits for the ground. */
+  private plunge: { def: GunDef; mul: number; move: Move; from: number; t: number } | null = null;
+  /** Shots of the revolver that found somebody, one after another, and whether this one did. */
+  private row = 0;
+  private found = false;
+  /** Bullets of the smg that hit since the last bee. */
+  private hive = 0;
   /** Blows in a row and the time left to go on with them. */
   private combo = 0;
   private comboT = 0;
@@ -129,12 +138,12 @@ export class Combat {
     this.fired -= dt;
     this.breathT -= dt;
     this.fed -= dt;
-    this.hookT -= dt;
+    this.trickT -= dt;
     this.bloom = Math.max(0, this.bloom - dt * 0.09);
     for (const s of this.spells) {
       if (s.cd <= 0) continue;
       // Nobody wants to wait at the range.
-      s.cd -= this.g.world.camp ? dt * 4 : dt;
+      s.cd -= (this.g.world.camp ? dt * 4 : dt) * this.g.tricks.focus;
       if (s.cd <= 0) audio.play("spell_ready", { vol: 0.5 });
     }
     for (const [id, p] of this.pins) if ((p.t -= dt) <= 0) this.pins.delete(id);
@@ -144,6 +153,8 @@ export class Combat {
     const def = this.weapon;
     this.burstT -= dt;
     if ((this.comboT -= dt) <= 0) this.combo = 0;
+    // Something else stopped the fall, a pad or a ledge too low to count: the blow must not be lost or kept.
+    if (this.plunge && ((this.plunge.t += dt) > 1.5 || (this.plunge.t > 0.1 && this.g.body.grounded))) this.landed();
     this.spun = clamp01(this.spun + (active && input.down("fire") && this.reloadT <= 0 && slot.ammo > 0 && def.spin ? dt / def.spin : -dt * 1.6));
     if (this.fired <= 0) this.beamHeat = Math.max(0, this.beamHeat - dt * 2);
     if (this.reloadT > 0) {
@@ -263,8 +274,13 @@ export class Combat {
   }
 
   /** A foe has fallen to this hero. Weapons of the abyss want to know. */
-  killed() {
+  killed(at: V3) {
     const slot = this.slots[this.cur];
+    const me = this.g.body.p;
+    if (slot.id === "shotgun" && Math.hypot(at.x - me.x, at.y - me.y, at.z - me.z) < KNACK.shotgun.near) {
+      slot.ammo = Math.min(this.magOf(slot.id), slot.ammo + KNACK.shotgun.back);
+      this.g.audio.play("reload_end", { vol: 0.45, rate: 1.4, gap: 0.1 });
+    }
     const { blood, hunger, color } = this.weapon;
     const p = this.g.body.p;
     if (blood) {
@@ -303,7 +319,7 @@ export class Combat {
     if (!body.grounded) m += 0.35 * (build.falling ?? 0);
     if (dist < 9) m += 0.28 * (build.close ?? 0);
     if (dist > 24) m += 0.28 * (build.far ?? 0);
-    if (this.hookT > 0) m += 0.3 * (build.hook ?? 0);
+    if (this.trickT > 0) m += 0.3 * (build.trick ?? 0);
     if (build.perpetual) m += Math.min(0.6, this.perpetual * 0.003);
     if (this.g.inDome) m += 0.2;
     m += this.g.abyss.damage();
@@ -336,9 +352,16 @@ export class Combat {
     const mul = stats.dmg * (blade ? stats.melee * skills.blade() : stats.gun) * mastery * (last ? 5 : 1) * (slot.seal ? SEAL_DMG : 1);
     let volleys = 1 + Math.floor(stats.multishot);
     if (Math.random() < stats.multishot % 1) volleys++;
+    // A blade cannot fall twice at once: it falls harder.
+    const force = blade ? volleys : 1;
+    if (blade) volleys = 1;
     const muzzle = this.muzzle();
     const ends: V3[] = [];
-    for (let i = 0; i < volleys; i++) this.volley(def, mul, i > 0 ? 0.025 : 0, muzzle, ends);
+    const primed = def.id === "revolver" && this.row >= KNACK.revolver.row;
+    const shot = primed ? { ...def, pierce: def.pierce + KNACK.revolver.pierce, color: 0xffffff } : def;
+    this.found = false;
+    for (let i = 0; i < volleys; i++) this.volley(shot, mul * force * (primed ? KNACK.revolver.dmg : 1), i > 0 ? 0.025 : 0, muzzle, ends);
+    if (def.id === "revolver") this.count(primed, muzzle);
     skills.afterShot();
     if (blade) {
       this.audioBlade(def);
@@ -370,6 +393,20 @@ export class Combat {
     fx.light(muzzle, def.color, 14, 0.07);
     if (ends.length) this.g.send({ k: "fx", fx: { f: "shot", w: def.id, a: round(muzzle), b: ends.slice(0, 8).map(round) } });
     if (slot.ammo <= 0) this.g.later(0.12, () => this.slots[this.cur] === slot && this.reload());
+  }
+
+  /** The revolver keeps the score: five in a row and the sixth is a real one. */
+  private count(primed: boolean, muzzle: V3) {
+    const { audio, fx } = this.g;
+    if (primed) {
+      this.row = 0;
+      audio.play("shot_rail", { vol: 0.4, rate: 1.4 });
+      fx.light(muzzle, 0xffd070, 50, 0.12);
+      return;
+    }
+    this.row = this.found ? this.row + 1 : 0;
+    if (this.row) audio.play("duel_hit", { vol: 0.3, rate: 0.85 + this.row * 0.12, vary: 0 });
+    if (this.row >= KNACK.revolver.row) fx.burst(muzzle, { n: 10, color: 0xffffff, color2: 0xffb45c, speed: 2.5, size: 0.14, life: 0.5, shape: SHAPE.glint });
   }
 
   /** Spent brass and a wisp of smoke. */
@@ -530,16 +567,33 @@ export class Combat {
     ends.push(end);
   }
 
-  /** A blow: it carries the hero to an enemy just out of reach, then cuts everyone in the arc. Each one hit raises a shield. */
+  /** A blow: it carries the hero to an enemy just out of reach, then does what the moveset says. Each one hit raises a shield. */
   private slash(def: GunDef, mul: number, eye: V3, look: V3, ends: V3[]) {
-    const { body, fx, stats, vm } = this.g;
-    const power = def.charge > 0 ? this.draw : 1;
-    this.combo++;
+    const { body, fx, stats, vm, audio } = this.g;
+    const set = MOVES[def.id];
+    if (!set) return;
+    const charged = def.charge > 0;
+    const { move, moment } = moveAt(set, this.combo, charged && this.draw >= 0.98 ? 9 : body.sinceDash, !body.grounded && body.air > 0.12 && (!charged || this.draw >= 0.98));
+    // The same dash does not feed two blows.
+    if (moment === "dash") body.sinceDash = 9;
+    if (moment === "chain") this.combo++;
     this.comboT = 1.1;
-    const heavy = def.charge > 0 ? power >= 0.98 : this.combo % 3 === 0;
-    const reach = def.range * stats.reach;
-    const side = this.combo % 2 ? 1 : -1;
-    vm.swing(this.combo - 1, heavy && def.charge > 0, Math.min(0.36, 52 / (def.rpm * this.rate())));
+    // After a dash even the hammer needs no swing back.
+    const power = !charged ? 1 : moment === "dash" ? 1 : this.draw;
+    const full = charged && moment === "chain" && power >= 0.98;
+    const heavy = full || moment !== "chain" || (!charged && move === set.chain[2]);
+    const reach = def.range * stats.reach * move.reach;
+    const beat = Math.min(0.36, (52 * move.rest) / (def.rpm * this.rate()));
+    this.fireT *= move.rest;
+    vm.swing(this.combo + (moment === "chain" ? -1 : 0), full || (move.gesture === "chain" ? false : move.gesture), beat);
+    const k = mul * move.dmg * lerp(0.35, 1, power);
+    if (move.plunge) {
+      this.plunge = { def, mul: k, move, from: body.p.y, t: 0 };
+      body.v = { x: body.v.x * 0.5 + look.x * 6, y: -34, z: body.v.z * 0.5 + look.z * 6 };
+      audio.play("enemy_leap", { vol: 0.35, rate: 0.8 });
+      ends.push(eye, { ...body.p });
+      return;
+    }
     const near = this.targets(eye, look, 9, 1.1).find((t) => this.g.world.clear(eye, center(t.v)));
     let wait = 0.07;
     if (near && near.t > reach * 0.7) {
@@ -550,47 +604,52 @@ export class Combat {
       if (look.y > 0.15 || !body.grounded) body.v.y = Math.max(body.v.y, look.y * pull + 2);
     }
     const right = { x: -Math.cos(body.yaw), z: Math.sin(body.yaw) };
+    const side = this.combo % 2 ? 1 : -1;
+    const wide = move.arc > 3 ? Math.PI : Math.min(1.2, def.spread * move.arc);
     const arc = Array.from({ length: 7 }, (_, i) => {
-      const a = ((i / 6) * 2 - 1) * Math.min(1.2, def.spread) * side;
-      const c = Math.cos(a) * reach * 0.85;
-      const s = Math.sin(a) * reach * 0.85;
-      return { x: eye.x + look.x * c + right.x * s, y: eye.y - 0.35 + look.y * c + (i / 6 - 0.5) * 0.7, z: eye.z + look.z * c + right.z * s };
+      const a = move.gesture === "thrust" ? 0 : ((i / 6) * 2 - 1) * wide * side;
+      const c = Math.cos(a) * reach * (move.gesture === "thrust" ? 0.2 + (i / 6) * 0.8 : 0.85);
+      const w = Math.sin(a) * reach * 0.85;
+      return { x: eye.x + look.x * c + right.x * w, y: eye.y - 0.35 + look.y * c + (i / 6 - 0.5) * 0.7, z: eye.z + look.z * c + right.z * w };
     });
     // The blade leaves its own light in the hands; far from them only the strong blows glow.
     if (heavy) arc.slice(1).forEach((b, i) => fx.beam(arc[i], b, def.color, 0.13 * (0.4 + i / 6), 0.14));
     ends.push(...arc);
     // The blade lands a moment after the click, when the lunge has closed the gap.
-    const sprint = def.id === "twins" && body.sinceDash < 0.6 ? 2 : 1;
-    const k = mul * sprint * lerp(0.35, 1, power);
-    this.g.later(wait, () => this.cut(def, k, heavy, reach));
+    this.g.later(wait, () => this.cut(def, k, move, heavy, full, reach));
   }
 
-  private cut(def: GunDef, mul: number, heavy: boolean, reach: number) {
-    const { body, fx, stats, skills, world } = this.g;
+  private cut(def: GunDef, mul: number, move: Move, heavy: boolean, full: boolean, reach: number) {
+    const { body, fx, stats, world } = this.g;
     if (!this.g.standing) return;
     const eye = body.eyePos();
     const look = body.look();
+    const round = move.arc > 3;
+    const spread = def.spread * move.arc;
     const hits = [...this.g.enemies.views.values()].flatMap((v) => {
       const c = center(v);
       const r = ENEMIES[v.type].r;
       const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z) || 1;
       if (d - r > reach) return [];
       const off = Math.acos(clamp(((c.x - eye.x) * look.x + (c.y - eye.y) * look.y + (c.z - eye.z) * look.z) / d, -1, 1));
-      return off <= def.spread + Math.atan2(r, d) && world.clear(eye, c) ? [{ v, c, d }] : [];
-    }).sort((a, b) => a.d - b.d).slice(0, def.pierce + 1);
-    for (const { v, c, d } of hits) {
-      this.strike(v, def, mul * this.situational(Math.min(d, 8)), false, c, heavy && def.id === "match" ? "fire" : undefined);
-      fx.impact(c, { x: -look.x, y: -look.y, z: -look.z }, def.color, true);
-      skills.bladeHit();
+      return (round || off <= spread + Math.atan2(r, d)) && world.clear(eye, c) ? [{ v, c, d }] : [];
+    }).sort((a, b) => a.d - b.d).slice(0, Math.max(1, def.pierce + 1 + move.more));
+    const seen = new Set(hits.map((h) => h.v.id));
+    // A cut that runs ahead meets those the blade itself could not reach.
+    if (move.wave) {
+      const max = world.raycast(eye, look, move.wave)?.t ?? move.wave;
+      const right = { x: -Math.cos(body.yaw), z: Math.sin(body.yaw) };
+      for (let i = 1; i <= 5; i++) {
+        const t = (max * i) / 5;
+        const mid = { x: eye.x + look.x * t, y: eye.y - 0.3 + look.y * t, z: eye.z + look.z * t };
+        const end = (k: number) => ({ x: mid.x + right.x * 1.7 * k - look.x * 0.9, y: mid.y, z: mid.z + right.z * 1.7 * k - look.z * 0.9 });
+        this.g.later(i * 0.025, () => [-1, 1].forEach((k) => fx.beam(mid, end(k), def.color, 0.2, 0.12)));
+      }
+      for (const h of this.targets(eye, look, max, 1.5)) if (!seen.has(h.v.id)) hits.push({ v: h.v, c: center(h.v), d: h.t });
     }
+    this.wound(def, mul, move, hits, heavy);
     if (hits.length) {
-      const n = Math.min(3, hits.length);
-      this.g.addShield(n * (1 + def.dmg * 0.055) * stats.guard, 0.35);
-      if (stats.leech > 0) this.g.heal(n * stats.leech * stats.maxHp * Math.min(2, def.dmg / 45), true);
-      if (def.id === "scythe") for (const s of this.spells) if (s.cd > 0) s.cd = Math.max(0.01, s.cd - 0.25 * hits.length);
-      this.g.audio.play("blade_hit", { vol: heavy ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 260, 0.8, 1.3), gap: 0.04 });
-      this.g.shake(heavy ? 0.4 : 0.14);
-      this.g.vm.struck(heavy ? 1 : 0.5);
+      if (move.float && !body.grounded) body.v.y = Math.max(body.v.y, 3.4);
     } else {
       // Nobody there: stone and wood answer with a clank, empty air with nothing.
       const wall = world.raycast(eye, look, reach);
@@ -601,12 +660,58 @@ export class Combat {
         this.g.shake(0.1);
       }
     }
-    if (!heavy || !def.aoe) return;
+    // Explosions keep their own size: `boom` already knows about wide ones.
+    if (move.push) this.g.boom({ x: body.p.x + look.x * 0.8, y: body.p.y + 1, z: body.p.z + look.z * 0.8 }, (reach + 0.8) / stats.aoe, 0, "none", move.push, false);
+    const burst = full ? 0.6 : move.burst;
+    if (!burst) return;
     const p = { x: eye.x + look.x * reach * 0.6, y: Math.max(eye.y - 0.7 + look.y * reach * 0.6, body.p.y + 0.4), z: eye.z + look.z * reach * 0.6 };
-    this.g.boom(p, def.aoe, def.dmg * 0.6 * mul, def.id === "match" ? "fire" : "none", def.id === "hammer" ? 17 : 8);
-    if (def.id !== "hammer") return;
-    fx.slam({ ...p, y: body.p.y }, def.aoe, def.color);
+    this.g.boom(p, def.aoe, def.dmg * burst * mul, move.fire ? "fire" : "none", full ? 17 : 8);
+    if (full) this.quake(def, { ...p, y: body.p.y }, def.aoe);
+  }
+
+  /** What every blade does with those it has reached. */
+  private wound(def: GunDef, mul: number, move: Move, hits: readonly { v: EnemyView; c: V3; d: number }[], heavy: boolean) {
+    const { fx, stats, skills, body } = this.g;
+    if (!hits.length) return;
+    const look = body.look();
+    for (const { v, c, d } of hits) {
+      this.strike(v, def, mul * this.situational(Math.min(d, 8)), false, c, move.fire ? "fire" : undefined, move.crit);
+      fx.impact(c, { x: -look.x, y: -look.y, z: -look.z }, def.color, true);
+      skills.bladeHit();
+    }
+    const n = Math.min(3, hits.length);
+    this.g.addShield(n * (1 + def.dmg * 0.055) * stats.guard, 0.35);
+    if (stats.leech > 0) this.g.heal(n * stats.leech * stats.maxHp * Math.min(2, def.dmg / 45), true);
+    if (def.id === "scythe") for (const s of this.spells) if (s.cd > 0) s.cd = Math.max(0.01, s.cd - 0.25 * hits.length);
+    this.g.audio.play("blade_hit", { vol: heavy ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 260, 0.8, 1.3), gap: 0.04 });
+    this.g.shake(heavy ? 0.4 : 0.14);
+    this.g.vm.struck(heavy ? 1 : 0.5);
+  }
+
+  private quake(def: GunDef, p: V3, r: number) {
+    this.g.fx.slam(p, r, def.color);
     this.g.audio.play("slam", { vol: 0.6, rate: 1.1 });
+  }
+
+  /** The feet are on the ground again: a blow that fell with the hero strikes now. */
+  landed() {
+    const q = this.plunge;
+    this.plunge = null;
+    if (!q || !this.g.standing) return;
+    const { body, stats } = this.g;
+    const drop = clamp01((q.from - body.p.y) / 12);
+    const r = q.def.aoe * (1 + 0.6 * drop);
+    const from = { ...body.p, y: body.p.y + 1 };
+    const hits = [...this.g.enemies.views.values()].flatMap((v) => {
+      const c = center(v);
+      const d = Math.hypot(c.x - from.x, c.y - from.y, c.z - from.z);
+      return d - ENEMIES[v.type].r < r * 0.75 && this.g.world.clear(from, c) ? [{ v, c, d }] : [];
+    }).sort((a, b) => a.d - b.d).slice(0, q.def.pierce + 1);
+    this.wound(q.def, q.mul * (1 + 0.5 * drop), q.move, hits, true);
+    this.g.boom({ ...body.p, y: body.p.y + 0.5 }, r / stats.aoe, q.def.dmg * 0.5 * (q.move.burst ?? 0) * q.mul * (1 + 0.5 * drop), q.move.fire ? "fire" : "none", 12);
+    this.quake(q.def, { ...body.p }, r);
+    this.g.shake(0.35 + 0.3 * drop);
+    this.g.send({ k: "fx", fx: { f: "slam", p: round(body.p), r: Math.min(40, r) } });
   }
 
   private audioBlade(def: GunDef) {
@@ -699,7 +804,8 @@ export class Combat {
   }
 
   /** `el` is what the shot carries. Shots that take time to arrive get it when they leave. */
-  strike(v: EnemyView, def: GunDef, mul: number, weak: boolean, p: V3, el = this.rollElement(def)) {
+  strike(v: EnemyView, def: GunDef, mul: number, weak: boolean, p: V3, el = this.rollElement(def), sure = false) {
+    this.found = true;
     const s = this.g.stats;
     if (v.type === "crab" && plated(v, this.g.body.p)) {
       this.g.audio.play("crab_block", { at: p, vol: 0.8, vary: 0.12, gap: 0.06 });
@@ -707,11 +813,17 @@ export class Combat {
       this.hit(v, def.dmg * mul * PLATE, false, "none", p, false, true);
       return;
     }
-    const crit = weak || Math.random() < def.crit + s.crit;
+    const crit = weak || sure || Math.random() < def.crit + s.crit;
     const body = this.g.body.p;
     const far = def.far !== 1 && Math.hypot(v.x - body.x, v.z - body.z) > FAR ? def.far : 1;
     const dmg = def.dmg * mul * far * (crit ? s.critMul : s.noncrit) * (weak ? def.weak : 1) * this.g.skills.opener(v);
     this.hit(v, dmg, crit, el, p, true);
+    if (def.id !== "smg" || ++this.hive < KNACK.smg.row) return;
+    this.hive = 0;
+    const m = this.muzzle();
+    const d = this.g.body.look();
+    this.g.shots.own({ kind: "fly", p: m, v: { x: d.x * 14 + (Math.random() - 0.5) * 8, y: d.y * 14 + 5, z: d.z * 14 + (Math.random() - 0.5) * 8 }, grav: 0, r: 0, dmg: def.dmg * mul * KNACK.smg.dmg, el: "none", life: 3, home: 1 });
+    this.g.audio.play("shot_needle", { vol: 0.45, rate: 1.5 });
   }
 
   private arc(def: GunDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
@@ -788,6 +900,7 @@ export class Combat {
     audio.play(crit ? "hit_crit" : "hit", { vol: crit ? 0.8 : 0.6, vary: 0.08, gap: 0.045 });
     if (stats.lifesteal > 0) this.g.heal(Math.min(dmg * stats.lifesteal, 7), true);
     if (!proc) return;
+    this.g.tricks.echo(dmg);
     this.g.skills.hit(v);
     if (build.nova && ++this.novaN >= 12) {
       this.novaN = 0;

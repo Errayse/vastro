@@ -93,13 +93,14 @@ describe("generated ground", () => {
       const w = new World(4711, l.chapter, l);
       for (const p of w.pads) {
         const v = { x: p.x, y: p.y + 0.2, z: p.z, up: p.vy };
-        for (let i = 0; i < 600 && (v.up > 0 || v.y > w.height(v.x, v.z)); i++) {
+        for (let i = 0; i < 600 && (v.up > 0 || v.y > w.ground(v.x, v.z, v.y, 0.3)); i++) {
           v.x += p.vx / 60;
           v.z += p.vz / 60;
           v.up -= (v.up < 0 ? 24 * 1.18 : 24) / 60;
           v.y += v.up / 60;
         }
-        expect(w.height(v.x, v.z), l.id).toBeGreaterThan(-3);
+        // A pad under a floating rock throws onto the rock.
+        expect(w.ground(v.x, v.z, v.y, 0.5), l.id).toBeGreaterThan(-3);
       }
     }
   }, 30_000);

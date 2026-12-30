@@ -1,6 +1,6 @@
 import { label, walkKeys, type Bind, type Layout } from "../data/binds";
 
-export type Act = "move" | "leap" | "dash" | "hook" | "aim" | "slide" | "skill" | "spell" | "beacon" | "map";
+export type Act = "move" | "leap" | "dash" | "trick" | "aim" | "slide" | "skill" | "spell" | "beacon" | "map";
 export interface Lesson { keys: string[]; text: string; done: boolean }
 
 /** `island`: makes sense only where there is something to light or to fight. */
@@ -8,7 +8,7 @@ const LESSONS: readonly { act: Act; keys: readonly Bind[]; text: string; island?
   { act: "move", keys: [], text: "Пробегись. Смотреть помогает мышь" },
   { act: "leap", keys: ["jump"], text: "Прыгни, а в воздухе прыгни ещё раз" },
   { act: "dash", keys: ["dash"], text: "Сделай рывок. В рывке ты неуязвим" },
-  { act: "hook", keys: ["hook"], text: "Зацепись гарпуном за дерево, скалу или врага" },
+  { act: "trick", keys: ["trick"], text: "Примени приём героя. У каждого он свой" },
   { act: "slide", keys: ["slide"], text: "Подкатись на бегу. Прыжок сохранит скорость" },
   { act: "aim", keys: ["aim"], text: "Прицелься. Кнопку можно сменить в настройках" },
   { act: "spell", keys: ["spell1", "spell2"], text: "Брось заклинание. Огонь по льду даёт паровой взрыв" },
