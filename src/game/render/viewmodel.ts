@@ -12,6 +12,7 @@ import { aimUniforms, disposeGun, ironEye, type Eye } from "./dress";
 import { BEATS, blowAt, FENCES, HOLDS, mirrored, type Blow, type Fence, type Key } from "./holds";
 import { shared } from "./materials";
 import { surfaces } from "./surface";
+import { leave, wait } from "./wings";
 
 /** A weapon ready for the hands. */
 interface Held {
@@ -298,6 +299,7 @@ export class ViewModel {
       this.root.remove(this.arms.right.mesh, this.arms.left.mesh);
       this.arms.dispose();
     }
+    if (cls === "stoker") this.door ??= boilerDoor(this.root);
     this.arms = makeArms(cls, skin);
     this.root.add(this.arms.right.mesh, this.arms.left.mesh);
   }
@@ -572,8 +574,7 @@ export class ViewModel {
   /** The boiler door rises before the hero on his left arm, the weapon makes way for it. */
   private shut(dt: number, o: HandState, h: Held) {
     this.doorK = damp(this.doorK, o.door ? 1 : 0, o.door ? 26 : 14, dt);
-    if (!this.door && !o.door) return;
-    this.door ??= boilerDoor(this.root);
+    if (!this.door) return;
     const { root, grate } = this.door;
     root.visible = this.doorK > 0.02;
     if (!root.visible) return;
@@ -734,6 +735,7 @@ export class ViewModel {
     this.scene.clear();
     this.clearGuns();
     this.arms?.dispose();
+    if (this.door) leave(this.door.root);
     this.door?.root.traverse((m) => {
       if (!(m instanceof THREE.Mesh)) return;
       m.geometry.dispose();
@@ -768,6 +770,8 @@ function boilerDoor(parent: THREE.Group) {
   add(mergeGeometries(rivets), brass);
   add(new THREE.CapsuleGeometry(0.012, 0.12, 6, 12), brass, 0.232, 0, 0);
   parent.add(root);
+  // The first block of a fight must not wait for its shader.
+  wait(root);
   return { root, grate };
 }
 
