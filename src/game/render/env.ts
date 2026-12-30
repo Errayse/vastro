@@ -3,6 +3,7 @@ import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeNoise, makeRng, range, smoothstep, TAU } from "../core/util";
 import type { Quest } from "../data/story";
 import { CELL, SOLID, type Islet, type Poi, type Prop, type World } from "../world/world";
+import { Void } from "./void";
 import { Wobble } from "./wobble";
 import type { V3 } from "../core/util";
 import { staticMesh } from "./assets";
@@ -94,6 +95,8 @@ export class Environment {
   private readonly disposables: { dispose(): void }[] = [];
   private readonly air: Air;
   private gateOpen = 0;
+  /** The ground of an abyss floor and the dark around it. */
+  private readonly void: Void | null;
   private readonly glow: THREE.WebGLRenderTarget | null;
   /** Under the ground: places that shine, the lights shared between them, and the lamp the player carries. */
   private readonly shine: { x: number; y: number; z: number; color: number; power: number; far: number }[] = [];
@@ -108,9 +111,12 @@ export class Environment {
   constructor(readonly world: World, scene: THREE.Scene, private readonly q: Quality) {
     const b = world.biome;
     this.sky = new Sky(b);
-    if (!world.roof) this.group.add(this.sky.group);
-    scene.background = world.roof ? new THREE.Color(b.fog) : null;
-    scene.fog = new THREE.FogExp2(b.fog, world.roof ? -b.fogDensity : b.fogDensity);
+    this.void = this.deep ? new Void(world, q) : null;
+    if (this.void) this.group.add(this.void.group);
+    const dark = world.roof !== null || this.deep;
+    if (!dark) this.group.add(this.sky.group);
+    scene.background = dark ? new THREE.Color(b.fog) : null;
+    scene.fog = new THREE.FogExp2(b.fog, dark ? -b.fogDensity : b.fogDensity);
     shared.uRim.value.set(b.hemiSky);
     for (const v of shared.uLit.value) v.set(0, -999, 0, 0);
 
@@ -125,7 +131,7 @@ export class Environment {
     this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, this.deep ? 0.3 : world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
     this.sun = new THREE.DirectionalLight(b.moon, b.moonIntensity);
     // The vault would keep every ray of the star out.
-    if (q.shadow && !world.roof) {
+    if (q.shadow && !dark) {
       this.sun.castShadow = true;
       this.sun.shadow.mapSize.set(q.shadow, q.shadow);
       const c = this.sun.shadow.camera;
@@ -141,12 +147,12 @@ export class Environment {
     this.group.add(this.sun, this.sun.target);
 
     this.view = Math.min(620, 2.05 / b.fogDensity);
-    const mat = this.groundMaterial();
-    this.buildTerrain(world.heights, mat, false);
-    if (world.roof) {
-      this.buildTerrain(world.roof, mat, true);
-      this.buildLights();
+    if (!this.void) {
+      const mat = this.groundMaterial();
+      this.buildTerrain(world.heights, mat, false);
+      if (world.roof) this.buildTerrain(world.roof, mat, true);
     }
+    if (dark) this.buildLights();
     this.buildGrass();
     this.buildProps();
     this.buildIslets();
@@ -161,7 +167,7 @@ export class Environment {
       sample.visible = false;
       this.group.add(sample);
     }
-    if (world.roof) {
+    if (dark) {
       this.setLock({ ...world.arena, r: 1 });
       this.setLock(null);
     }
@@ -530,6 +536,8 @@ export class Environment {
 
   /** One square of grass, the same every time somebody comes back to it. */
   private sow(cx: number, cz: number): THREE.Group | null {
+    // Nothing grows in the abyss.
+    if (this.deep) return null;
     const w = this.world;
     const per = Math.round(1500 * this.q.grass);
     const r = makeRng(w.seed ^ 99 ^ Math.imul(cx + 512, 73856093) ^ Math.imul(cz + 512, 19349663));
@@ -540,8 +548,6 @@ export class Environment {
       const h = w.height(x, z);
       if (h < -3 || w.room(x, z) < 2 || Math.abs(x) > w.half || Math.abs(z) > w.half) continue;
       if (w.normal(x, z).y < 0.84 || w.isClear(x, z) || w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)] > 0.5) continue;
-      // Little grows without any light, and tall grass would hide the robot.
-      if (this.deep && r() < 0.8) continue;
       const patch = this.blade.patch.fbm(x * 0.05, z * 0.05, 2);
       if (patch < (w.roof ? 0.12 : -0.16) && r() < (w.roof ? 0.95 : 0.75)) continue;
       at.push(x, h - 0.04, z, range(r, 0.8, 1.35) * (1 + smoothstep(0, 0.4, patch) * 0.8), r() * TAU);
@@ -559,7 +565,7 @@ export class Environment {
       if (h < -3 || Math.abs(x) > w.half - 2 || Math.abs(z) > w.half - 2 || w.normal(x, z).y < 0.8) continue;
       const road = w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)];
       const patch = this.blade.patch.fbm(x * 0.07 + 40, z * 0.07 - 9, 2);
-      if (!this.deep && !w.isClear(x, z) && road < 0.3 && patch > 0.12 && pick < 0.75) blooms.push(x, h - 0.02, z, 0.8 + size * 0.6, yaw);
+      if (!w.isClear(x, z) && road < 0.3 && patch > 0.12 && pick < 0.75) blooms.push(x, h - 0.02, z, 0.8 + size * 0.6, yaw);
       else if (road < 0.6 && pick > (road > 0.08 ? 0.5 : 0.82)) stones.push(x, h - 0.02, z, 0.05 + size ** 3 * 0.32, yaw);
     }
     if (!at.length && !blooms.length && !stones.length) return null;
@@ -984,6 +990,11 @@ export class Environment {
     if (kind === "chest" || kind === "nest" || kind === "cache") m.rotation.x = -0.12;
   }
 
+  /** Where the robot of the abyss is and how brightly it burns. */
+  setBot(p: V3 | null, light: number) {
+    this.void?.lamp.set(p?.x ?? 0, (p?.y ?? -999) + 2, p?.z ?? 0, p ? light : 0);
+  }
+
   showPoi(id: number, on: boolean) {
     const m = this.poiMeshes.get(id);
     if (m) m.visible = on;
@@ -1007,6 +1018,7 @@ export class Environment {
     shared.uViewer.value.copy(feet);
     this.reveal(cam.x, cam.z, SOW);
     this.air.update(cam, dt);
+    this.void?.update(cam);
     if (this.lights.length) this.relight(cam, dt);
     // Snap the shadow camera to texels so shadow edges do not crawl.
     const snap = 92 / Math.max(this.q.shadow, 1);
@@ -1029,6 +1041,7 @@ export class Environment {
     scene.environment = null;
     this.sky.dispose();
     this.air.dispose();
+    this.void?.dispose();
     this.sun.dispose();
     for (const d of this.disposables) if (!(d instanceof THREE.Material)) d.dispose();
     later(() => {

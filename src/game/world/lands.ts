@@ -32,6 +32,8 @@ export interface Ground {
   heights: Float32Array;
   /** Height of the vault over each grid point, under the ground only. Where it is lower than the floor there is rock. */
   roof: Float32Array | null;
+  /** Metres to the edge of the ground at each grid point, below zero over the emptiness. Only where pieces of ground hang in the abyss. */
+  edge: Float32Array | null;
   /** How much of a trodden road each grid point is, 0 to 1. */
   trail: Float32Array;
   /** The gate first, then the tram, the three beacons and the rest. */
@@ -105,7 +107,7 @@ const pierce = (c: Ctx, x: number, z: number, d: number, h: number) =>
   lerp(h, VOID, smoothstep(0.3, 0.37, c.noise.fbm(x * 0.009 - 70, z * 0.009 + 33, 3)) * smoothstep(17, 27, d));
 const cone = (c: Ctx, x: number, z: number) => c.peak * clamp01(1 - Math.hypot(x, z) / (122 * c.scale)) ** 1.15;
 
-export const LAND: Record<LandType, Land> = {
+export const LAND: Record<Exclude<LandType, "abyss">, Land> = {
   hills: {
     spots: 5, gap: 38, reach: 92, road: 3.5, bank: 9, apron: 15, loops: [0, 2, 5], trees: 120,
     route: (c, x, z) => 6 + hills(c, x, z) + swell(c, x, z),
@@ -234,6 +236,7 @@ const PULL = 90;
 
 /** Lays the places and roads of the route, then the land around them. */
 export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): Ground {
+  if (level.land === "abyss") throw new Error("the abyss is laid by layVoid");
   const land = LAND[level.land];
   const grid = gridOf(level);
   const half = halfOf(grid);
@@ -421,5 +424,5 @@ export function layGround(level: Level, biome: Biome, rng: Rng, noise: Noise): G
       }
     }
   }
-  return { heights, roof, trail, places: c.places, links };
+  return { heights, roof, edge: null, trail, places: c.places, links };
 }

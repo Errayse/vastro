@@ -9,6 +9,7 @@ import { ES, PF, type HostMsg } from "../src/game/sim/protocol";
 import { botAt, railOf } from "../src/game/world/rail";
 import { World } from "../src/game/world/world";
 import { dumpWorld, readDump } from "../src/game/world/dump";
+import { Body } from "../src/game/player/body";
 import { makeRng } from "../src/game/core/util";
 
 /** A crew that stands where it is told and never dies. */
@@ -66,8 +67,53 @@ describe("floors of the abyss", () => {
     if (!back) return;
     const b = new World(99, 0, l, back);
     expect(b.pois).toEqual(a.pois);
+    for (const p of railOf(a)) expect(b.height(p.x, p.z)).toBeCloseTo(a.height(p.x, p.z), 1);
     // The robot walks by its own map on every screen, so the way must be the same length.
     expect(Math.abs((railOf(b).at(-1)?.s ?? 0) - (railOf(a).at(-1)?.s ?? 0))).toBeLessThan(1.5);
+  });
+});
+
+describe("the emptiness", () => {
+  it("is all there is around the ground: no walls and no vault", () => {
+    for (const depth of [2, 7, 12, 17]) {
+      const w = new World(depth * 31, 0, abyssLevel(depth * 31, depth, "calm"));
+      expect(w.roof).toBeNull();
+      expect(w.vault(w.arena.x, w.arena.z)).toBe(Infinity);
+      // Every hall of the way ends in the air, whichever way one looks.
+      for (const p of w.places) {
+        let open = 0;
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2;
+          for (let d = p.r; d < p.r + 22; d++) if (w.height(p.x + Math.cos(a) * d, p.z + Math.sin(a) * d) < -20) { open++; break; }
+        }
+        expect(open, `${depth} ${p.k}`).toBeGreaterThan(12);
+      }
+    }
+  });
+  it("gives back whoever falls and lets no master be pushed into it", () => {
+    const { sim, run, abyss, all } = crew(1, 4);
+    sim.dive("calm");
+    run(1, true);
+    const w = sim.world;
+    const hall = w.places[0];
+    const body = new Body();
+    body.place({ x: hall.x, y: w.height(hall.x, hall.z) + 0.1, z: hall.z }, 0);
+    for (let i = 0; i < 40; i++) body.update(0.02, null, baseStats(), w);
+    body.p.x = hall.x + 300;
+    let fell = false;
+    for (let i = 0; i < 400 && !fell; i++) {
+      body.update(0.02, null, baseStats(), w);
+      fell = body.events.some((e) => e.e === "fall");
+    }
+    expect(fell).toBe(true);
+    expect(w.height(body.p.x, body.p.z)).toBeGreaterThan(-3);
+    all(abyss().at.x, abyss().at.z);
+    const e = sim.spawn("cap", hall.x + 10, hall.z, false);
+    for (let i = 0; i < 120; i++) {
+      e.kx = 30;
+      sim.update(0.05);
+    }
+    expect(w.height(e.x, e.z)).toBeGreaterThan(-3);
   });
 });
 

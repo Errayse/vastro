@@ -133,7 +133,7 @@ export function abyssLevel(seed: number, depth: number, way: Way): Level {
   const line = belt.lines[(depth - 1 + (seed & 3)) % belt.lines.length];
   return {
     id: `abyss-${depth}`, chapter: (at % 3) as 0 | 1 | 2, name: `${belt.name}. Ярус ${depth}`, lore: way === "calm" ? line : `${name}. ${risk}.`,
-    land: "cave", size: "small", paths: "few", secrets: 0, rule: "geysers", depth, enemies: belt.foes, events: ["valves", "forge"],
+    land: "abyss", size: "small", secrets: 0, rule: "geysers", depth, enemies: belt.foes, events: ["valves", "forge"],
   };
 }
 /** Two different ways; the second one always asks for something. */

@@ -33,7 +33,7 @@ export class Air {
     // In the abyss nothing glows by itself.
     if (q.detail && world.level.depth === undefined) this.halos();
     // Under a vault there is no wind, and the lamps there are real lights.
-    if (world.roof) {
+    if (world.roof || world.edge) {
       this.lamps.length = 0;
       return;
     }

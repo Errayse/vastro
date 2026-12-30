@@ -114,6 +114,7 @@ const CERAMIC: Stuff = { metal: 0.85, relief: 0.6, grain: 0.35, gloss: 0.75 };
 const WOOD: Stuff = { metal: 0.8, relief: 1.1, grain: 1, gloss: 0.15 };
 const STUFF: Record<string, Stuff | undefined> = {
   rock_a: STONE, rock_b: STONE, arch: STONE, pillar: STONE, statue: { ...STONE, moss: 0.6 }, altar: { ...STONE, metal: 0.8, moss: 0.5 }, well: { ...STONE, metal: 0.6 },
+  heap: { ...BRASS, moss: 0, gloss: 0.3 }, snuffer: { ...BRASS, moss: 0, gloss: 0.3 }, cups: { ...CERAMIC, moss: 0 }, horse: { ...WOOD, moss: 0 }, blocks: { ...WOOD, moss: 0 }, doorway: { ...WOOD, moss: 0 }, chair: { ...WOOD, moss: 0 },
   face: { ...CERAMIC, moss: 0.4 }, hand: { ...CERAMIC, moss: 0.4 }, shellbig: { gloss: 0.6, relief: 0.8, grain: 0.5, moss: 0.4 },
   tree_a: TREE, tree_b: TREE, tree_c: TREE, mushroom: { ...TREE, gloss: 0.45, through: 0.8 }, crystal: { gloss: 0.95, relief: 0.3, grain: 0.15, through: 0.6 },
   gear: { ...BRASS, moss: 0.55 }, boiler: BRASS, clock: BRASS, valve: BRASS, vent: BRASS, forge: BRASS, lamp: { ...BRASS, moss: 0 }, mailbox: BRASS, beacon: { ...BRASS, moss: 0 }, anchor: BRASS, jumppad: BRASS, chest: { ...BRASS, moss: 0.1 },

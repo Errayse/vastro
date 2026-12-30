@@ -4,7 +4,7 @@ import { MAX_GRID } from "./lands";
 import type { World } from "./world";
 
 /** Everything the generator made, for a player whose machine built something else from the same seed. */
-export type Dump = Pick<World, "heights" | "roof" | "trail" | "colliders" | "props" | "islets" | "pads" | "pois" | "vents" | "clearings" | "tideY" | "spawn" | "arena" | "tramYaw">;
+export type Dump = Pick<World, "heights" | "roof" | "edge" | "trail" | "colliders" | "props" | "islets" | "pads" | "pois" | "vents" | "clearings" | "tideY" | "spawn" | "arena" | "tramYaw">;
 
 const KEYS = ["colliders", "props", "islets", "pads", "pois", "vents", "clearings", "tideY", "spawn", "arena", "tramYaw"] as const;
 /** Characters per message: the relay takes no more than 64 KB at once. */
@@ -33,7 +33,7 @@ function unpack(v: unknown, k: number): Float32Array | null {
 
 export function dumpWorld(w: World): string[] {
   const rest = Object.fromEntries(KEYS.map((k) => [k, w[k]]));
-  const raw = JSON.stringify({ ...rest, h: pack(w.heights, TALL), t: pack(w.trail, FINE), ...(w.roof && { r: pack(w.roof, TALL) }) });
+  const raw = JSON.stringify({ ...rest, h: pack(w.heights, TALL), t: pack(w.trail, FINE), ...(w.roof && { r: pack(w.roof, TALL) }), ...(w.edge && { e: pack(w.edge, TALL) }) });
   return Array.from({ length: Math.ceil(raw.length / PART) }, (_, i) => raw.slice(i * PART, (i + 1) * PART));
 }
 
@@ -61,8 +61,10 @@ export function readDump(raw: string, models: readonly string[]): Dump | null {
     const trail = unpack(v.t, FINE);
     const roof = v.r === undefined ? null : unpack(v.r, TALL);
     if (v.r !== undefined && roof?.length !== heights?.length) return null;
+    const edge = v.e === undefined ? null : unpack(v.e, TALL);
+    if (v.e !== undefined && edge?.length !== heights?.length) return null;
     if (!fine || !heights || !trail || heights.length !== trail.length) return null;
-    return { ...(Object.fromEntries(KEYS.map((k) => [k, v[k]])) as unknown as Omit<Dump, "heights" | "roof" | "trail">), heights, roof, trail };
+    return { ...(Object.fromEntries(KEYS.map((k) => [k, v[k]])) as unknown as Omit<Dump, "heights" | "roof" | "edge" | "trail">), heights, roof, edge, trail };
   } catch {
     return null;
   }

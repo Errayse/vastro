@@ -120,6 +120,8 @@ export const xpNeed = (level: number) => Math.round(xpTotal(level + 1) - xpTotal
 
 /** Health of foes by island, on top of what the clock adds. It keeps up with the cards of a run: see `npm run balance`. */
 export const STAGE_HP: readonly number[] = [1, 1.5, 2.2];
+/** The same for the abyss, by the island it was entered from: a hero comes down with about half of the shards he used to have, so foes fall in about the same time as before. */
+const ABYSS_HP: readonly number[] = [0.7, 1, 1.2];
 
 const STEP = 1 / 30;
 const ENEMY_CAP = 58;
@@ -547,7 +549,7 @@ export class HostSim {
     const rank: Rank = def.boss || !def.cost ? 0 : strong === true ? 2 : strong || 0;
     const affixes = rollAffixes(this.rng, type, rank, this.stage);
     const n = this.players.size;
-    const hpMul = this.diff.hp * (this.abyss ? 1 + this.stage * 0.62 + this.minutes * 0.05 : (STAGE_HP[this.stage] ?? 1) * (1 + this.minutes * 0.05)) * (1 + 0.3 * (n - 1)) * RANKS[rank].hp * (has(affixes, "stout") ? STOUT : 1) * (this.abyss ? deepHp(this.abyss.depth) : 1);
+    const hpMul = this.diff.hp * (this.abyss ? (ABYSS_HP[this.stage] ?? 1) * (1 + this.minutes * (0.05 / (1 + this.stage * 0.62))) : (STAGE_HP[this.stage] ?? 1) * (1 + this.minutes * 0.05)) * (1 + 0.3 * (n - 1)) * RANKS[rank].hp * (has(affixes, "stout") ? STOUT : 1) * (this.abyss ? deepHp(this.abyss.depth) : 1);
     const ground = this.world.height(x, z);
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
@@ -1210,7 +1212,7 @@ export class HostSim {
     const pz = e.z;
     this.act(e, dt);
     // Whatever moved it, its own will or a push while it was frozen.
-    if (this.world.roof && !e.dead) this.confine(e, px, pz);
+    if ((this.world.roof || this.world.edge) && !e.dead) this.confine(e, px, pz);
   }
 
   private act(e: Enemy, dt: number) {
