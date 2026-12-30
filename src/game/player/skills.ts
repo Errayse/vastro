@@ -342,6 +342,7 @@ export class Skills {
     this.g.vm.cast(def.color);
     this.g.shake(0.25);
     this.cd = this.max = def.skill.cd * this.g.stats.skillCd;
+    this.g.lessons?.did("skill");
     this.g.send({ k: "fx", fx: { f: "skill", c: this.cls, p: round(at), b: (this.cls === "runner" ? [{ x: at.x + look.x * 13, y: at.y + look.y * 13, z: at.z + look.z * 13 }] : marks).slice(0, 24).map(round) } });
   }
 

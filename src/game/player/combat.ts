@@ -902,6 +902,7 @@ export class Combat {
     if (blood) this.g.bleed(0.14);
     vm.cast(ELEMENT_COLOR[def.element]);
     this.g.skills.cast(def.element);
+    this.g.lessons?.did("spell");
     audio.play(`spell_${s.id}`);
     this.g.shake(0.18);
     if (Math.random() < 0.35 * (build.echo ?? 0)) {

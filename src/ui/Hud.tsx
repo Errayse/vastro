@@ -124,12 +124,16 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
             </div>
           )}
           <div className="hud-bottom">
+            {h.hint && (
+              <p key={h.hint.text} className={h.hint.done ? "hint hint-done" : "hint"} role="status">
+                {h.hint.keys.map((k) => <kbd key={k}>{k}</kbd>)}<span>{h.hint.text}</span>
+              </p>
+            )}
             {h.prompt && (
               <div className={h.prompt.bad ? "prompt bad" : "prompt"}>
                 <kbd style={{ "--p": h.prompt.hold } as React.CSSProperties}>{key("use")}</kbd>{h.prompt.text}
               </div>
             )}
-            {h.hint && !h.prompt && <p className="hint">{h.hint}</p>}
           </div>
           {h.down && (
             <div className="downed" role="status">
