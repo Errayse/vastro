@@ -72,7 +72,7 @@ const CLIENT: Checks<ClientMsg["k"]> = {
   flare: (m) => vec(m.p),
   finish: (m) => id(m.id),
   chart: () => true,
-  xp: (m) => num(m.mul) && m.mul >= 1 && m.mul < 4,
+  xp: (m) => num(m.mul) && m.mul >= 1 && m.mul < 4 && within(m.burn, 0, 10) && within(m.cold, 0, 5) && within(m.spread, 0, 20),
   fx: (m) => obj(m.fx) && known(FX, m.fx.f, m.fx),
 };
 
@@ -99,7 +99,7 @@ const HOST: Checks<HostMsg["k"]> = {
     && (m.lock === null || (obj(m.lock) && within(m.lock.x, -512, 512) && within(m.lock.z, -512, 512) && within(m.lock.r, 1, 60) && int(m.lock.left, 0, 255) && int(m.lock.all, 1, 255)))
     && list(m.used, 256, id) && list(m.ready, MAX_PLAYERS, slot) && list(m.kills, MAX_PLAYERS, id)
     && list(m.votes, MAX_PLAYERS, slot) && abyss(m.abyss),
-  die: (m) => id(m.id) && by(m.by) && oneOf(ENEMY_IDS, m.t) && vec(m.p) && bool(m.elite) && bool(m.crit) && within(m.sp, 0, 1000),
+  die: (m) => id(m.id) && by(m.by) && oneOf(ENEMY_IDS, m.t) && vec(m.p) && int(m.rank, 0, 3) && int(m.affixes, 0, 0x3fff) && bool(m.crit) && within(m.sp, 0, 1000),
   proj: (m) => oneOf(PROJ_KINDS, m.kind) && damage(m.dmg) && num(m.home)
     && list(m.list, 256, (p) => Array.isArray(p) && p.length === 6 && p.every((v) => within(v, -1000, 1000))),
   tele: (m) => vec(m.p) && within(m.r, 0, 100) && within(m.delay, 0, 60) && damage(m.dmg) && color(m.color) && bool(m.big),

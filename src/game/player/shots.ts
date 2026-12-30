@@ -397,7 +397,8 @@ export class Shots {
         this.g.fx.element(p, s.kind === "nade" && s.el === "none" ? "fire" : s.el, s.r || 5);
         this.g.audio.play(s.kind === "nade" ? "explosion" : "explosion_big", { at: p, vol: s.kind === "nade" ? 0.8 : 0.75 });
         this.g.shakeAt(p, 0.5);
-        if (s.mine) this.g.send({ k: "boom", p, r: s.r, dmg: Math.round(s.dmg), el: s.el, kb: 9, fx: false, rx: 1 + (this.g.build.alchemy ?? 0) });
+        const own = this.g.volcano(s.dmg, s.el);
+        if (s.mine) this.g.send({ k: "boom", p, r: s.r, dmg: Math.round(own.dmg), el: own.el, kb: 9, fx: false, rx: 1 + (this.g.build.alchemy ?? 0) });
         break;
       case "fly":
         this.g.fx.burst(p, { n: 5, color: 0xffffff, color2: 0xffe07a, speed: 5, size: 0.25, life: 0.3, streak: 1 });

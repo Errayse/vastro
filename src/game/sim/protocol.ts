@@ -3,6 +3,7 @@ import type { BotPart, Way } from "../data/abyss";
 import type { Trial } from "../data/belts";
 import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
+import type { Rank } from "../data/ranks";
 import type { ReactionId, SpellId } from "../data/spells";
 import type { Level } from "../data/levels";
 import type { Quest } from "../data/story";
@@ -42,6 +43,9 @@ export interface EnemySnap {
   hp: number;
   state: EnemyState;
   status: number;
+  rank: Rank;
+  /** Bits in the order of `AFFIXES`. */
+  affixes: number;
 }
 export interface PlayerSnap extends PlayerState {
   slot: number;
@@ -158,7 +162,7 @@ export type HostMsg =
   /** The whole island in parts, for a player who built a different one. */
   | { k: "chart"; i: number; n: number; sum: number; part: string }
   | HudState
-  | { k: "die"; id: number; by: number; t: EnemyId; p: V3; elite: boolean; crit: boolean; sp: number }
+  | { k: "die"; id: number; by: number; t: EnemyId; p: V3; rank: Rank; affixes: number; crit: boolean; sp: number }
   | { k: "proj"; kind: ProjKind; list: [number, number, number, number, number, number][]; dmg: number; home: number }
   | { k: "tele"; p: V3; r: number; delay: number; dmg: number; color: number; big: boolean }
   | { k: "ring"; p: V3; speed: number; max: number; dmg: number; color: number }
@@ -222,7 +226,8 @@ export type ClientMsg =
   | { k: "finish"; id: number }
   /** The island here came out different from the host's: send it whole. */
   | { k: "chart" }
-  | { k: "xp"; mul: number }
+  /** What a build changes on the side of the host: experience, burning, the hold of ice, fire that jumps over. */
+  | { k: "xp"; mul: number; burn: number; cold: number; spread: number }
   | { k: "fx"; fx: PlayerFx };
 
 const SNAP = 1;
@@ -253,7 +258,7 @@ function readPlayer(v: DataView, o: number): PlayerState {
   };
 }
 const PSIZE = 14;
-const ESIZE = 13;
+const ESIZE = 15;
 
 export function encodeState(p: PlayerState): ArrayBuffer {
   const b = new ArrayBuffer(1 + PSIZE);
@@ -291,6 +296,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     v.setUint8(o + 10, clamp(Math.ceil(e.hp * 255), 0, 255));
     v.setUint8(o + 11, e.state);
     v.setUint8(o + 12, e.status);
+    v.setUint16(o + 13, (e.rank << 14) | e.affixes);
     o += ESIZE;
   }
   return b;
@@ -314,6 +320,7 @@ export function decodeSnapshot(b: ArrayBuffer): Snapshot | null {
       x: v.getInt16(o + 3) / Q, y: v.getInt16(o + 5) / Q, z: v.getInt16(o + 7) / Q,
       yaw: (v.getUint8(o + 9) / 256) * Math.PI * 2, hp: v.getUint8(o + 10) / 255,
       state: v.getUint8(o + 11) as EnemyState, status: v.getUint8(o + 12),
+      rank: (v.getUint16(o + 13) >> 14) as Rank, affixes: v.getUint16(o + 13) & 0x3fff,
     });
   }
   return s;

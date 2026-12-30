@@ -4,6 +4,7 @@ import { clamp01, damp, lerp, wrapAngle, type V3 } from "../core/util";
 import type { ClassId } from "../data/classes";
 import { ENEMIES, ENEMY_IDS, type EnemyId } from "../data/enemies";
 import { SKINS, type GunGear, type SkinId } from "../data/gear";
+import { RANKS, sizeOf } from "../data/ranks";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
 import { model, staticMesh } from "./assets";
@@ -34,7 +35,7 @@ export interface EnemyView extends EnemySnap {
 
 export function weakPoint(e: EnemyView): V3 & { r: number } {
   const d = ENEMIES[e.type];
-  const s = e.status & SF.elite ? 1.3 : 1;
+  const s = sizeOf(e);
   return { x: e.x + Math.sin(e.yaw) * d.weak.z * s, y: e.y + d.weak.y * s, z: e.z + Math.cos(e.yaw) * d.weak.z * s, r: d.weak.r * s };
 }
 
@@ -133,6 +134,9 @@ export class Enemies {
   private readonly pool = new Map<EnemyId, Rig[]>();
   /** Veils around those a weaver or their own rank protects. */
   private readonly veils: THREE.InstancedMesh;
+  /** A ring of light at the feet of those who are more than common. */
+  private readonly rings: THREE.InstancedMesh;
+  private readonly C = new THREE.Color();
   private readonly corpses: { rig: Rig; type: EnemyId; t: number }[] = [];
   private readonly M = new THREE.Matrix4();
   private readonly P = new THREE.Vector3();
@@ -155,6 +159,11 @@ export class Enemies {
     this.veils.frustumCulled = false;
     this.veils.count = 0;
     this.group.add(this.veils);
+    this.rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.82, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), CAP);
+    this.rings.setColorAt(0, this.C);
+    this.rings.frustumCulled = false;
+    this.rings.count = 0;
+    this.group.add(this.rings);
     for (const id of ENEMY_IDS) {
       if (SKINNED.includes(id)) continue;
       const { geometry, map } = id === "dummy" ? staticMesh("camp_dummy") : staticMesh(id);
@@ -242,17 +251,25 @@ export class Enemies {
   update(dt: number) {
     for (const s of this.swarms.values()) s.n = 0;
     let veils = 0;
+    let rings = 0;
     for (const v of this.views.values()) {
       v.age += dt;
       v.stateT += dt;
       v.flash = Math.max(0, v.flash - dt * 7);
       const shaken = this.shaken(v, dt);
-      const elite = v.status & SF.elite ? 1.3 : 1;
+      const elite = sizeOf(v);
       const born = v.state === ES.spawn ? clamp01(v.stateT / (ENEMIES[v.type].boss ? 2.4 : 0.6)) : 1;
       const grow = 1 - (1 - born) ** 3;
       const moving = clamp01(v.speed * 12);
       const frozen = v.state === ES.frozen ? 1 : v.status & SF.chill ? 0.4 : 0;
       const burn = v.status & (SF.burn | SF.blaze) ? 1 : 0;
+      if (v.rank && rings < CAP) {
+        const d = ENEMIES[v.type];
+        const r = (d.r + 0.45) * elite * grow * (v.rank === 3 ? 1.1 + 0.1 * Math.sin(v.age * 4) : 1);
+        this.M.makeScale(r, 1, r).setPosition(v.x, d.flying ? v.y - d.h * 0.55 * elite : v.y + 0.12, v.z);
+        this.rings.setMatrixAt(rings, this.M);
+        this.rings.setColorAt(rings++, this.C.set(RANKS[v.rank].color));
+      }
       if (v.status & SF.ward && veils < CAP) {
         const d = ENEMIES[v.type];
         const r = Math.max(d.r, d.h * 0.5) * elite * 1.25 * grow;
@@ -294,6 +311,9 @@ export class Enemies {
       s.fx.setXYZW(i, v.flash, frozen, burn + (v.status & SF.elite ? 0.5 : 0), (v.id * 0.37) % 1);
       s.move.setX(i, v.state === ES.frozen ? 0 : moving);
     }
+    this.rings.count = rings;
+    this.rings.instanceMatrix.needsUpdate = true;
+    if (this.rings.instanceColor) this.rings.instanceColor.needsUpdate = true;
     this.veils.count = veils;
     this.veils.instanceMatrix.needsUpdate = true;
     for (const s of this.swarms.values()) {
@@ -427,7 +447,7 @@ export class Enemies {
       case "cog": {
         const fast = v.state === ES.roll ? 25 : v.state === ES.wind ? 34 * clamp01(v.stateT * 1.6) : v.state === ES.stun ? 3 : 7 * moving;
         v.spin += (v.state === ES.wind ? -fast : fast) * dt;
-        y += 0.95 * (v.status & SF.elite ? 1.3 : 1);
+        y += 0.95 * sizeOf(v);
         roll = v.state === ES.stun ? 0.5 + Math.sin(t * 9) * 0.1 : Math.sin(t * 3) * 0.08;
         if (v.state === ES.wind) roll += Math.sin(v.stateT * 70) * 0.04;
         break;
@@ -662,6 +682,9 @@ export class Enemies {
     this.clear();
     scene.remove(this.group);
     for (const rigs of this.pool.values()) for (const r of rigs) leave(r.root);
+    this.rings.geometry.dispose();
+    (this.rings.material as THREE.Material).dispose();
+    this.rings.dispose();
     this.veils.geometry.dispose();
     (this.veils.material as THREE.Material).dispose();
     this.veils.dispose();

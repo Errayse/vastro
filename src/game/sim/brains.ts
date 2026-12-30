@@ -1,4 +1,5 @@
 import { clamp, dampAngle, range, TAU, type V3 } from "../core/util";
+import { has } from "../data/ranks";
 import type { Enemy, HostSim } from "./host";
 import { ES, type PlayerState } from "./protocol";
 
@@ -13,7 +14,7 @@ export function norm(v: V3): V3 {
 }
 
 const at = (e: V3, h: number): V3 => ({ x: e.x, y: e.y + h, z: e.z });
-const pace = (e: Enemy) => (e.affix === "haste" ? 1.35 : 1);
+const pace = (e: Enemy) => (has(e.affixes, "haste") ? 1.35 : 1);
 
 function sees(sim: HostSim, e: Enemy, h: number, t: PlayerState) {
   return sim.world.clear(at(e, h), at(t, 1.3));
@@ -385,7 +386,7 @@ export function aiCog(sim: HostSim, e: Enemy, t: PlayerState, dt: number, slow: 
 function roll(sim: HostSim, e: Enemy, t: PlayerState, lead: number) {
   const p = sim.lead(t, lead);
   const l = Math.hypot(p.x - e.x, p.z - e.z) || 1;
-  const v = e.affix === "haste" ? 27 : 22;
+  const v = has(e.affixes, "haste") ? 27 : 22;
   e.vx = ((p.x - e.x) / l) * v;
   e.vz = ((p.z - e.z) / l) * v;
   e.yaw = Math.atan2(e.vx, e.vz);

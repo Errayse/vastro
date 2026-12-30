@@ -18,7 +18,8 @@ import { BOSS_TITLES, ENEMIES } from "./data/enemies";
 import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { beltOf, TRIAL } from "./data/belts";
 import { DAWNS, LETTERS, QUEST_INFO, type Letter } from "./data/story";
-import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
+import { AFFIX, affixesOf, nameOf, RANKS, sizeOf, UNIQUES } from "./data/ranks";
+import { baseStats, fits, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
 import { keyOf, label, walkKeys, type Bind } from "./data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
@@ -43,7 +44,7 @@ import { Fx, SHAPE } from "./render/fx";
 import { patchFog, shared } from "./render/materials";
 import { Phials } from "./render/props";
 import { leave, wait } from "./render/wings";
-import { Overlay, type Chart, type ChartMark, type Marker } from "./render/overlay";
+import { Overlay, type Chart, type ChartMark, type Marker, type Plate } from "./render/overlay";
 import { View } from "./render/view";
 import { onScreen, slowed, steadied, zoomed } from "./render/aim";
 import { ViewModel } from "./render/viewmodel";
@@ -76,6 +77,9 @@ interface Pick {
 /** Sparks that make the shop worth opening before the first island. */
 const PURSE = 45;
 const SPARE_PRICE = 140;
+/** Price of the first chest of an island, and how much dearer every next one is. */
+const CHEST = 30;
+const CHEST_MORE = 1.5;
 /** Metres within which a kill under the ground gives health back. */
 const CLOSE = 7;
 /** Sparks in a stash, and for a hall that was shut. */
@@ -190,6 +194,12 @@ export class Game {
   private sparks = 0;
   private rerolls = 0;
   private picks: Pick[] = [];
+  /** Opened on this island: every next chest costs more, and only the first nest and altar hold a shard. */
+  private opened = { chest: 0, nest: 0, altar: 0 };
+  /** Foes with a name already announced, and whether those with a plate can be seen. */
+  private readonly met = new Set<number>();
+  private readonly sight = new Map<number, { t: number; ok: boolean }>();
+  private iceT = 0;
   private pickOpen = 0;
   private shop: ShopItem[] | null = null;
   /** What this run has already paid out, and how much of the gifts it has given. */
@@ -883,6 +893,9 @@ export class Game {
     this.vm.ready((this.combat?.slots ?? []).map((slot) => slot.id));
     this.downed = this.dead = false;
     if (!passage) this.phoenix = true;
+    if (!passage && !m.camp) this.opened = { chest: 0, nest: 0, altar: 0 };
+    this.met.clear();
+    this.sight.clear();
     this.shop = null;
     this.fontDry = false;
     if (!passage || fell) this.hp = Math.max(this.hp, this.stats.maxHp * (m.camp ? 1 : passage ? 0.3 : 0.7));
@@ -1400,14 +1413,16 @@ export class Game {
   private onDeath(m: Extract<HostMsg, { k: "die" }>) {
     const { fx, audio, build, stats } = this;
     const def = ENEMIES[m.t];
+    const elite = m.rank > 1;
+    const cold = ((this.enemies.views.get(m.id)?.status ?? 0) & SF.chill) !== 0;
     this.enemies.remove(m.id);
     // A boss that pays nothing was not beaten: the crew has only left it behind.
     const beaten = def.boss && m.sp > 0;
-    fx.death(m.p, def.color, beaten ? 6 : m.elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
+    fx.death(m.p, def.color, beaten ? 6 : elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
     const mine = m.by === this.slot;
     if (this.world.roof && m.by >= 0) this.slain++;
-    this.abyss.fell(m.id, mine, m.elite, m.p, beaten);
-    audio.play(beaten ? "boss_death" : m.t === "brute" || m.elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: beaten ? 300 : 60, vary: 0.12 });
+    this.abyss.fell(m.id, mine, elite, m.p, beaten);
+    audio.play(beaten ? "boss_death" : m.t === "brute" || elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: beaten ? 300 : 60, vary: 0.12 });
     if (m.by >= 0 || beaten) {
       this.sparks += m.sp;
       // Sparks stream to the player: a reward you can see.
@@ -1417,7 +1432,14 @@ export class Game {
       }
       audio.play("pickup_spark", { vol: 0.35, vary: 0.2, gap: 0.05 });
     }
-    if (m.elite && !def.boss) this.gainParts(PARTS.elite);
+    if (m.rank && m.by >= 0) {
+      this.gainParts(RANKS[m.rank].parts);
+      if (m.sp > 0) this.overlay.word(m.p, `+${m.sp} искр`, RANKS[m.rank].color);
+    }
+    if (m.rank === 3 && m.by >= 0) {
+      this.picks.push({ floor: "rare", title: nameOf(m.t, 3), list: null });
+      this.toast(`${nameOf(m.t, 3)}: побеждён`, "gold", `Осколок и ${m.sp} искр`);
+    }
     if (beaten) {
       this.gainParts(PARTS.boss);
       this.slowmo = 1.4;
@@ -1433,15 +1455,16 @@ export class Game {
     // Under the ground courage feeds: who fights at arm's length goes on.
     // In the abyss a death gives nothing by itself: there one has to finish it by hand.
     if (this.world.roof && !this.abyss.here && Math.hypot(m.p.x - this.body.p.x, m.p.y - this.body.p.y, m.p.z - this.body.p.z) < CLOSE) {
-      this.heal(this.stats.maxHp * (m.elite ? 0.12 : 0.045));
+      this.heal(this.stats.maxHp * (elite ? 0.12 : 0.045));
       fx.burst(m.p, { n: 6, color: 0xd8ffe8, color2: 0x54e8a0, speed: 5, up: 3, size: 0.28, life: 0.5, streak: 1 });
     }
-    if (m.elite || m.t === "brute") this.slowmo = Math.max(this.slowmo, 0.09);
+    if (elite || m.t === "brute") this.slowmo = Math.max(this.slowmo, 0.09);
     const id = this.combat.weapon.id;
     this.profile.mastery[id] = (this.profile.mastery[id] ?? 0) + 1;
-    if (build.harvest) for (const s of this.combat.spells) s.cd = Math.max(0, s.cd - 0.5 * build.harvest);
+    if (build.harvest) for (const s of this.combat.spells) s.cd = Math.max(0, s.cd - 0.7 * build.harvest);
     if (build.perpetual) this.combat.perpetual++;
     if (build.popcorn && Math.random() < 0.25 * build.popcorn) this.boom(m.p, 4.4, 75 * stats.dmg * spellScale(this.stage), "fire", 8);
+    if (build.whiteout && cold) this.boom(m.p, 5.5, 45 * stats.dmg * spellScale(this.stage), "frost", 3);
   }
 
   private onCast(m: Extract<HostMsg, { k: "cast" }>) {
@@ -1601,6 +1624,7 @@ export class Game {
         this.fx.explosion(p, 2, 0xffc860);
         // Paid only now: a friend may have opened it a moment earlier.
         if (mine) this.sparks = Math.max(0, this.sparks - this.cost(poi));
+        this.opened.chest++;
         this.picks.push({ floor: "common", title: mine ? "Сундук звездочётов" : `Сундук открывает ${this.name(by)}`, list: null });
         break;
       case "stash":
@@ -1618,8 +1642,11 @@ export class Game {
           this.gainParts(PARTS.beacon);
           break;
         }
-        this.picks.push({ floor: "rare", title: "Сокровище гнезда", list: null });
-        this.sparks += 40;
+        if (this.opened.nest++) this.again("Сокровище гнезда");
+        else {
+          this.picks.push({ floor: "rare", title: "Сокровище гнезда", list: null });
+          this.sparks += 40;
+        }
         break;
       case "altar":
         this.audio.play("altar", { at: p });
@@ -1627,7 +1654,8 @@ export class Game {
         if (mine) {
           this.hp = Math.max(1, this.hp - this.stats.maxHp * 0.4);
           this.hurtFx = 1;
-          this.picks.push({ floor: "epic", title: "Дар алтаря", list: null });
+          if (this.opened.altar++) this.again("Дар алтаря");
+          else this.picks.push({ floor: "epic", title: "Дар алтаря", list: null });
         }
         break;
       case "well":
@@ -1670,6 +1698,13 @@ export class Game {
       default:
         assertNever(poi.kind);
     }
+  }
+
+  /** The second nest or altar of an island pays in sparks. */
+  private again(what: string) {
+    const n = Math.round(70 * (1 + this.stage * 0.5));
+    this.sparks += n;
+    this.toast(`${what}: +${n} искр`, "gold", "Осколок на острове один, и он уже у тебя");
   }
 
   private onLock(now: HudState["lock"]) {
@@ -1795,7 +1830,8 @@ export class Game {
     this.hp = Math.min(this.hp, s.maxHp);
   }
   private sendXp() {
-    this.send({ k: "xp", mul: this.stats.xp });
+    const { xp, ignite, cold, spread } = this.stats;
+    this.send({ k: "xp", mul: xp, burn: ignite, cold, spread });
   }
 
   heal(v: number, quiet = false) {
@@ -1895,6 +1931,10 @@ export class Game {
       body.v.y = Math.max(body.v.y, knock * 0.45);
     }
     if (build.thorns) this.boom({ ...body.p, y: body.p.y + 1 }, 5, 80 * build.thorns * stats.dmg * spellScale(this.stage), "none", 10);
+    if (build.iceskin && this.simTime > this.iceT) {
+      this.iceT = this.simTime + 5;
+      this.boom({ ...body.p, y: body.p.y + 1 }, 7, 40 * stats.dmg * spellScale(this.stage), "frost", 6);
+    }
     if (this.hp <= 0) this.fallDown();
     else {
       this.skills.hurt(this.hp / stats.maxHp);
@@ -1944,7 +1984,12 @@ export class Game {
     this.audio.play("revived");
   }
 
+  /** Strength and element of an explosion of the hero's own. */
+  volcano(dmg: number, el: Element): { dmg: number; el: Element } {
+    return this.build.volcano ? { dmg: dmg * 1.6, el: el === "none" ? "fire" : el } : { dmg, el };
+  }
   boom(p: V3, r: number, dmg: number, el: Element, kb: number, fx = true) {
+    ({ dmg, el } = this.volcano(dmg, el));
     this.send({ k: "boom", p, r: Math.min(40, r * this.stats.aoe), dmg: Math.round(dmg), el, kb, fx, rx: 1 + (this.build.alchemy ?? 0) });
   }
 
@@ -2073,6 +2118,7 @@ export class Game {
     });
     this.post(real);
     this.overlay.draw(dt, cam, {
+      plates: modal === "none" && !this.mapOpen ? this.plates() : [],
       crosshair: !this.downed && !this.dead && modal === "none" && !this.mapOpen, markers: this.mapOpen || modal === "camp" ? [] : this.markers(), chart: modal === "none" && !this.abyss.here ? this.sheet() : null, yaw: body.yaw, charge: combat.charge,
       spread: (combat.weapon.spread * (combat.weapon.kind === "arc" || combat.weapon.kind === "cone" ? 0.25 : 1) + combat.bloom) * steadied(this.vm.aiming), hookReady: body.hookCd <= 0 && !body.hook, hookAim: this.hookAim(), aiming: this.vm.aiming, at,
     });
@@ -2438,7 +2484,33 @@ export class Game {
   // ---------------------------------------------------------------- interaction
 
   private cost(p: Poi) {
-    return p.kind === "chest" ? Math.round(24 * (1 + this.stage * 0.75)) : 0;
+    return p.kind === "chest" ? Math.round(CHEST * (1 + this.stage * 0.75) * CHEST_MORE ** this.opened.chest) : 0;
+  }
+
+  /** Name and health over every foe that is more than common and can be seen. */
+  private plates(): Plate[] {
+    const out: Plate[] = [];
+    const eye = this.body.eyePos();
+    for (const v of this.enemies.views.values()) {
+      if (!v.rank || v.state === ES.spawn) continue;
+      const def = ENEMIES[v.type];
+      const h = def.h * sizeOf(v);
+      const p = { x: v.x, y: v.y + (def.flying ? h * 0.6 : h) + 0.55, z: v.z };
+      const d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z);
+      if (d > (v.rank === 1 ? 24 : 48)) continue;
+      let s = this.sight.get(v.id);
+      if (!s || this.simTime > s.t) {
+        s = { t: this.simTime + 0.2, ok: this.world.clear(eye, { ...p, y: p.y - 0.6 }) };
+        this.sight.set(v.id, s);
+      }
+      if (!s.ok) continue;
+      if (v.rank === 3 && !this.met.has(v.id)) {
+        this.met.add(v.id);
+        this.toast(nameOf(v.type, 3), "bad", UNIQUES[v.type]?.line);
+      }
+      out.push({ p, name: nameOf(v.type, v.rank), color: RANKS[v.rank].color, hp: v.hp, rank: v.rank, traits: affixesOf(v.affixes).map((a) => AFFIX[a].name).join(" · ") });
+    }
+    return out;
   }
 
   private findUse(): Use | null {
@@ -2468,11 +2540,11 @@ export class Game {
           return { key: `p${p.id}`, text: bad ? `Сундук: нужно ${c} искр` : `Открыть сундук за ${c} искр`, hold: 0.35, bad, run: use };
         }
         case "nest": {
-          const guarded = [...this.enemies.views.values()].some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 26 && e.status & 8);
+          const guarded = [...this.enemies.views.values()].some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 26 && e.rank > 1);
           return { key: `p${p.id}`, text: guarded ? "Сначала победи стражей гнезда" : "Забрать сокровище", hold: 0.4, bad: guarded, run: use };
         }
         case "altar":
-          return { key: `p${p.id}`, text: "Отдать 40% здоровья за звёздный осколок", hold: 0.7, run: use };
+          return { key: `p${p.id}`, text: this.opened.altar ? "Отдать 40% здоровья за искры" : "Отдать 40% здоровья за звёздный осколок", hold: 0.7, run: use };
         case "stash":
           return { key: `p${p.id}`, text: "Забрать искры из тайника", hold: 0.25, run: use };
         case "haven":
@@ -2804,7 +2876,21 @@ export class Game {
     if (foulIn(this.build).some((b) => b.id === perk.id)) this.fouled.set(perk.id, this.slain);
     this.recalc();
     this.sendXp();
+    this.settleOffers();
     this.toast(perk.name, perk.rarity === "legendary" || perk.rarity === "epic" ? "gold" : "good", perk.desc);
+  }
+
+  /** A step on a way closes the others: what was dealt before and no longer fits is dealt anew. */
+  private settleOffers() {
+    const { cls } = this.profile;
+    for (const p of this.picks) if (p !== this.picks[0] && !p.style && !p.boons && !p.arms && p.list?.some((c) => !fits(this.build, c, cls))) p.list = null;
+    if (!this.shop) return;
+    const spare = rollPerks(this.rng, this.build, this.stats.luck + 0.6, 8, "common", cls).filter((c) => !this.shop?.some((s) => s.perk === c));
+    this.shop = this.shop.map((s) => {
+      if (s.sold || !s.perk || fits(this.build, s.perk, cls)) return s;
+      const perk = spare.shift();
+      return perk ? { kind: "perk", perk, price: this.price(RARITY[perk.rarity].price), sold: false } : { ...s, sold: true };
+    });
   }
 
   /** The shop stands in the camp before an island and asks the prices of the one behind. */

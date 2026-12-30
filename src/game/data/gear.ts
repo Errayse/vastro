@@ -161,6 +161,6 @@ export const finishFor = (p: Profile, w: WeaponId): SkinId => {
 // ---------------------------------------------------------------- parts
 
 /** Brass parts: found on the road, spent at the bench, kept whatever happens to the run. */
-export const PARTS = { beacon: 4, quest: 5, boss: 15, elite: 1, talk: 10 } as const;
+export const PARTS = { beacon: 4, quest: 5, boss: 15, talk: 10 } as const;
 /** No run brings more than this. */
 export const PARTS_CAP = 400;

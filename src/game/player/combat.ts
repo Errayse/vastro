@@ -4,6 +4,7 @@ import { ENEMIES, FROZEN_DOLL, ICED, PLATE, SHOCKED, WARD } from "../data/enemie
 import { NATIVE } from "../data/classes";
 import { FAR, gunDef, type GunDef } from "../data/gear";
 import { isNative, masteryLevel } from "../data/meta";
+import { sizeOf } from "../data/ranks";
 import { SPELLS, type SpellId } from "../data/spells";
 import { DARK_MAX } from "../data/abyss";
 import { BLOOD_BACK, ELEMENT_COLOR, ELEMENTS, isFlying, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
@@ -303,7 +304,7 @@ export class Combat {
     if (dist < 9) m += 0.28 * (build.close ?? 0);
     if (dist > 24) m += 0.28 * (build.far ?? 0);
     if (this.hookT > 0) m += 0.3 * (build.hook ?? 0);
-    if (build.perpetual) m += Math.min(1.2, this.perpetual * 0.006);
+    if (build.perpetual) m += Math.min(0.6, this.perpetual * 0.003);
     if (this.g.inDome) m += 0.2;
     m += this.g.abyss.damage();
     const { blood, gloom } = this.weapon;
@@ -650,7 +651,7 @@ export class Combat {
         out.push({ v, t: tw, weak: true });
         continue;
       }
-      const s = v.status & SF.elite ? 1.3 : 1;
+      const s = sizeOf(v);
       const r = def.r * s;
       const t = def.flying ? raySphere(o, d, v, r + pad) : rayCapsule(o, d, v, r, def.h * s, r + pad);
       if (t !== null && t < max) out.push({ v, t, weak: false });
@@ -772,6 +773,11 @@ export class Combat {
     if (v.state === ES.spawn && ENEMIES[v.type].boss) return;
     const boss = ENEMIES[v.type].boss;
     dmg *= (v.status & SF.ward ? WARD : 1) * (v.type === "doll" && v.state === ES.idle ? FROZEN_DOLL : 1);
+    // What the ways of the elements add against those already touched by them.
+    const cold = (v.status & SF.chill) !== 0 || v.state === ES.frozen;
+    if (build.pyre && v.status & SF.burn) dmg *= 1.45;
+    if (build.conductor && v.status & SF.shock) dmg *= 1.25;
+    if (cold) dmg *= (1 + 0.18 * (build.brittle ?? 0)) * (crit && build.crack ? 1.35 : 1);
     this.hits.push([v.id, Math.round(dmg * 10) / 10 + (build.snuffer && !boss && v.hp < 0.14 ? 9e4 : 0), crit ? 1 : 0, ELEMENTS.indexOf(el)]);
     this.g.meter.add(this.g.simTime, dmg * (v.status & SF.shock ? SHOCKED : 1) * (v.state === ES.frozen ? ICED : 1), crit);
     v.flash = 1;
@@ -793,19 +799,32 @@ export class Combat {
         const c = center(n);
         fx.beam(p, c, 0xffd9a0, 0.05, 0.12);
         audio.play("ricochet", { at: p, vol: 0.45, vary: 0.15, gap: 0.09 });
-        this.hit(n, dmg * 0.45 * build.ricochet, false, "none", c, false);
+        this.hit(n, dmg * 0.4 * build.ricochet, false, "none", c, false);
       }
     }
-    if (build.storm && crit) {
-      const seen = new Set([v.id]);
-      for (let i = 0; i < 3; i++) {
-        const n = this.nearest(p, 11, seen);
-        if (!n) break;
-        seen.add(n.id);
-        const c = center(n);
-        fx.lightning(p, c, 0xc69bff, 0.08, 0.14);
-        this.hit(n, dmg * 0.3 * build.storm, false, "shock", c, false);
-      }
+    if (build.storm && crit) this.bolts(v, p, 3, dmg * 0.3 * build.storm);
+    if (build.tempest && ++this.tempestN >= 14) {
+      this.tempestN = 0;
+      this.bolts(v, p, 5, 85 * stats.dmg * spellScale(this.g.stage));
+      audio.play("skill_runner", { at: p, vol: 0.4, gap: 0.3 });
+    }
+    if (build.shards && crit && v.state === ES.frozen && this.g.simTime > this.shardT) {
+      this.shardT = this.g.simTime + 0.35;
+      this.g.boom(p, 4.2, 90 * stats.dmg * spellScale(this.g.stage), "none", 4);
+    }
+  }
+  private tempestN = 0;
+  private shardT = 0;
+  /** Lightning from the one that was hit to those around. */
+  private bolts(v: EnemyView, p: V3, count: number, dmg: number) {
+    const seen = new Set([v.id]);
+    for (let i = 0; i < count; i++) {
+      const n = this.nearest(p, 11, seen);
+      if (!n) break;
+      seen.add(n.id);
+      const c = center(n);
+      this.g.fx.lightning(p, c, 0xc69bff, 0.08, 0.14);
+      this.hit(n, dmg, false, "shock", c, false);
     }
   }
 
@@ -895,7 +914,7 @@ export class Combat {
 
 export function center(v: EnemyView): V3 {
   const d = ENEMIES[v.type];
-  return { x: v.x, y: d.flying ? v.y : v.y + d.h * 0.5 * (v.status & SF.elite ? 1.3 : 1), z: v.z };
+  return { x: v.x, y: d.flying ? v.y : v.y + d.h * 0.5 * (sizeOf(v)), z: v.z };
 }
 /** Is the shell of a crab between it and this point? */
 function plated(v: EnemyView, from: V3) {

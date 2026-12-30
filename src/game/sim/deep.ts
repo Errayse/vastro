@@ -1,4 +1,5 @@
 import { clamp, dampAngle, range, TAU, type V3 } from "../core/util";
+import { has } from "../data/ranks";
 import { ARENA_R } from "../world/world";
 import { nextMove } from "./bosses";
 import { norm, strip } from "./brains";
@@ -82,7 +83,7 @@ export function aiBlind(sim: HostSim, e: Enemy, t: PlayerState, dt: number, slow
     e.yaw = dampAngle(e.yaw, Math.atan2(e.goal.x - e.x, e.goal.z - e.z), 14, dt);
     if (e.t > 0) return;
     const l = flat(e.goal, e) || 1;
-    const v = 19 * (e.affix === "haste" ? 1.25 : 1);
+    const v = 19 * (has(e.affixes, "haste") ? 1.25 : 1);
     e.vx = ((e.goal.x - e.x) / l) * v;
     e.vz = ((e.goal.z - e.z) / l) * v;
     // Past the prey and on: it does not see where to stop.

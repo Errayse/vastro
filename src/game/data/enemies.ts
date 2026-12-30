@@ -80,9 +80,6 @@ export const BOSS_TITLES: Partial<Record<EnemyId, string>> = {
   stalker: "Он шёл за вами от самого верха",
 };
 
-export type Affix = "ward" | "blaze" | "haste";
-export const AFFIXES: readonly Affix[] = ["ward", "blaze", "haste"];
-export const AFFIX_NAMES: Record<Affix, string> = { ward: "Под покровом", blaze: "Горящий", haste: "Быстрый" };
 /** What passes through the front plate of a crab. */
 export const PLATE = 0.12;
 /** Share of damage that gets through a veil, and through the porcelain of a doll that is being watched. */

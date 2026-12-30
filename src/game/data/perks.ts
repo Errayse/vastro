@@ -76,6 +76,10 @@ export interface Stats {
   dark: number;
   /** Share of health lost every second. */
   drain: number;
+  /** Strength of burning, the hold of ice, and metres over which fire jumps from the dead. */
+  ignite: number;
+  cold: number;
+  spread: number;
 }
 /** No sum of armor lets less than this share of damage through. */
 export const ARMOR_CAP = 0.6;
@@ -84,6 +88,7 @@ export const baseStats = (): Stats => ({
   speed: 1, jumps: 2, dashes: 2, dashCd: 1, hookCd: 1, spell: 1, spellCd: 1, lifesteal: 0, aoe: 1, xp: 1, luck: 0,
   burn: 0, frost: 0, shock: 0, multishot: 0, jump: 1, grav: 1, dashPow: 1, skill: 1, skillCd: 1, glide: 0, skate: 0,
   gun: 1, melee: 1, swing: 1, reach: 1, leech: 0, guard: 1, taken: 1, noncrit: 1, shieldMul: 1, shieldRate: 1, regenMul: 1, attune: 0, weight: 0, heal: 1, dark: 1, drain: 0,
+  ignite: 1, cold: 1, spread: 0,
 });
 
 /** Last step after every source has had its say: totals that depend on other totals, and the limits. */
@@ -171,60 +176,106 @@ export interface PerkDef {
   cls?: ClassId;
   /** Picture borrowed from another card. */
   art?: string;
+  /** The way of an element it belongs to, and how many steps of it must be taken before. The first card of a way opens it. */
+  path?: PathId;
+  need?: number;
 }
+
+export type PathId = "burn" | "blast" | "ice" | "shatter" | "chain" | "surge";
+export interface PathDef {
+  name: string;
+  element: "fire" | "frost" | "shock";
+  /** The card that opens the way. */
+  root: string;
+  line: string;
+}
+/** Two ways for every element. Whoever sets out on one meets no other until it is walked to the end. */
+export const PATHS: Record<PathId, PathDef> = {
+  burn: { name: "Поджог", element: "fire", root: "hot", line: "Огонь жжёт долго и перебегает с одного на другого" },
+  blast: { name: "Взрыв", element: "fire", root: "popcorn", line: "Каждая смерть бьёт по тем, кто рядом" },
+  ice: { name: "Оковы", element: "frost", root: "rime", line: "Враги стоят во льду, а ты нет" },
+  shatter: { name: "Раскол", element: "frost", root: "icepick", line: "Лёд делает хрупким, точный выстрел раскалывает" },
+  chain: { name: "Цепь", element: "shock", root: "static", line: "Молния находит следующего сама" },
+  surge: { name: "Разряд", element: "shock", root: "oil", line: "Стреляй быстрее, чем они успевают подойти" },
+};
+export const PATH_IDS = Object.keys(PATHS) as PathId[];
+export const ELEMENT_NAMES: Record<PathDef["element"], string> = { fire: "Огонь", frost: "Лёд", shock: "Гроза" };
 
 const P = (
   id: string, rarity: Rarity, icon: string, name: string, desc: string, max: number, apply?: PerkDef["apply"],
 ): PerkDef => ({ id, rarity, icon, name, desc, max, apply });
 const C = (cls: ClassId, ...a: Parameters<typeof P>): PerkDef => ({ ...P(...a), cls });
 
+/** A card of a way: `need` steps of the same way come first. */
+const W = (path: PathId, need: number, art: string, ...a: Parameters<typeof P>): PerkDef => ({ ...P(...a), path, need, art });
+
 export const PERKS: readonly PerkDef[] = [
-  P("powder", "common", "bullet", "Горячий порох", "+14% к урону оружия", 9, (s, n) => { s.dmg += 0.14 * n; }),
-  P("hands", "common", "hand", "Быстрые пальцы", "+18% к скорости перезарядки, +5% к темпу стрельбы", 6, (s, n) => { s.reload += 0.18 * n; s.fireRate += 0.05 * n; }),
-  P("oil", "common", "gear", "Смазанный механизм", "+12% к темпу стрельбы", 8, (s, n) => { s.fireRate += 0.12 * n; }),
-  P("porcelain", "common", "heart", "Толстый фарфор", "+25 к здоровью", 9, (s, n) => { s.maxHp += 25 * n; }),
-  P("step", "common", "boot", "Лёгкий шаг", "+8% к скорости бега", 5, (s, n) => { s.speed += 0.08 * n; }),
-  P("lens", "common", "eye", "Точная линза", "+7% к шансу крита", 8, (s, n) => { s.crit += 0.07 * n; }),
-  P("wick", "common", "flame", "Длинный фитиль", "+15% к силе заклинаний", 8, (s, n) => { s.spell += 0.15 * n; }),
-  P("spring", "common", "clock", "Заводная пружина", "Заклинания восстанавливаются на 10% быстрее", 6, (s, n) => { s.spellCd *= 0.9 ** n; }),
-  P("drum", "common", "drum", "Глубокий барабан", "+25% к магазину", 5, (s, n) => { s.mag += 0.25 * n; }),
-  P("ember", "common", "heart", "Тлеющее сердце", "+0,9 здоровья в секунду", 6, (s, n) => { s.regen += 0.9 * n; }),
-  P("magnet", "common", "moon", "Лунный магнит", "+15% к общему опыту отряда за твои убийства", 4, (s, n) => { s.xp += 0.15 * n; }),
-  P("hot", "common", "flame", "Калёные пули", "12% шанс поджечь врага выстрелом", 5, (s, n) => { s.burn += 0.12 * n; }),
-  P("rime", "common", "frost", "Иней на гильзах", "10% шанс заморозить выстрелом", 5, (s, n) => { s.frost += 0.1 * n; }),
-  P("static", "common", "bolt", "Статика", "12% шанс наэлектризовать выстрелом", 5, (s, n) => { s.shock += 0.12 * n; }),
+  W("burn", 0, "hot", "hot", "common", "flame", "Калёные пули", "+16% к шансу поджечь выстрелом, +10% к урону оружия", 3, (s, n) => { s.burn += 0.16 * n; s.dmg += 0.1 * n; }),
+  W("burn", 1, "wick", "kindle", "common", "flame", "Сухая щепа", "Горение жжёт сильнее на 60%", 3, (s, n) => { s.ignite += 0.6 * n; }),
+  W("burn", 2, "trail", "trail", "rare", "flame", "Огненный след", "Рывок взрывается огнём", 1),
+  W("burn", 3, "popcorn", "wildfire", "epic", "flame", "Пожар", "Горящий враг, умирая, поджигает всех в 6 метрах", 1, (s) => { s.spread = 6; }),
+  W("burn", 6, "g_heat", "pyre", "legendary", "sun", "Погребальный костёр", "Горящие враги получают от тебя на 45% больше урона", 1),
 
-  P("dash", "rare", "dash", "Запасной рывок", "+1 рывок и на 10% быстрее восстановление", 3, (s, n) => { s.dashes += n; s.dashCd *= 0.9 ** n; }),
-  P("wing", "rare", "wing", "Крыло мотылька", "+1 прыжок в воздухе", 3, (s, n) => { s.jumps += n; }),
-  P("ricochet", "rare", "ricochet", "Рикошет", "Пули отскакивают в соседнего врага за 45% урона", 3),
-  P("sip", "rare", "drop", "Глоток света", "3% урона возвращаются здоровьем", 3, (s, n) => { s.lifesteal += 0.03 * n; }),
-  P("popcorn", "rare", "burst", "Цепная реакция", "25% шанс, что убитый враг взорвётся", 4),
-  P("falling", "rare", "star", "Падающая звезда", "+35% к урону, пока ты в воздухе", 3),
-  P("slideload", "rare", "boot", "Подкат стрелка", "Подкат заряжает 40% магазина", 2),
-  P("trail", "rare", "flame", "Огненный след", "Рывок взрывается огнём", 3),
-  P("mask", "rare", "mask", "Охотник за масками", "Криты сильнее на 45%", 4, (s, n) => { s.critMul += 0.45 * n; }),
-  P("glass", "rare", "glass", "Хрупкое пламя", "+40% к урону, −18% к здоровью", 3, (s, n) => { s.dmg += 0.4 * n; s.hpMul *= 0.82 ** n; }),
-  P("shell", "rare", "shield", "Световая скорлупа", "+35 к щиту. Щит растёт вне боя", 4, (s, n) => { s.shield += 35 * n; }),
-  P("close", "rare", "hand", "Лицом к лицу", "+28% к урону ближе 9 метров", 3),
-  P("far", "rare", "eye", "Дальний свет", "+28% к урону дальше 24 метров", 3),
-  P("harvest", "rare", "clock", "Жатва искр", "Убийство сокращает перезарядку заклинаний на 0,5 с", 3),
-  P("thorns", "rare", "glass", "Осколочный фарфор", "Получив удар, взрываешься осколками", 3),
-  P("hook", "rare", "hook", "Цепкий гарпун", "Гарпун готов вдвое чаще, после зацепа +30% к урону на 2,5 с", 2, (s, n) => { s.hookCd *= 0.5 ** n; }),
-  P("blast", "rare", "burst", "Широкий круг", "+22% к радиусу взрывов и заклинаний", 4, (s, n) => { s.aoe += 0.22 * n; }),
+  W("blast", 0, "popcorn", "popcorn", "common", "burst", "Цепная реакция", "+25% к шансу, что убитый враг взорвётся огнём, +10% к урону оружия", 3, (s, n) => { s.dmg += 0.1 * n; }),
+  W("blast", 1, "blast", "blast", "common", "burst", "Широкий круг", "+22% к радиусу взрывов и заклинаний, +10% к силе заклинаний", 2, (s, n) => { s.aoe += 0.22 * n; s.spell += 0.1 * n; }),
+  W("blast", 2, "nova", "nova", "rare", "burst", "Сверхновая", "Каждое 12-е попадание взрывается", 2),
+  W("blast", 3, "orbit", "orbit", "epic", "orbit", "Орбита", "Три огненных ядра кружат рядом и жгут врагов", 1),
+  W("blast", 6, "meteor", "volcano", "legendary", "sun", "Вулкан", "Все твои взрывы сильнее на 60%, а те, что без стихии, поджигают", 1),
 
-  P("twin", "epic", "bullet", "Двойное эхо", "30% шанс выстрелить дважды", 3, (s, n) => { s.multishot += 0.3 * n; }),
-  P("nova", "epic", "burst", "Сверхновая", "Каждое 12-е попадание взрывается", 3),
-  P("breath", "epic", "dash", "Задержать дыхание", "После рывка +45% к темпу стрельбы на 2,5 с", 2),
+  W("ice", 0, "rime", "rime", "common", "frost", "Иней на гильзах", "+14% к шансу заморозить выстрелом, +10% к урону оружия", 3, (s, n) => { s.frost += 0.14 * n; s.dmg += 0.1 * n; }),
+  W("ice", 1, "spring", "deepcold", "common", "frost", "Глубокая стужа", "Лёд и холод держат на 40% дольше", 2, (s, n) => { s.cold += 0.4 * n; }),
+  W("ice", 2, "glass", "brittle", "rare", "glass", "Хрупкие кости", "+18% к урону по замёрзшим и озябшим", 2),
+  W("ice", 3, "shell", "iceskin", "epic", "shield", "Ледяная корка", "Получив удар, обдаёшь холодом всех в 7 метрах, озябшие замерзают. Раз в 5 секунд. +30 к щиту", 1, (s) => { s.shield += 30; }),
+  W("ice", 6, "skater", "whiteout", "legendary", "sun", "Белая мгла", "Озябший или замёрзший враг, умирая, выпускает волну стужи. Второй холод подряд замораживает", 1),
+
+  W("shatter", 0, "lens", "icepick", "common", "eye", "Ледяное жало", "+8% к шансу заморозить выстрелом, +8% к шансу крита", 3, (s, n) => { s.frost += 0.08 * n; s.crit += 0.08 * n; }),
+  W("shatter", 1, "mask", "mask", "common", "mask", "Охотник за масками", "Криты сильнее на 40%", 3, (s, n) => { s.critMul += 0.4 * n; }),
+  W("shatter", 2, "far", "crack", "rare", "eye", "Трещина", "Криты по замёрзшим и озябшим сильнее на 35%", 1),
+  W("shatter", 3, "snuffer", "snuffer", "epic", "mask", "Гасильник", "Враги с запасом здоровья ниже 14% гаснут сразу", 1),
+  W("shatter", 6, "thorns", "shards", "legendary", "sun", "Раскол", "Крит по замёрзшему врагу взрывает лёд и ранит всех рядом", 1),
+
+  W("chain", 0, "static", "static", "common", "bolt", "Статика", "+16% к шансу ударить током, +10% к урону оружия", 3, (s, n) => { s.shock += 0.16 * n; s.dmg += 0.1 * n; }),
+  W("chain", 1, "ricochet", "ricochet", "common", "ricochet", "Рикошет", "Пули отскакивают в соседнего врага. Каждая ступень даёт отскоку 40% урона", 2),
+  W("chain", 2, "storm", "storm", "rare", "bolt", "Живая гроза", "Криты бьют молнией по трём врагам рядом", 2),
+  W("chain", 3, "chain", "conductor", "epic", "bolt", "Проводник", "Наэлектризованные враги получают от тебя на 25% больше урона", 1),
+  W("chain", 6, "r_static", "tempest", "legendary", "sun", "Глаз бури", "Каждое 14-е попадание бьёт молнией по пяти врагам", 1),
+
+  W("surge", 0, "oil", "oil", "common", "gear", "Быстрый ток", "+12% к темпу стрельбы, +8% к шансу ударить током", 3, (s, n) => { s.fireRate += 0.12 * n; s.shock += 0.08 * n; }),
+  W("surge", 1, "twin", "twin", "common", "bullet", "Двойное эхо", "+18% к шансу выстрелить дважды", 2, (s, n) => { s.multishot += 0.18 * n; }),
+  W("surge", 2, "breath", "breath", "rare", "dash", "Задержать дыхание", "После рывка +45% к темпу стрельбы на 2,5 с", 2),
+  W("surge", 3, "harvest", "harvest", "epic", "clock", "Жатва искр", "Убийство сокращает перезарядку заклинаний на 0,7 с", 1),
+  W("surge", 6, "perpetual", "perpetual", "legendary", "gear", "Вечный двигатель", "Каждое убийство даёт +0,3% к урону до конца забега, до +60%", 1),
+
+  // Craft belongs to no element. It fills one place of every offer.
+  P("powder", "common", "bullet", "Горячий порох", "+14% к урону оружия", 4, (s, n) => { s.dmg += 0.14 * n; }),
+  P("hands", "common", "hand", "Быстрые пальцы", "+18% к скорости перезарядки, +5% к темпу стрельбы", 3, (s, n) => { s.reload += 0.18 * n; s.fireRate += 0.05 * n; }),
+  P("porcelain", "common", "heart", "Толстый фарфор", "+25 к здоровью", 5, (s, n) => { s.maxHp += 25 * n; }),
+  P("step", "common", "boot", "Лёгкий шаг", "+8% к скорости бега", 3, (s, n) => { s.speed += 0.08 * n; }),
+  P("lens", "common", "eye", "Точная линза", "+7% к шансу крита", 3, (s, n) => { s.crit += 0.07 * n; }),
+  P("wick", "common", "flame", "Длинный фитиль", "+15% к силе заклинаний", 4, (s, n) => { s.spell += 0.15 * n; }),
+  P("spring", "common", "clock", "Заводная пружина", "Заклинания восстанавливаются на 10% быстрее", 3, (s, n) => { s.spellCd *= 0.9 ** n; }),
+  P("drum", "common", "drum", "Глубокий барабан", "+25% к магазину", 3, (s, n) => { s.mag += 0.25 * n; }),
+  P("ember", "common", "heart", "Тлеющее сердце", "+0,9 здоровья в секунду", 3, (s, n) => { s.regen += 0.9 * n; }),
+  P("magnet", "common", "moon", "Лунный магнит", "+10% к общему опыту отряда за твои убийства", 2, (s, n) => { s.xp += 0.1 * n; }),
+
+  P("dash", "rare", "dash", "Запасной рывок", "+1 рывок и на 10% быстрее восстановление", 2, (s, n) => { s.dashes += n; s.dashCd *= 0.9 ** n; }),
+  P("wing", "rare", "wing", "Крыло мотылька", "+1 прыжок в воздухе", 2, (s, n) => { s.jumps += n; }),
+  P("sip", "rare", "drop", "Глоток света", "3% урона возвращаются здоровьем", 2, (s, n) => { s.lifesteal += 0.03 * n; }),
+  P("falling", "rare", "star", "Падающая звезда", "+35% к урону, пока ты в воздухе", 2),
+  P("slideload", "rare", "boot", "Подкат стрелка", "Подкат заряжает 40% магазина", 1),
+  P("glass", "rare", "glass", "Хрупкое пламя", "+40% к урону, −18% к здоровью", 2, (s, n) => { s.dmg += 0.4 * n; s.hpMul *= 0.82 ** n; }),
+  P("shell", "rare", "shield", "Световая скорлупа", "+35 к щиту. Щит растёт вне боя", 3, (s, n) => { s.shield += 35 * n; }),
+  P("close", "rare", "hand", "Лицом к лицу", "+28% к урону ближе 9 метров", 2),
+  P("far", "rare", "eye", "Дальний свет", "+28% к урону дальше 24 метров", 2),
+  P("thorns", "rare", "glass", "Осколочный фарфор", "Получив удар, взрываешься осколками", 2),
+  P("hook", "rare", "hook", "Цепкий гарпун", "Гарпун готов вдвое чаще, после зацепа +30% к урону на 2,5 с", 1, (s, n) => { s.hookCd *= 0.5 ** n; }),
+
   P("phoenix", "epic", "wing", "Феникс", "Раз за остров встаёшь после смертельного удара", 1),
-  P("alchemy", "epic", "flask", "Алхимик", "Стихийные реакции вдвое сильнее", 2),
-  P("snuffer", "epic", "mask", "Гасильник", "Враги с запасом здоровья ниже 14% гаснут сразу", 1),
-  P("echo", "epic", "clock", "Эхо", "35% шанс, что заклинание не уйдёт в перезарядку", 2),
-  P("storm", "epic", "bolt", "Живая гроза", "Криты бьют молнией по трём врагам рядом", 3),
+  P("alchemy", "epic", "flask", "Алхимик", "Стихийные реакции вдвое сильнее", 1),
+  P("echo", "epic", "clock", "Эхо", "35% шанс, что заклинание не уйдёт в перезарядку", 1),
 
-  P("shard", "legendary", "sun", "Осколок Вастро", "+35% к урону, силе заклинаний и темпу стрельбы", 2, (s, n) => { s.dmg += 0.35 * n; s.spell += 0.35 * n; s.fireRate += 0.35 * n; }),
-  P("orbit", "legendary", "orbit", "Орбита", "Три огненных ядра кружат рядом и жгут врагов", 2),
+  P("shard", "legendary", "sun", "Осколок Вастро", "+35% к урону, силе заклинаний и темпу стрельбы", 1, (s, n) => { s.dmg += 0.35 * n; s.spell += 0.35 * n; s.fireRate += 0.35 * n; }),
   P("last", "legendary", "bullet", "Последняя искра", "Последний патрон в магазине бьёт впятеро сильнее", 1),
-  P("perpetual", "legendary", "gear", "Вечный двигатель", "Каждое убийство даёт +0,6% к урону до конца забега (до 120%)", 1),
 
   C("gunner", "g_long", "rare", "gunner", "Полная топка", "Огненный шквал длится на 2 с дольше", 2),
   C("gunner", "g_heat", "rare", "flame", "Белый накал", "Жар копится до 18, каждая единица даёт ещё и +1% к урону", 1),
@@ -264,25 +315,56 @@ export const PERK_BY_ID: ReadonlyMap<string, PerkDef> = new Map([...PERKS, ...ST
 
 export type Build = Record<string, number>;
 
+const DECKS: Record<PathId, readonly PerkDef[]> = Object.fromEntries(PATH_IDS.map((id) => [id, PERKS.filter((p) => p.path === id)])) as Record<PathId, PerkDef[]>;
+/** Steps taken on a way, and all there are. */
+export const stepsOf = (build: Build, id: PathId) => DECKS[id].reduce((a, p) => a + Math.min(p.max, build[p.id] ?? 0), 0);
+export const lengthOf = (id: PathId) => DECKS[id].reduce((a, p) => a + p.max, 0);
+/** The way the hero is on: begun and not walked to the end. */
+export const pathOf = (build: Build): PathId | null => PATH_IDS.find((id) => stepsOf(build, id) > 0 && stepsOf(build, id) < lengthOf(id)) ?? null;
+
+/** May this card be offered to such a build at all? */
+export function fits(build: Build, p: PerkDef, cls: ClassId | null = null): boolean {
+  if ((p.cls && p.cls !== cls) || (build[p.id] ?? 0) >= p.max) return false;
+  if (!p.path) return true;
+  const now = pathOf(build);
+  if (now) return p.path === now && stepsOf(build, now) >= (p.need ?? 0);
+  return PATHS[p.path].root === p.id;
+}
+
+/** One card of the pool by rarity: `floor` and luck lift it, a rarity that ran dry gives way to its neighbours. */
+function draw(r: Rng, pool: readonly PerkDef[], luck: number, floor: Rarity): PerkDef | null {
+  if (!pool.length) return null;
+  const min = RARITIES.indexOf(floor);
+  const weights = RARITIES.map((q, i) => (i < min ? 0 : RARITY[q].weight * (i === 0 ? 1 : 1 + luck * i)));
+  let roll = r() * weights.reduce((a, b) => a + b, 0);
+  let at = weights.findIndex((w) => (roll -= w) < 0);
+  if (at < 0) at = min;
+  for (const i of [at, at - 1, at + 1, at - 2, at + 2, at - 3, at + 3]) {
+    // Class cards are few, so each counts three times: a build should lean on its ability.
+    const deck = pool.filter((p) => p.rarity === RARITIES[i]).flatMap((p) => (p.cls ? [p, p, p] : [p]));
+    if (deck.length) return deck[Math.floor(r() * deck.length)];
+  }
+  return null;
+}
+
+/**
+ * What an offer holds. Before the first way, and after one is walked to the end: the first cards of ways, each of another element.
+ * On a way: cards of that way alone. The last place always belongs to craft, once there is a way at all.
+ */
 export function rollPerks(r: Rng, build: Build, luck: number, count: number, floor: Rarity = "common", cls: ClassId | null = null): PerkDef[] {
   const out: PerkDef[] = [];
-  const minIdx = RARITIES.indexOf(floor);
-  for (let i = 0; i < count; i++) {
-    const weights = RARITIES.map((q, idx) => (idx < minIdx ? 0 : RARITY[q].weight * (idx === 0 ? 1 : 1 + luck * idx)));
-    let roll = r() * weights.reduce((a, b) => a + b, 0);
-    let idx = weights.findIndex((w) => (roll -= w) < 0);
-    if (idx < 0) idx = minIdx;
-    let pool: PerkDef[] = [];
-    // A rarity can run dry late in a run: fall to the neighbours before giving up.
-    for (const tryIdx of [idx, idx - 1, idx + 1, idx - 2, idx + 2, idx - 3, idx + 3]) {
-      const q = RARITIES[tryIdx];
-      if (!q) continue;
-      pool = PERKS.filter((p) => p.rarity === q && (!p.cls || p.cls === cls) && (build[p.id] ?? 0) < p.max && !out.includes(p));
-      if (pool.length) break;
-    }
-    // Class cards are few, so each counts three times: a build should lean on its ability.
-    const deck = pool.flatMap((p) => (p.cls ? [p, p, p] : [p]));
-    if (deck.length) out.push(deck[Math.floor(r() * deck.length)]);
+  const open = PERKS.filter((p) => fits(build, p, cls));
+  const now = pathOf(build);
+  const fresh = !PATH_IDS.some((id) => stepsOf(build, id) > 0);
+  const craft = fresh ? 0 : Math.ceil(count / 3);
+  while (out.length < count) {
+    const free = open.filter((p) => !out.includes(p));
+    const ways = free.filter((p) => p.path && (now || !out.some((o) => o.path && PATHS[o.path].element === PATHS[p.path as PathId].element)));
+    const rest = free.filter((p) => !p.path);
+    const first = out.length < count - craft ? ways : rest;
+    const p = draw(r, first.length ? first : first === ways ? rest : ways, luck, floor);
+    if (!p) break;
+    out.push(p);
   }
   return out;
 }

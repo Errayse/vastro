@@ -74,7 +74,7 @@ describe("cards", () => {
     const r = makeRng(7);
     for (const cls of CLASS_IDS) {
       const seen = new Set<string>();
-      for (let i = 0; i < 400; i++) for (const p of rollPerks(r, {}, 1, 3, "common", cls)) {
+      for (let i = 0; i < 400; i++) for (const p of rollPerks(r, { hot: 1 }, 1, 3, "common", cls)) {
         expect(!p.cls || p.cls === cls, p.id).toBe(true);
         seen.add(p.id);
       }

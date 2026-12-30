@@ -52,6 +52,9 @@ const NEAR = 46;
 const FONT = "'Golos Text', system-ui, sans-serif";
 
 /** Canvas layer for everything that moves with the world: crosshair, damage numbers, markers. */
+/** A name over a foe. */
+export interface Plate { p: V3; name: string; color: string; hp: number; rank: number; traits: string }
+
 export class Overlay {
   private readonly ctx: CanvasRenderingContext2D;
   private nums: Num[] = [];
@@ -139,7 +142,7 @@ export class Overlay {
     return { x: (x * 0.5 + 0.5) * this.w, y: (-y * 0.5 + 0.5) * this.h, behind, dist };
   }
 
-  draw(dt: number, cam: THREE.PerspectiveCamera, o: { crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null; aiming?: Aiming; at?: { x: number; y: number } }) {
+  draw(dt: number, cam: THREE.PerspectiveCamera, o: { plates?: readonly Plate[]; crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, this.w, this.h);
@@ -147,6 +150,7 @@ export class Overlay {
     c.textBaseline = "middle";
     if (o.crosshair && o.aiming?.eye === "scope" && o.aiming.k > 0.7) this.scope(clamp01((o.aiming.k - 0.7) / 0.25), o.at);
     this.markers(cam, o.markers);
+    this.plates(cam, o.plates ?? []);
     this.numbers(dt, cam);
     const cx = this.w / 2;
     const cy = this.h / 2;
@@ -450,6 +454,35 @@ export class Overlay {
       c.fillText(n.text, x, y);
     }
     this.nums = this.nums.filter((n) => n.t < n.life);
+    c.globalAlpha = 1;
+  }
+
+  /** The marked show a plate only near the crosshair; the rare and the named always do, with all that hangs on them. */
+  private plates(cam: THREE.PerspectiveCamera, list: readonly Plate[]) {
+    const c = this.ctx;
+    for (const m of list) {
+      const s = this.project(m.p, cam);
+      if (s.behind || s.x < 0 || s.x > this.w || s.y < 0 || s.y > this.h) continue;
+      const near = Math.hypot(s.x - this.w / 2, s.y - this.h / 2) < this.h * 0.24;
+      if (m.rank === 1 && !near) continue;
+      const k = m.rank === 3 ? 1.25 : m.rank === 2 ? 1 : 0.85;
+      const w = 92 * k;
+      const text = (t: string, y: number, size: number, ink: string) => {
+        c.font = `700 ${Math.round(size * k)}px ${FONT}`;
+        c.lineWidth = 3;
+        c.strokeStyle = "rgba(8,12,28,.8)";
+        c.strokeText(t, s.x, y);
+        c.fillStyle = ink;
+        c.fillText(t, s.x, y);
+      };
+      c.globalAlpha = near ? 1 : 0.8;
+      c.fillStyle = "rgba(8,12,28,.75)";
+      c.fillRect(s.x - w / 2 - 2, s.y - 4, w + 4, 8);
+      c.fillStyle = m.color;
+      c.fillRect(s.x - w / 2, s.y - 2, w * clamp01(m.hp), 4);
+      if (near || s.dist < 20) text(m.traits, s.y - 13, 12, "#fff6e2");
+      text(m.name, s.y - (near || s.dist < 20 ? 29 : 14), 15, m.color);
+    }
     c.globalAlpha = 1;
   }
 

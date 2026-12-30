@@ -1,6 +1,7 @@
 import { clamp01, wrapAngle, type V3 } from "../core/util";
 import { ENEMIES } from "../data/enemies";
 import { DIFFICULTIES } from "../data/meta";
+import { harmOf, sizeOf } from "../data/ranks";
 import type { Game } from "../game";
 import type { EnemyView } from "../render/actors";
 import { SHAPE } from "../render/fx";
@@ -274,7 +275,7 @@ export class Hazards {
     for (const v of enemies.views.values()) {
       if (v.type !== "gunner" || v.state !== ES.wind) continue;
       if (v.stateT < 0.05) audio.play("gunner_aim", { at: v, reach: 90, vol: 0.9, gap: 0.3 });
-      const from = { x: v.x, y: v.y + 1.9 * scaleOf(v), z: v.z };
+      const from = { x: v.x, y: v.y + 1.9 * sizeOf(v), z: v.z };
       const p = this.prey(v);
       if (p) fx.beam(from, { x: p.x, y: p.y + 1.1, z: p.z }, 0xff3b30, 0.022 + 0.02 * clamp01(v.stateT), Math.max(dt * 1.6, 0.02));
     }
@@ -361,7 +362,7 @@ export class Hazards {
 
   private power(v: EnemyView) {
     const diff = DIFFICULTIES[this.g.difficulty] ?? DIFFICULTIES[0];
-    return Math.round(ENEMIES[v.type].dmg * diff.dmg * (1 + this.g.stage * 0.24 + (this.g.runTime / 60) * 0.013) * (v.status & SF.elite ? 1.35 : 1) * this.g.abyss.harm);
+    return Math.round(ENEMIES[v.type].dmg * diff.dmg * (1 + this.g.stage * 0.24 + (this.g.runTime / 60) * 0.013) * harmOf(v) * this.g.abyss.harm);
   }
 
   /** Body contact while an enemy is lunging. */
@@ -397,7 +398,6 @@ export class Hazards {
   }
 }
 
-const scaleOf = (v: EnemyView) => (v.status & SF.elite ? 1.3 : 1);
 const mix = (a: V3, b: V3, t: number): V3 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
 function toSegment(p: V3, a: V3, b: V3): { d: number; p: V3 } {
   const x = b.x - a.x;
