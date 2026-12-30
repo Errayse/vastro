@@ -1144,7 +1144,7 @@ export class HostSim {
     const pz = e.z;
     this.act(e, dt);
     // Whatever moved it, its own will or a push while it was frozen.
-    if (this.world.roof && !e.dead) this.confine(e, px, pz);
+    if ((this.world.roof || this.world.edge) && !e.dead) this.confine(e, px, pz);
   }
 
   private act(e: Enemy, dt: number) {

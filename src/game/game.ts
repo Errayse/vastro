@@ -162,6 +162,9 @@ export class Game {
   private lowT = 0;
   private quests = 0;
   private env: Environment | null = null;
+  get scenery() {
+    return this.env;
+  }
   private session: Session | null = null;
   /** Grows with every session begun or left, so that a slow connection cannot pull the player out of what came after it. */
   private turn = 0;
@@ -514,7 +517,7 @@ export class Game {
     this.domes = [];
     this.wells = [];
     this.env = new Environment(w, this.view.scene, QUALITY[this.profile.settings.quality]);
-    this.view.setAir(w.biome, !w.roof);
+    this.view.setAir(w.biome, !w.roof && !w.edge);
     this.chart = null;
     this.showMap(false);
     this.found.clear();
@@ -1405,7 +1408,7 @@ export class Game {
     const beaten = def.boss && m.sp > 0;
     fx.death(m.p, def.color, beaten ? 6 : m.elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
     const mine = m.by === this.slot;
-    if (this.world.roof && m.by >= 0) this.slain++;
+    if ((this.world.roof || this.abyss.here) && m.by >= 0) this.slain++;
     this.abyss.fell(m.id, mine, m.elite, m.p, beaten);
     audio.play(beaten ? "boss_death" : m.t === "brute" || m.elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: beaten ? 300 : 60, vary: 0.12 });
     if (m.by >= 0 || beaten) {
@@ -2313,7 +2316,7 @@ export class Game {
     const a = Math.random() * Math.PI * 2;
     const d = 9 + Math.random() * 16;
     const { p } = this.body;
-    this.audio.play(calls[Math.floor(Math.random() * calls.length)], { at: { x: p.x + Math.cos(a) * d, y: p.y + 3, z: p.z + Math.sin(a) * d }, vol: 0.85, vary: 0.14, echo: this.world.roof ? 0.7 : 0.35, reach: 60 });
+    this.audio.play(calls[Math.floor(Math.random() * calls.length)], { at: { x: p.x + Math.cos(a) * d, y: p.y + 3, z: p.z + Math.sin(a) * d }, vol: 0.85, vary: 0.14, echo: this.world.roof || this.world.edge ? 0.7 : 0.35, reach: 60 });
   }
 
   private pickups(dt: number) {

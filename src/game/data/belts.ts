@@ -30,7 +30,7 @@ export const BELTS: readonly Belt[] = [
     lines: ["Сюда сносили лампы, которые больше не нужны.", "Сажа падает, как снег. Под ней что-то ходит.", "Кто-то гасит. Кто-то греет руки о то, что осталось.", "Не считайте шаги. Один из них не ваш."],
     look: {
       ...BLACK, skyTop: 0x010101, skyMid: 0x010101, skyLow: 0x020202, fog: 0x010101, grassA: 0x14130f, grassB: 0x26221c, dirt: 0x3c352d, rock: 0x232126, rockHi: 0x4a4640, vein: 0x7a3a18,
-      mote: 0x50463c, trees: ["pillar", "rock_b"], props: ["lamp", "lamp", "rock_a", "gear", "pillar", "lamp"], landmarks: ["boiler", "gear"], paving: "tiles", inlay: null, wet: 0.35,
+      mote: 0x50463c, trees: ["lamp", "lamp", "heap"], props: ["heap", "lamp", "gear", "snuffer", "lamp", "heap"], landmarks: ["snuffer", "boiler"], paving: "tiles", inlay: null, wet: 0.35,
       air: { x: 0.15, y: -0.5, size: 0.75, density: 620 }, tint: { low: 0x0a0a10, high: 0xffd2a0 }, aurora: 0xff8a3a,
     },
     foes: { sooter: 4.2, blind: 3.4, wick: 1.1, moth: 1 },
@@ -41,7 +41,7 @@ export const BELTS: readonly Belt[] = [
     lines: ["Под ногами хрустит. Это не камни.", "Лица смотрят вверх. Все в одну сторону.", "Голоса спорят и не могут договориться.", "Здесь складывали тех, кто не удался."],
     look: {
       ...BLACK, skyTop: 0x000203, skyMid: 0x000203, skyLow: 0x010405, fog: 0x000304, grassA: 0x142022, grassB: 0x2c3c3e, dirt: 0x5a6a70, rock: 0x202c34, rockHi: 0x5c6e78, vein: 0x2fc6b8, hemiSky: 0x10201f,
-      mote: 0x2f8f8a, trees: ["statue", "hand"], props: ["statue", "face", "hand", "statue", "rock_a", "face"], landmarks: ["face", "hand"], paving: "glaze", inlay: null, wet: 0.95,
+      mote: 0x2f8f8a, trees: ["hand", "cups"], props: ["cups", "face", "hand", "cups", "statue", "face"], landmarks: ["face", "cups"], paving: "glaze", inlay: null, wet: 0.95,
       air: { x: 0.1, y: -0.12, size: 0.6, density: 300 }, tint: { low: 0x03181c, high: 0xe6fff8 }, aurora: 0x58f0e0,
     },
     foes: { blind: 3.6, palm: 2.8, doll: 1.8, nanny: 1.1, sooter: 1.6 },
@@ -52,7 +52,7 @@ export const BELTS: readonly Belt[] = [
     lines: ["Звёзды здесь лежат на полу. Они не греют.", "Кто-то напевает и сбивается на одном месте.", "Половицы скрипят под кем-то, кого не видно.", "Все легли. Никто не спит."],
     look: {
       ...BLACK, skyTop: 0x020106, skyMid: 0x020106, skyLow: 0x05030c, fog: 0x020106, grassA: 0x1a1430, grassB: 0x3a2f5c, dirt: 0x3a3252, rock: 0x1c172e, rockHi: 0x4a4068, vein: 0xe0c070, hemiSky: 0x1a1430,
-      mote: 0xd8c8ff, trees: ["tree_c", "statue"], props: ["clock", "crystal", "statue", "rock_a", "clock", "crystal"], landmarks: ["clock", "boat"], paving: "tiles", inlay: 0xb08a4a, wet: 0.7,
+      mote: 0xd8c8ff, trees: ["blocks", "clock"], props: ["horse", "blocks", "clock", "horse", "blocks", "mailbox"], landmarks: ["horse", "clock"], paving: "tiles", inlay: 0xb08a4a, wet: 0.7,
       air: { x: 0.08, y: 0.16, size: 0.7, density: 760 }, tint: { low: 0x140a2c, high: 0xffe6f4 }, aurora: 0xa678ff,
     },
     foes: { palm: 2.6, nanny: 1.7, sooter: 2, blind: 2.4, mourner: 1.4, weaver: 0.7 },
@@ -63,7 +63,7 @@ export const BELTS: readonly Belt[] = [
     lines: ["Ниже этого места никто не рисовал карт.", "Здесь темно даже там, где светло.", "Тот, кто шёл следом, больше не прячется.", "Эхо отвечает раньше, чем вы скажете."],
     look: {
       ...BLACK, skyTop: 0x000000, skyMid: 0x000000, skyLow: 0x000000, fog: 0x000000, fogDensity: 0.047, grassA: 0x0c0c10, grassB: 0x1c1c22, dirt: 0x34343c, rock: 0x18181e, rockHi: 0x74747e, vein: 0xd8d8e8, hemiSky: 0x0c0c12,
-      mote: 0xaaaabc, trees: ["statue", "pillar"], props: ["arch", "lamp", "statue", "clock", "hand", "rock_b"], landmarks: ["face", "clock"], paving: "glaze", inlay: null, wet: 0.95,
+      mote: 0xaaaabc, trees: ["doorway", "chair"], props: ["chair", "doorway", "lamp", "statue", "chair", "doorway"], landmarks: ["doorway", "chair"], paving: "glaze", inlay: null, wet: 0.95,
       air: { x: 0, y: 0.5, size: 0.55, density: 520 }, tint: { low: 0x060608, high: 0xf4f4ff }, aurora: 0xffffff,
     },
     foes: { blind: 3, palm: 2.6, sooter: 2.2, nanny: 1.8, doll: 1.6, mourner: 1, brute: 0.8 },

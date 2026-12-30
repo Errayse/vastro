@@ -209,7 +209,7 @@ export function campWorld(stage: number): World {
   props.push({ model: "tram", ...body, y: tram.y + 0.3, yaw: -tramYaw, s: 1 });
 
   const world = new World(stage, stage, campLevel(stage), {
-    heights, roof: null, trail, colliders, props, islets: [], pads: [], vents: [], clearings, tideY: -99, tramYaw,
+    heights, roof: null, edge: null, trail, colliders, props, islets: [], pads: [], vents: [], clearings, tideY: -99, tramYaw,
     pois: [{ id: 0, kind: "tram", ...tram, yaw: tramYaw }],
     spawn: put(0, -19), arena: put(0, 0),
   });

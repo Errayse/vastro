@@ -11,6 +11,7 @@ export const PROP_MODELS = [
   "tram", "beacon", "chest", "altar", "well", "tree_a", "tree_b", "tree_c", "mushroom", "rock_a", "rock_b", "arch", "pillar",
   "crystal", "lamp", "gear", "statue", "jumppad",
   "boat", "shellbig", "boiler", "clock", "face", "hand", "valve", "forge", "vent", "mailbox",
+  "heap", "snuffer", "cups", "horse", "blocks", "doorway", "chair",
 ] as const;
 export const CHAR_MODELS = [
   "c_gunner", "c_runner", "c_stoker", "c_stargazer",

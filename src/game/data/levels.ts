@@ -4,7 +4,8 @@ import { PLACED, type Quest } from "./story";
 
 /** The lie of the land: it decides how the level plays, not only how it looks. */
 export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring", "cave"] as const;
-export type LandType = (typeof LANDS)[number];
+/** The abyss is not for the list of levels: the game makes its floors itself. */
+export type LandType = (typeof LANDS)[number] | "abyss";
 export const SIZES = ["small", "medium", "large", "huge"] as const;
 export const RELIEFS = ["low", "normal", "high"] as const;
 export const AMOUNTS = ["few", "normal", "many"] as const;
@@ -193,14 +194,14 @@ export function levelProblems(v: unknown): string[] {
   say(l.chapter === 0 || l.chapter === 1 || l.chapter === 2, "chapter: 0, 1 или 2, то есть первый, второй или третий остров рейса.");
   text("name", 28);
   text("lore", 160);
-  word("land", LANDS, true);
+  word("land", l.depth === undefined ? LANDS : ["abyss"], true);
   word("size", SIZES);
   word("relief", RELIEFS);
   word("paths", AMOUNTS);
   word("trees", AMOUNTS);
   word("mood", MOODS);
   word("rule", RULES, true);
-  say(l.depth === undefined || (Number.isInteger(l.depth) && (l.depth as number) >= 1 && (l.depth as number) <= MAX_DEPTH && l.land === "cave"), "depth: целое число от 1, только для land: \"cave\". Ярусы бездны игра делает сама.");
+  say(l.depth === undefined || (Number.isInteger(l.depth) && (l.depth as number) >= 1 && (l.depth as number) <= MAX_DEPTH ), "depth: целое число от 1. Ярусы бездны игра делает сама.");
   say(l.land !== "cave" || l.rule !== "gaze", "rule: gaze не работает в cave, под землёй нет неба. Выберите tide или geysers.");
   say(l.haven === undefined || (typeof l.haven === "boolean" && l.land === "cave"), "haven: true или false, и только для cave.");
   say(l.delve === undefined || (typeof l.delve === "boolean" && l.land === "cave"), "delve: true или false, и только для cave. В список уровней его ставить не нужно.");

@@ -338,6 +338,7 @@ export class AbyssView {
   /** Eyes beyond the light, and the wall of dark that walks behind. */
   private haunt(dt: number, a: AbyssState | null, p: V3, light: number) {
     const { body, view } = this.g;
+    this.g.scenery?.setBot(p, light * 0.12);
     const calm = a?.st === "rest" && a.t > 0;
     const hushed = (a?.hush ?? 0) > 0;
     const walks = a?.trial === "chase" && a.wall >= 0 && a.st === "walk";
