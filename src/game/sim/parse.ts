@@ -52,7 +52,7 @@ const FX: Checks<PlayerFx["f"]> = {
   throw: (f) => oneOf(WEAPON_IDS, f.w) && vec(f.p) && vec(f.v),
   fireball: (f) => vec(f.p) && vec(f.v),
   dash: (f) => vec(f.p),
-  hook: (f) => f.p === null || vec(f.p),
+  trick: (f) => isClass(f.c) && vec(f.p) && (f.to === null || vec(f.to)) && bool(f.on),
   swarm: (f) => vec(f.p) && list(f.ids, 32, id),
   skill: (f) => isClass(f.c) && vec(f.p) && list(f.b, 24, vec),
   slam: (f) => vec(f.p) && within(f.r, 0, 40),

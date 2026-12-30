@@ -17,7 +17,7 @@ export function power(build: Build, stage: number, byId: ReadonlyMap<string, Per
   const n = (id: string) => build[id] ?? 0;
   const scale = 1 + 0.28 * stage;
   const crit = Math.min(1, 0.2 + s.crit);
-  const sit = 1 + 0.35 * n("falling") * 0.3 + 0.28 * n("close") * 0.4 + 0.28 * n("far") * 0.25 + 0.3 * n("hook") * 0.15 + (n("perpetual") ? (byId === PERK_BY_ID ? 0.35 : 0.8) : 0);
+  const sit = 1 + 0.35 * n("falling") * 0.3 + 0.28 * n("close") * 0.4 + 0.28 * n("far") * 0.25 + 0.3 * n("trick") * 0.4 + (n("perpetual") ? (byId === PERK_BY_ID ? 0.35 : 0.8) : 0);
   const rate = HITS * s.fireRate * (1 + s.multishot) * (1 + 0.45 * 0.35 * n("breath")) * (1 + 0.06 * (s.mag - 1 + s.reload - 1));
   const seen = (p: number, sec: number) => 1 - (1 - Math.min(1, p)) ** (rate * sec);
   const burnt = seen(s.burn, 2);

@@ -64,7 +64,7 @@ export interface Poi extends V3 {
   kind: PoiKind;
   yaw: number;
   quest?: Quest;
-  /** It stands on a floating rock: only a jump or the hook gets there. */
+  /** It stands on a floating rock: a pad under it throws there. */
   high?: boolean;
 }
 /** A steam grate: it erupts on the run's clock, so every screen sees the same eruption without a message. */
@@ -500,6 +500,9 @@ export class World {
     const rest = this.places.filter((p) => p.k === "spot");
     // The best of the floating rocks carry a chest each.
     const rocks = this.islets.filter((o) => o.r > 4.2 && this.walk.far(o.x, o.z) < Infinity && o.y - this.height(o.x, o.z) < 14);
+    // Nobody can reach a rock without a pad that throws there.
+    const lifts = new Map(rocks.map((o) => [o, this.lift(o)]));
+    for (let i = rocks.length - 1; i >= 0; i--) if (!lifts.get(rocks[i])) rocks.splice(i, 1);
     let high = this.many(this.level.secrets ?? 1, 0.8) * Math.sign(this.level.secrets ?? 1);
     const lone = 60 * this.scale ** 0.4;
     for (const kind of kinds) {
@@ -507,6 +510,12 @@ export class World {
       if (kind === "chest" && high > 0 && rocks.length) {
         high--;
         const [o] = rocks.splice(Math.floor(rng() * rocks.length), 1);
+        const pad = lifts.get(o);
+        if (pad) {
+          this.pads.push(pad);
+          // Nothing grows in the way of the throw.
+          for (const k of [0, 0.25, 0.5]) this.clearings.push({ x: pad.x + (o.x - pad.x) * k, z: pad.z + (o.z - pad.z) * k, r: 2.6 });
+        }
         this.addPoi(kind, o.x, o.z, rng() * TAU, undefined, o.y);
         this.addCollider({ t: "c", x: o.x, z: o.z, r: 0.7, y0: o.y - 0.5, y1: o.y + 0.9 });
         continue;
@@ -778,6 +787,39 @@ export class World {
         clear = this.vault(px, pz) > h + 2.2 && this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
       }
       if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
+    }
+    return null;
+  }
+
+  /** A pad on the ground that throws onto a floating rock, from the first side where the way up is free. */
+  private lift(o: Islet): Pad | null {
+    for (const d of [13, 16, 19, 22, 25]) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TAU + d;
+        const x = o.x - Math.cos(a) * d;
+        const z = o.z - Math.sin(a) * d;
+        if (this.walk.far(x, z) === Infinity || !this.free(x, z, 2.5, 3) || this.normal(x, z).y < 0.93) continue;
+        const y = this.height(x, z);
+        const up = o.y - y;
+        if (up < 4 || up > 24) continue;
+        const vy = Math.sqrt(2 * RISE * (up + 5));
+        const rise = vy / RISE;
+        const top = up + 5;
+        // It comes down beside the chest, not on its lid.
+        const time = rise + Math.sqrt((2 * 5) / FALL);
+        const v = (d - 1.8) / time;
+        let clear = true;
+        for (let k = 1; k <= 30 && clear; k++) {
+          const t = (time * k) / 30;
+          const h = y + (t < rise ? vy * t - (RISE * t * t) / 2 : top - (FALL * (t - rise) ** 2) / 2);
+          const px = x + Math.cos(a) * v * t;
+          const pz = z + Math.sin(a) * v * t;
+          clear = this.vault(px, pz) > h + 2.2 && this.height(px, pz) < h + 0.3
+            && !this.resolve({ x: px, y: h + 0.3, z: pz }, 0.6, 1.8, 0)
+            && !this.islets.some((q) => Math.hypot(q.x - px, q.z - pz) < q.r + 0.7 && h + 2 > q.y - q.r * 0.6 && h < q.y - (q === o ? 0.05 : 0));
+        }
+        if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
+      }
     }
     return null;
   }

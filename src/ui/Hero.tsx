@@ -30,6 +30,10 @@ export function HeroPicker({ game, action }: { game: Game; action: React.ReactNo
           <Art id={c.id} />
           <div><b>{c.skill.name}<kbd>{label(game.profile.settings.keys, "skill")}</kbd></b><span>{c.skill.desc}. Раз в {c.skill.cd} с</span></div>
         </div>
+        <div className="knack">
+          <Art id={c.trick.art} />
+          <div><b>{c.trick.name}<kbd>{label(game.profile.settings.keys, "trick")}</kbd></b><span>{c.trick.desc}{c.trick.cd ? `. Раз в ${c.trick.cd} с` : ""}</span></div>
+        </div>
         {more && (
           <div className="hero-more">
             <div className="knack">

@@ -142,7 +142,7 @@ export class Overlay {
     return { x: (x * 0.5 + 0.5) * this.w, y: (-y * 0.5 + 0.5) * this.h, behind, dist };
   }
 
-  draw(dt: number, cam: THREE.PerspectiveCamera, o: { plates?: readonly Plate[]; crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; hookReady: boolean; hookAim: boolean; chart: Chart | null; aiming?: Aiming; at?: { x: number; y: number } }) {
+  draw(dt: number, cam: THREE.PerspectiveCamera, o: { plates?: readonly Plate[]; crosshair: boolean; markers: Marker[]; yaw: number; charge: number; spread: number; mark: boolean; chart: Chart | null; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, this.w, this.h);
@@ -369,7 +369,7 @@ export class Overlay {
     c.globalAlpha = 1;
   }
 
-  private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; hookReady: boolean; hookAim: boolean; aiming?: Aiming; at?: { x: number; y: number } }) {
+  private crosshair(dt: number, cx: number, cy: number, o: { charge: number; spread: number; mark: boolean; aiming?: Aiming; at?: { x: number; y: number } }) {
     const c = this.ctx;
     this.spread += (o.spread - this.spread) * (1 - Math.exp(-18 * dt));
     const { color: ink, size } = this.aim;
@@ -400,7 +400,7 @@ export class Overlay {
     c.arc(cx, cy, 1.5 * size, 0, 7);
     c.fill();
     c.globalAlpha = 1;
-    if (o.hookReady && o.hookAim) {
+    if (o.mark) {
       c.strokeStyle = "rgba(120,240,220,.85)";
       c.lineWidth = 2;
       for (const s of [-1, 1]) {

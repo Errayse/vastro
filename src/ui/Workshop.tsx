@@ -2,6 +2,7 @@ import { useState } from "react";
 import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { isNative, kitOf, masteryLevel, ownsSpell, ownsWeapon, PLAYER_COLORS } from "@/game/data/meta";
+import { movesOf } from "@/game/data/moves";
 import { SPELL_IDS, SPELLS, type SpellId } from "@/game/data/spells";
 import { ELEMENT_COLOR, SHELF, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
@@ -142,7 +143,7 @@ function WeaponNote({ game, id, buy }: { game: Game; id: WeaponId; buy: Buy }) {
   const m = masteryLevel(p.mastery[id] ?? 0);
   return (
     <div className="plate note" style={tone(w.color)} key={id}>
-      <div><b>{w.name}</b><span>{w.desc}</span>{m > 0 && <small>Мастерство {m}: +{m * 2}% урона</small>}</div>
+      <div><b>{w.name}</b><span>{w.desc}</span>{movesOf(w.id).map((t) => <small key={t}>{t}</small>)}{m > 0 && <small>Мастерство {m}: +{m * 2}% урона</small>}</div>
       <dl className="gauges">
         <div><dt>Урон</dt><dd><Lamps n={lamps(dps(id), 80, 330)} max={5} label="Урон" /></dd></div>
         <div><dt>Дальность</dt><dd><Lamps n={lamps(Math.min(w.range, 120), 10, 120)} max={5} label="Дальность" /></dd></div>

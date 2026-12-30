@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { Spring } from "../core/spring";
 import { clamp, clamp01, damp, lerp, smoothstep } from "../core/util";
 import type { ClassId } from "../data/classes";
+import type { Gesture } from "../data/moves";
 import type { GunGear, SkinId } from "../data/gear";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { weaponMesh } from "./actors";
@@ -37,6 +38,8 @@ export interface HandState {
   charge: number;
   visible: boolean;
   guard?: number;
+  /** The stoker's boiler door: what it can still take and how hot it is, 0 to 1. */
+  door?: { left: number; heat: number } | null;
   /** The aim button is held. */
   aim?: boolean;
   /** Where the shots go on the screen, from -1 to 1. */
@@ -222,6 +225,8 @@ export class ViewModel {
   private poseL: Key = REST;
   private drawn = 0;
   private guard = 0;
+  private doorK = 0;
+  private door: { root: THREE.Group; grate: THREE.MeshBasicMaterial } | null = null;
 
   /** `look` tells how a weapon left the bench, `who` whose arms these are. */
   private warm = 3;
@@ -402,14 +407,14 @@ export class ViewModel {
     this.light.color.set(color);
   }
 
-  /** Blow `step` of a series (0, 1, 2), or the strong one after a held button. */
-  swing(step: number, heavy: boolean, dur: number) {
+  /** Blow `step` of a series (0, 1, 2), the strong one after a held button, or one outside the series. */
+  swing(step: number, heavy: boolean | Exclude<Gesture, "chain">, dur: number) {
     const f = FENCES[this.cur];
     if (!f) return;
     const i = ((step % 3) + 3) % 3;
-    const b = heavy ? f.heavy : f.chain[i];
+    const b = typeof heavy === "string" ? f[heavy] : heavy ? f.heavy : f.chain[i];
     const who = heavy ? "both" : (f.pair?.[i] ?? "r");
-    const big = heavy || i === 2;
+    const big = !!heavy || i === 2;
     this.blow = { r: who !== "l" ? b : null, l: f.pair && who !== "r" ? (b.map(mirrored) as unknown as Blow) : null, fromR: this.poseR, fromL: this.poseL, t: 0, dur: Math.max(0.12, dur), big };
     this.trail.start(WEAPONS[this.cur].color, big ? 1.25 : 0.85);
     this.drawn = 0;
@@ -508,6 +513,7 @@ export class ViewModel {
         h.twin.position.z += back * 0.42;
         h.twin.quaternion.premultiply(Q);
       }
+      this.shut(dt, o, h);
       h.hold.updateMatrix();
       this.pose(dt, h, o, blade);
       this.muzzleLocal(this.flash.position);
@@ -562,6 +568,26 @@ export class ViewModel {
     if (b && b.t > HOLD_BLOW + 1.5) this.blow = null;
     place(h.hold, this.poseR);
     if (h.twin) place(h.twin, this.poseL);
+  }
+  /** The boiler door rises before the hero on his left arm, the weapon makes way for it. */
+  private shut(dt: number, o: HandState, h: Held) {
+    this.doorK = damp(this.doorK, o.door ? 1 : 0, o.door ? 26 : 14, dt);
+    if (!this.door && !o.door) return;
+    this.door ??= boilerDoor(this.root);
+    const { root, grate } = this.door;
+    root.visible = this.doorK > 0.02;
+    if (!root.visible) return;
+    const k = this.doorK;
+    const push = this.back.x;
+    root.position.set(-0.12 + this.swayX * 0.6, -0.72 + 0.54 * k + this.swayY * 0.6 + this.sink.x * 0.3, -0.62 + push * 0.5);
+    root.rotation.set(-0.06 + push * 0.4, 0.16, 0.05 + this.roll.x * 0.12);
+    const heat = o.door?.heat ?? 0;
+    const flicker = 0.85 + 0.15 * Math.sin(this.breath * 23);
+    // A door about to give way glows red instead of gold.
+    grate.color.setRGB(0.5 + 2.6 * heat * flicker, 0.16 + 1.2 * heat * flicker * (0.35 + 0.65 * (o.door?.left ?? 1)), 0.05 + 0.35 * heat);
+    h.hold.position.x += 0.1 * k;
+    h.hold.position.y -= 0.09 * k;
+    h.hold.position.z += 0.05 * k;
   }
   private steps: { from: number; to: number } | null = null;
 
@@ -662,6 +688,13 @@ export class ViewModel {
       }
       this.shell.visible = r > 0.45 && r < 0.82;
     }
+    if (this.door && this.doorK > 0.05) {
+      P.lerp(P2.copy(this.door.root.position).add(SL.set(-0.06, -0.03, 0.1)), this.doorK);
+      SL.set(-0.23, -0.36, 0.1);
+      Q.slerp(Q2.setFromEuler(E.set(0.9, -0.2, 0.5)), this.doorK);
+      grip = GRIPS.fist;
+      flat = false;
+    }
     if (this.throwT < 1) {
       const t = this.throwT;
       const k = Math.sin(Math.min(1, t * 1.25) * Math.PI) * 0.999;
@@ -701,12 +734,41 @@ export class ViewModel {
     this.scene.clear();
     this.clearGuns();
     this.arms?.dispose();
+    this.door?.root.traverse((m) => {
+      if (!(m instanceof THREE.Mesh)) return;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    });
     this.trail.dispose();
     for (const m of [this.flash, this.palm, this.shell, this.coil]) {
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();
     }
   }
+}
+
+/** The door of a boiler: a round iron plate in a brass rim, rivets, a hinge and a grate with the fire behind it. */
+function boilerDoor(parent: THREE.Group) {
+  const root = new THREE.Group();
+  const iron = new THREE.MeshStandardMaterial({ color: 0x4b4f5c, metalness: 0.85, roughness: 0.42 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc8954a, metalness: 0.95, roughness: 0.28 });
+  const grate = new THREE.MeshBasicMaterial({ color: 0x55200a });
+  const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
+    const mesh = new THREE.Mesh(g, m);
+    mesh.position.set(x, y, z);
+    root.add(mesh);
+  };
+  const flat = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2);
+  add(flat(new THREE.CylinderGeometry(0.225, 0.225, 0.02, 48)), iron);
+  add(new THREE.TorusGeometry(0.225, 0.016, 12, 56), brass);
+  add(new THREE.TorusGeometry(0.115, 0.009, 10, 40), brass, 0, 0.02, 0.012);
+  add(new THREE.CircleGeometry(0.11, 32), grate, 0, 0.02, 0.0115);
+  for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(0.009, 2 * Math.sqrt(0.11 ** 2 - (i * 0.036) ** 2), 0.012), iron, i * 0.036, 0.02, 0.015);
+  const rivets = Array.from({ length: 14 }, (_, i) => new THREE.SphereGeometry(0.009, 10, 8).translate(Math.cos((i / 14) * Math.PI * 2) * 0.185, Math.sin((i / 14) * Math.PI * 2) * 0.185, 0.012));
+  add(mergeGeometries(rivets), brass);
+  add(new THREE.CapsuleGeometry(0.012, 0.12, 6, 12), brass, 0.232, 0, 0);
+  parent.add(root);
+  return { root, grate };
 }
 
 /** How long the blade stays where the blow left it, waiting for the next one: a share of the blow. */

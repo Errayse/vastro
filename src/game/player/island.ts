@@ -324,7 +324,7 @@ export class IslandView {
           fx.burst(p, { n: 6, color: 0xffffff, color2: 0xffb488, speed: 1.6, up: 26, size: 1, grow: 2.6, life: 0.65, drag: 1.4, spread: 1.2, add: 0.12, shape: SHAPE.puff });
           fx.burst(p, { n: 3, color: 0xffffff, color2: 0xffc890, speed: 3, up: 22, size: 0.12, life: 0.9, gravity: 18 });
         }
-        if (d < VENT_R && this.tossed <= 0 && body.p.y - v.y < 3 && body.p.y - v.y > -1 && !body.hook) {
+        if (d < VENT_R && this.tossed <= 0 && body.p.y - v.y < 3 && body.p.y - v.y > -1) {
           this.tossed = 0.9;
           body.p.y += 0.25;
           body.v.y = 23.5;

@@ -139,7 +139,7 @@ describe("client messages", () => {
     const p = { x: 1, y: 2, z: 3 };
     const fx = (f: unknown) => parseClientMsg(JSON.stringify({ k: "fx", fx: f }));
     for (const bad of [{}, [], { f: "nope" }, { f: "toString" }, { f: "dash" }, { f: "shot", w: "nope", a: p, b: [] }, { f: "shot", w: "rail", a: p, b: Array(9).fill(p) }, { f: "nade", p, v: null }]) expect(fx(bad)).toBeNull();
-    for (const good of [{ f: "dash", p }, { f: "hook", p: null }, { f: "hook", p }, { f: "shot", w: "rail", a: p, b: [p] }, { f: "swarm", p, ids: [] }]) expect(fx(good)).not.toBeNull();
+    for (const good of [{ f: "dash", p }, { f: "trick", c: "stoker", p, to: null, on: true }, { f: "trick", c: "runner", p, to: p, on: true }, { f: "shot", w: "rail", a: p, b: [p] }, { f: "swarm", p, ids: [] }]) expect(fx(good)).not.toBeNull();
   });
   it("rejects forged run results and unknown host messages", () => {
     const result = { win: true, time: 500, stage: 2, kills: [10, 20], beacons: 9, bosses: 3, quests: 4, difficulty: 0, depth: 0 };

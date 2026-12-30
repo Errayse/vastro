@@ -1,11 +1,13 @@
 import { writeFileSync } from "node:fs";
 import { makeRng } from "../../src/game/core/util";
+import { CLASSES } from "../../src/game/data/classes";
 import { ENEMIES } from "../../src/game/data/enemies";
 import { ELEMENT_NAMES, lengthOf, PATH_IDS, PATHS } from "../../src/game/data/perks";
 import { AFFIX, AFFIXES, COMMON_PAY, maskOf, payOf, RANKS, UNIQUES, type Rank } from "../../src/game/data/ranks";
 import { STAGE_HP } from "../../src/game/sim/host";
 import { draft, power } from "./power";
 import { play } from "./run";
+import { POINTS, trees, worth } from "./tree";
 
 /** Cards an ordinary player holds at the end of each island: levels, half of the chests, a nest, a boss and some errands. */
 const CARDS = [15, 25, 40];
@@ -46,6 +48,14 @@ export function main(): number {
   }
   for (const a of all) if (Math.max(...a) > 2 * median(a) || Math.min(...a) < median(a) / 2) bad = 1;
 
+  out.push("", "## Сила дерева", "", "Готовые пути на каждом герое без осколков: во сколько раз больше урон и живучесть, чем у того же героя с пустым деревом. Сила учитывает оба числа, но живучесть весит меньше.", "", head("Герой", "Путь", ...POINTS.map((n) => `${n} очков: урон, живучесть`), "Сила"));
+  const list = trees();
+  for (const r of list) out.push(row(CLASSES[r.cls].name, r.plan.name, ...r.at.map((a) => `×${n1(a.dps / r.bare.dps)}, ×${n1(a.ehp / r.bare.ehp)}`), r.at.map((a) => `×${n1(worth(a, r.bare))}`).join(", ")));
+  for (const i of POINTS.keys()) {
+    const a = list.map((r) => worth(r.at[i], r.bare));
+    if (Math.max(...a) > 2 * median(a) || Math.min(...a) < median(a) / 2) bad = 1;
+  }
+
   out.push("", "## Редкость врагов", "", head("Редкость", "Здоровье", "Урон", "Опыт", "Искры", "Детали"));
   RANKS.forEach((r, i) => out.push(row(r.name || "Обычный", `×${n1(r.hp)}`, `×${String(r.dmg).replace(".", ",")}`, `×${n1(r.xp)}`, `×${n1(r.pay * COMMON_PAY)}`, r.parts)));
   out.push("", head("Свойство", "Что делает", "К искрам"), ...AFFIXES.map((a) => row(AFFIX[a].name, AFFIX[a].desc, `+${Math.round(AFFIX[a].pay * 100)}%`)));
@@ -54,6 +64,6 @@ export function main(): number {
   out.push("", "## Именные", "", head("Имя", "Кто это", "Свойства"), ...Object.entries(UNIQUES).map(([t, u]) => row(u.name, ENEMIES[t as keyof typeof UNIQUES].name, u.affixes.map((a) => AFFIX[a].name).join(", "))), "");
   writeFileSync("docs/balance.md", out.join("\n"));
   console.log(out.join("\n"));
-  if (bad) console.error("Один из путей вдвое сильнее или слабее середины");
+  if (bad) console.error("Один из путей больше чем вдвое сильнее или слабее середины");
   return bad;
 }
