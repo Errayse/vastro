@@ -92,6 +92,9 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   }
 }
 
+/** The longest wait for shaders, ms. */
+const PATIENCE = 120_000;
+
 /** Renderer, camera pair (world + first-person gun) and the post stack. */
 export class View {
   readonly renderer: THREE.WebGLRenderer;
@@ -108,6 +111,8 @@ export class View {
   private readonly rays = new THREE.Color(0, 0, 0);
   /** Set when much of the scene is new: the next frame gets everything ready before it is drawn. */
   cold = true;
+  /** When the shaders that are being built were ordered; 0 when there are none. */
+  private since = 0;
   private ease = 1;
   private readonly spent: (() => void)[] = [];
 
@@ -117,11 +122,15 @@ export class View {
     // Asking about errors makes the page wait for every shader in turn instead of all of them at once.
     this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    drawSurfaces(this.renderer);
     surfaces.detail = q.detail;
     this.quality = q;
     this.composer = this.build();
     this.resize();
+  }
+
+  /** Draws what every place is made of. Comes before the first place. */
+  prepare() {
+    return drawSurfaces(this.renderer);
   }
 
   setQuality(q: Quality) {
@@ -180,10 +189,21 @@ export class View {
     this.resize();
   }
 
-  /** Builds the shaders and sends the textures of both scenes, seen or not, so that none of it happens in a fight. */
-  private warm() {
+  /** Something is still being made ready; until then the last picture stays. */
+  get busy() {
+    return this.cold || this.since > 0;
+  }
+  /** How much of it is ready, 0 to 1. */
+  ready = 0;
+
+  /**
+   * Orders the shaders and sends the textures of both scenes, seen or not, so that none of it happens in a fight.
+   * Direct3D may need a minute for the first set. It works aside as long as nobody asks for the result, so nothing is drawn before `built`.
+   */
+  private order() {
     const { renderer } = this;
     this.cold = false;
+    this.since ||= performance.now();
     const was = renderer.getRenderTarget();
     // A shader also depends on where it draws to.
     renderer.setRenderTarget(this.composer.inputBuffer);
@@ -198,8 +218,14 @@ export class View {
       });
     }
     renderer.setRenderTarget(was);
-    rehearse(() => this.composer.render(0));
-    for (const free of this.spent.splice(0)) free();
+  }
+  private built() {
+    const programs = (this.renderer.info.programs ?? []) as unknown as { isReady(): boolean }[];
+    let done = 0;
+    for (const p of programs) if (p.isReady()) done++;
+    this.ready = done / Math.max(1, programs.length);
+    // Late is better than never: past the limit the picture waits for the rest the old way.
+    return done === programs.length || performance.now() - this.since > PATIENCE;
   }
   /** Frees something once the next place is ready. */
   readonly afterWarm = (free: () => void) => {
@@ -262,7 +288,13 @@ export class View {
     // The hands are lit by the same sky.
     this.gunScene.environment = this.scene.environment;
     this.gunScene.environmentIntensity = 1.5 * this.scene.environmentIntensity;
-    if (this.cold) this.warm();
+    if (this.cold) this.order();
+    if (this.since) {
+      if (!this.built()) return;
+      this.since = 0;
+      rehearse(() => this.composer.render(0));
+      for (const free of this.spent.splice(0)) free();
+    }
     this.composer.render(dt);
   }
 

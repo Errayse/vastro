@@ -132,6 +132,8 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 @keyframes line-star { from { scale: 0.88; rotate: -4deg; } to { scale: 1.06; rotate: 4deg; } }
 .line-gem { position: absolute; top: 50%; left: 0; width: 2.9rem; translate: 0 -50%; } .line-gem:last-child { left: auto; right: 0; }
 .boot > p { position: relative; } .boot p { color: var(--paper); text-shadow: 0 0 0.5rem #000; }
+/* Short waits pass without it. */
+.veil { z-index: 20; background: var(--night); align-content: center; animation: boot-late 0.3s 0.25s both; }
 /* Plain CSS, so the hint appears even when the scripts never start. */
 .boot .boot-late { max-width: 32em; animation: boot-late 0.4s 12s both; }
 @keyframes boot-late { from { opacity: 0; } }
