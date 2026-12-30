@@ -373,7 +373,9 @@ export class Abyss {
     this.darkIn = -1;
     this.ways = rollWays(sim.rng);
     this.votes.clear();
-    for (const e of [...sim.enemies.values()]) sim.kill(e, -1, false);
+    // Whoever has not caught the crew stays behind, and leaves no prize.
+    this.hunter = -1;
+    for (const e of [...sim.enemies.values()]) sim.kill(e, -1, false, true);
     sim.raise();
     sim.emit({ k: "floor", depth: this.depth, way: this.way });
   }
@@ -396,13 +398,13 @@ export class Abyss {
 
   /** What the fallen leave: coal now and then, always from the strong. */
   onKill(e: Enemy, by: number, c: V3) {
-    if (by < 0) return;
+    // The robot's spark may be the last blow as well as any.
     if (e.id === this.hunter) {
       this.brass += 6;
       for (let i = 0; i < 4; i++) this.drop(c);
       this.sim.emit({ k: "cue", c: "prize", p: c });
     }
-    if (e.def.boss) return;
+    if (by < 0 || e.def.boss) return;
     if (e.type === "heart") {
       // Where it stood, it is light for a while.
       this.lights.push({ x: c.x, y: this.sim.world.height(c.x, c.z) + 0.6, z: c.z, t: 28 });

@@ -236,6 +236,19 @@ describe("trials", () => {
     run(8, true, () => { a.fuel = 95; return a.light > 6; });
     expect(a.light).toBeGreaterThan(full * 0.7);
   });
+  it("a hunter left behind pays nobody", () => {
+    const { sim, heard, abyss, run } = floor("hunt");
+    const a = abyss();
+    run(40, false, () => { a.fuel = 95; for (const e of [...sim.enemies.values()]) if (e.type !== "stalker") sim.kill(e, 0, false); return [...sim.enemies.values()].some((e) => e.type === "stalker"); });
+    a.s = a.length;
+    a.st = "drill";
+    a.t = 0.01;
+    heard.length = 0;
+    run(1, false, () => a.st === "rest");
+    const left = heard.flatMap((m) => (m.k === "die" && m.t === "stalker" ? [m.sp] : []));
+    expect(left).toEqual([0]);
+    expect(heard.some((m) => m.k === "cue" && m.c === "prize")).toBe(false);
+  });
   it("somebody walks behind, and leaves a prize when he is put out", () => {
     const { sim, heard, abyss, run } = floor("hunt");
     const beast = () => [...sim.enemies.values()].find((e) => e.type === "stalker");

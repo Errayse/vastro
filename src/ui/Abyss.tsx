@@ -81,8 +81,8 @@ export function FontSheet({ game, s }: { game: Game; s: UiState }) {
           <li key={b.id} className="plate" style={tone(TIER.corrupt.color)}>
             <Art id={b.art ?? b.id} />
             <div><b>{b.name}</b><span>{b.desc}</span><em>{b.price}</em></div>
-            <button className="secondary" disabled={fresh > 0 || f.washed} onClick={() => game.wash(b.id)}>{why || (f.washed ? "Купель пуста" : "Смыть")}</button>
-            <button className="primary" disabled={fresh > 0 || f.spent || f.sparks < f.price} title={boonOf(holyOf(b.id))?.desc} onClick={() => game.sanctify(b.id)}>{f.spent ? "Купель устала" : <>Освятить <Spark />{f.price}</>}</button>
+            <button className="secondary" disabled={fresh > 0 || f.spent} onClick={() => game.wash(b.id)}>{why || (f.spent ? "Купель пуста" : "Смыть")}</button>
+            <button className="primary" disabled={fresh > 0 || f.spent || f.sparks < f.price} title={boonOf(holyOf(b.id))?.desc} onClick={() => game.sanctify(b.id)}>{f.spent ? "Купель пуста" : <>Освятить <Spark />{f.price}</>}</button>
           </li>
           );
         })}

@@ -639,14 +639,15 @@ export class HostSim {
     e.kz += (dz / l) * k * m;
   }
 
-  kill(e: Enemy, by: number, crit: boolean) {
+  /** `gone` is for those who are only taken away with the floor: nobody is paid for them. */
+  kill(e: Enemy, by: number, crit: boolean, gone = false) {
     if (e.dead) return;
     e.dead = true;
     this.enemies.delete(e.id);
     const c = this.center(e);
     const p = this.players.get(by);
     if (p) p.kills++;
-    const sp = Math.round(e.def.sparks * (e.elite ? 4 : 1) * (0.8 + this.rng() * 0.6));
+    const sp = gone ? 0 : Math.round(e.def.sparks * (e.elite ? 4 : 1) * (0.8 + this.rng() * 0.6));
     this.emit({ k: "die", id: e.id, by, t: e.type, p: c, elite: e.elite, crit, sp });
     if (by >= 0) this.addXp(e.def.xp * (e.elite ? 3.5 : 1) * (p?.xpMul ?? 1));
     if (this.active >= 0) this.charge(0.006 + e.def.cost * 0.002);

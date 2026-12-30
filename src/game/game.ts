@@ -197,8 +197,8 @@ export class Game {
   private runParts = 0;
   /** Embers and light the abyss has given in this run, and whether the font here has already sanctified something. */
   private delved = { embers: 0, light: 0, points: 0 };
-  private blessedHere = false;
-  private washedHere = false;
+  /** One font takes one gift, washed or made clean. */
+  private fontDry = false;
   /** Foes fallen under the ground in this run, and what the count was when each foul gift was taken. */
   private slain = 0;
   private readonly fouled = new Map<string, number>();
@@ -884,7 +884,7 @@ export class Game {
     this.downed = this.dead = false;
     if (!passage) this.phoenix = true;
     this.shop = null;
-    this.blessedHere = this.washedHere = false;
+    this.fontDry = false;
     if (!passage || fell) this.hp = Math.max(this.hp, this.stats.maxHp * (m.camp ? 1 : passage ? 0.3 : 0.7));
     this.hands = m.camp && this.combat ? [{ ...this.combat.slots[0] }, { ...this.combat.slots[1] }] : null;
     this.stepOff(m.at);
@@ -1401,12 +1401,14 @@ export class Game {
     const { fx, audio, build, stats } = this;
     const def = ENEMIES[m.t];
     this.enemies.remove(m.id);
-    fx.death(m.p, def.color, def.boss ? 6 : m.elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
+    // A boss that pays nothing was not beaten: the crew has only left it behind.
+    const beaten = def.boss && m.sp > 0;
+    fx.death(m.p, def.color, beaten ? 6 : m.elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
     const mine = m.by === this.slot;
     if (this.world.roof && m.by >= 0) this.slain++;
-    this.abyss.fell(m.id, mine, m.elite, m.p, def.boss);
-    audio.play(def.boss ? "boss_death" : m.t === "brute" || m.elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: def.boss ? 300 : 60, vary: 0.12 });
-    if (m.by >= 0 || def.boss) {
+    this.abyss.fell(m.id, mine, m.elite, m.p, beaten);
+    audio.play(beaten ? "boss_death" : m.t === "brute" || m.elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: beaten ? 300 : 60, vary: 0.12 });
+    if (m.by >= 0 || beaten) {
       this.sparks += m.sp;
       // Sparks stream to the player: a reward you can see.
       const b = this.body.p;
@@ -1416,7 +1418,7 @@ export class Game {
       audio.play("pickup_spark", { vol: 0.35, vary: 0.2, gap: 0.05 });
     }
     if (m.elite && !def.boss) this.gainParts(PARTS.elite);
-    if (def.boss) {
+    if (beaten) {
       this.gainParts(PARTS.boss);
       this.slowmo = 1.4;
       this.flashFx = 1;
@@ -2744,26 +2746,25 @@ export class Game {
     return Math.max(0, FRESH - (this.slain - (this.fouled.get(id) ?? 0)));
   }
   private showFont() {
-    this.store.set({ font: { list: foulIn(this.build), fresh: Object.fromEntries(foulIn(this.build).map((b) => [b.id, this.freshness(b.id)])), price: holyPrice(this.build, this.stage), sparks: this.sparks, spent: this.blessedHere, washed: this.washedHere }, build: this.buildList() });
+    this.store.set({ font: { list: foulIn(this.build), fresh: Object.fromEntries(foulIn(this.build).map((b) => [b.id, this.freshness(b.id)])), price: holyPrice(this.build, this.stage), sparks: this.sparks, spent: this.fontDry }, build: this.buildList() });
   }
   /** Washes a corrupted gift off with everything it gave. */
   wash(id: string) {
     if (this.store.state.modal !== "font" || this.freshness(id) || !foulIn(this.build).some((b) => b.id === id)) return;
-    // One font takes one gift.
-    if (this.washedHere) return;
-    this.washedHere = true;
+    if (this.fontDry) return;
+    this.fontDry = true;
     delete this.build[id];
     this.changed("heal");
   }
   /** Keeps the strength of a corrupted gift and takes the price off it. */
   sanctify(id: string) {
     const price = holyPrice(this.build, this.stage);
-    if (this.store.state.modal !== "font" || this.blessedHere || this.freshness(id) || this.sparks < price || !foulIn(this.build).some((b) => b.id === id)) {
+    if (this.store.state.modal !== "font" || this.fontDry || this.freshness(id) || this.sparks < price || !foulIn(this.build).some((b) => b.id === id)) {
       this.audio.play("denied");
       return;
     }
     this.sparks -= price;
-    this.blessedHere = true;
+    this.fontDry = true;
     delete this.build[id];
     this.build[holyOf(id)] = 1;
     this.flashFx = 0.8;
