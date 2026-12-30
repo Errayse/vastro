@@ -1155,6 +1155,8 @@ export class Game {
         this.onLock(m.lock);
         for (const id of m.used) if (!this.hud.used.includes(id)) this.env?.setPoiUsed(id);
         this.hud = m;
+        // Whoever joined late has not seen the chests being opened; the price must be the same for the whole crew.
+        this.opened.chest = Math.max(this.opened.chest, m.used.filter((id) => this.world.pois[id]?.kind === "chest").length);
         this.island.hud(m);
         this.abyss.hud(m);
         this.env?.setGate(m.phase === "gate");
@@ -2775,8 +2777,8 @@ export class Game {
     }
     const perk = p?.list?.[i];
     if (!perk) return;
-    this.gain(perk);
     this.picks.shift();
+    this.gain(perk);
     this.audio.play(p.boons === "corrupt" ? "altar" : p.style ? "style_pick" : perk.rarity === "legendary" || perk.rarity === "epic" ? "card_legendary" : "card_pick");
     this.pickOpen = 0;
     this.showPick();
@@ -2883,7 +2885,7 @@ export class Game {
   /** A step on a way closes the others: what was dealt before and no longer fits is dealt anew. */
   private settleOffers() {
     const { cls } = this.profile;
-    for (const p of this.picks) if (p !== this.picks[0] && !p.style && !p.boons && !p.arms && p.list?.some((c) => !fits(this.build, c, cls))) p.list = null;
+    for (const p of this.picks) if (!p.style && !p.boons && !p.arms && p.list?.some((c) => !fits(this.build, c, cls))) p.list = null;
     if (!this.shop) return;
     const spare = rollPerks(this.rng, this.build, this.stats.luck + 0.6, 8, "common", cls).filter((c) => !this.shop?.some((s) => s.perk === c));
     this.shop = this.shop.map((s) => {
