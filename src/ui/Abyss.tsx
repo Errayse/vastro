@@ -11,18 +11,26 @@ import { BuildRow } from "./Modals";
 /** Everything that keeps the crew alive down there: the fire, the coal, the flares and the dark in the bones. */
 export function AbyssHud({ a, keys }: { a: AbyssUi; keys: Layout }) {
   return (
-    <div className={`lampion ${a.fuel < 0.25 ? "low" : ""}`}>
-      <div className="lampion-head"><b>Ярус {a.depth}</b><span>{a.way}</span></div>
-      <div className="fire" role="img" aria-label={`Огонь ${BOT_NAME}: ${a.left}`}><i style={{ transform: `scaleX(${a.fuel})` }} /><span>{a.left}</span></div>
-      <ul>
-        <li title="Уголь"><Art id="ember" />{a.coal}</li>
-        <li title="Факелы"><Art id="wick" />{a.flares}<kbd>{label(keys, "flare")}</kbd></li>
-        <li title="Латунь для Крохи"><Part />{a.brass}</li>
-      </ul>
-      {a.dark > 0.05 && <p className="dark-warn" role="status">{a.lit ? "Тьма отпускает" : "Тьма жжёт. Вернись в свет"}</p>}
-    </div>
+      <div className={`lampion ${a.fuel < 0.25 ? "low" : ""}`}>
+        <div className="lampion-head"><b>{a.belt}</b><span>Ярус {a.depth}. {a.trial}</span></div>
+        <div className="fire" role="img" aria-label={`Огонь ${BOT_NAME}: ${a.left}`}><i style={{ transform: `scaleX(${a.fuel})` }} /><span>{a.left}</span></div>
+        <ul>
+          <li title="Уголь"><Art id="ember" />{a.coal}</li>
+          <li title="Факелы"><Art id="wick" />{a.flares}<kbd>{label(keys, "flare")}</kbd></li>
+          <li title="Латунь для Крохи"><Part />{a.brass}</li>
+        </ul>
+        {a.gap !== null && <p className={`chase ${a.gap < 14 ? "near" : ""}`} role="status">Тьма позади: {a.gap} м</p>}
+        {a.hushed && <p className="dark-warn" role="status">{BOT_NAME} притих</p>}
+        {a.dark > 0.05 && <p className="dark-warn" role="status">{a.lit ? "Тьма отпускает" : "Тьма жжёт. Вернись в свет"}</p>}
+        {a.edge && <p className="on-edge" role="status">На грани: урон выше</p>}
+      </div>
   );
 }
+
+/** A lullaby: whoever moves while it lasts is heard. */
+export const Lull = ({ on }: { on: 1 | 2 }) => (
+  <div className={`lull lull-${on}`} role="alert"><b>{on === 1 ? "Сейчас запоёт" : "Замри"}</b><span>{on === 1 ? "Когда услышишь, не двигайся" : "Она слышит шаги"}</span></div>
+);
 
 /** The workbench of the robot: fire and brass of the whole crew. */
 export function BotSheet({ game }: { game: Game }) {
@@ -64,16 +72,20 @@ export function FontSheet({ game, s }: { game: Game; s: UiState }) {
   if (!f) return null;
   return (
     <div className="modal modal-shop">
-      <header><Art id="well" className="face" /><div><h2>Купель</h2><p>{f.list.length ? "Смыть скверну можно даром, вместе с её силой. Освятить: сила остаётся, расплата уходит. Одна купель освящает один дар." : "Вода тихая и чистая. Скверны на тебе нет."}</p></div><span className="purse"><Spark />{f.sparks}</span></header>
+      <header><Art id="well" className="face" /><div><h2>Купель</h2><p>{f.list.length ? "Смыть скверну можно даром, вместе с её силой. Освятить: сила остаётся, расплата уходит. Воды хватит на один дар. Свежая скверна воды не боится, сперва её надо выносить." : "Вода тихая и чистая. Скверны на тебе нет."}</p></div><span className="purse"><Spark />{f.sparks}</span></header>
       <ul className="foul">
-        {f.list.map((b) => (
+        {f.list.map((b) => {
+          const fresh = f.fresh[b.id] ?? 0;
+          const why = fresh ? `Ещё ${fresh} врагов` : "";
+          return (
           <li key={b.id} className="plate" style={tone(TIER.corrupt.color)}>
             <Art id={b.art ?? b.id} />
             <div><b>{b.name}</b><span>{b.desc}</span><em>{b.price}</em></div>
-            <button className="secondary" onClick={() => game.wash(b.id)}>Смыть</button>
-            <button className="primary" disabled={f.spent || f.sparks < f.price} title={boonOf(holyOf(b.id))?.desc} onClick={() => game.sanctify(b.id)}>{f.spent ? "Купель устала" : <>Освятить <Spark />{f.price}</>}</button>
+            <button className="secondary" disabled={fresh > 0 || f.spent} onClick={() => game.wash(b.id)}>{why || (f.spent ? "Купель пуста" : "Смыть")}</button>
+            <button className="primary" disabled={fresh > 0 || f.spent || f.sparks < f.price} title={boonOf(holyOf(b.id))?.desc} onClick={() => game.sanctify(b.id)}>{f.spent ? "Купель пуста" : <>Освятить <Spark />{f.price}</>}</button>
           </li>
-        ))}
+          );
+        })}
       </ul>
       <BuildRow s={s} />
       <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "use")}</kbd> Отойти</button></div>

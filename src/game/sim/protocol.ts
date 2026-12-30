@@ -1,7 +1,9 @@
 import { clamp, type V3 } from "../core/util";
 import type { BotPart, Way } from "../data/abyss";
+import type { Trial } from "../data/belts";
 import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
+import type { Rank } from "../data/ranks";
 import type { ReactionId, SpellId } from "../data/spells";
 import type { Level } from "../data/levels";
 import type { Quest } from "../data/story";
@@ -41,6 +43,9 @@ export interface EnemySnap {
   hp: number;
   state: EnemyState;
   status: number;
+  rank: Rank;
+  /** Bits in the order of `AFFIXES`. */
+  affixes: number;
 }
 export interface PlayerSnap extends PlayerState {
   slot: number;
@@ -91,13 +96,21 @@ export interface HudState {
 export interface AbyssState {
   depth: number;
   way: Way;
-  /** The robot walks, is ambushed, drills, waits for its master to fall, or rests. */
-  st: "walk" | "trap" | "drill" | "lair" | "rest";
+  /** What the floor asks of the crew; empty where its master lives. */
+  trial: Trial | "";
+  /** The robot walks, is ambushed, waits for a heart to be broken, melts the floor, waits for its master to fall, or rests. */
+  st: "walk" | "trap" | "hold" | "drill" | "lair" | "rest";
   t: number;
   /** Metres the robot has walked along its rail. */
   s: number;
   fuel: number;
   light: number;
+  /** Metres of the way already swallowed by the dark that follows, or -1. */
+  wall: number;
+  /** Seconds the light will stay out: the robot has been silenced. */
+  hush: number;
+  /** Hearts of the dark that still beat. */
+  left: number;
   /** Levels in the order of `BOT_IDS`. */
   bot: number[];
   brass: number;
@@ -137,7 +150,9 @@ export type ProjKind = "orb" | "spit" | "queen" | "eclipse" | "spark" | "rock" |
 export type ZoneKind = "fire" | "shock" | "void";
 /** Short events that only need a sound and a puff on every screen. */
 export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow" | "bell" | "wrong" | "lantern" | "track"
-  | "ambush" | "clear" | "drill" | "hush" | "coal" | "feed" | "tune" | "flare" | "zap";
+  | DeepCue;
+/** What happens in the abyss. */
+export type DeepCue = "ambush" | "clear" | "drill" | "hush" | "coal" | "feed" | "tune" | "flare" | "zap" | "sniff" | "slap" | "slip" | "lunge" | "snuff" | "sigh" | "heart" | "hold" | "rise" | "finish" | "wall" | "hunter" | "prize";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
@@ -147,7 +162,7 @@ export type HostMsg =
   /** The whole island in parts, for a player who built a different one. */
   | { k: "chart"; i: number; n: number; sum: number; part: string }
   | HudState
-  | { k: "die"; id: number; by: number; t: EnemyId; p: V3; elite: boolean; crit: boolean; sp: number }
+  | { k: "die"; id: number; by: number; t: EnemyId; p: V3; rank: Rank; affixes: number; crit: boolean; sp: number }
   | { k: "proj"; kind: ProjKind; list: [number, number, number, number, number, number][]; dmg: number; home: number }
   | { k: "tele"; p: V3; r: number; delay: number; dmg: number; color: number; big: boolean }
   | { k: "ring"; p: V3; speed: number; max: number; dmg: number; color: number }
@@ -159,6 +174,8 @@ export type HostMsg =
   | { k: "cue"; c: Cue; p: V3 }
   | { k: "quest"; q: Quest; state: "start" | "done" | "fail"; id: number }
   | { k: "beams"; id: number; n: number; a0: number; w: number; wind: number; dur: number; len: number; dmg: number }
+  /** A lullaby: after `warn` seconds whoever moves is struck, for `dur` seconds. */
+  | { k: "lull"; warn: number; dur: number; dmg: number }
   | { k: "pull"; id: number; dur: number; force: number }
   | { k: "boom"; p: V3; r: number; el: Element; by: number }
   | { k: "cast"; s: SpellId; p: V3; d: V3; by: number; r: number; dur: number }
@@ -183,7 +200,8 @@ export type PlayerFx =
   | { f: "nade"; p: V3; v: V3 }
   | { f: "throw"; w: WeaponId; p: V3; v: V3 }
   | { f: "dash"; p: V3 }
-  | { f: "hook"; p: V3 | null }
+  /** The right button: a jump from `p` to `to`, a door raised or lowered, a star hung or gone. */
+  | { f: "trick"; c: ClassId; p: V3; to: V3 | null; on: boolean }
   | { f: "swarm"; p: V3; ids: number[] }
   | { f: "fireball"; p: V3; v: V3 }
   /** Class ability: `b` is where it goes, or everything it strikes. */
@@ -205,9 +223,12 @@ export type ClientMsg =
   | { k: "feed" }
   | { k: "tune"; id: BotPart }
   | { k: "flare"; p: V3 }
+  /** Finishes a reeling foe by hand. */
+  | { k: "finish"; id: number }
   /** The island here came out different from the host's: send it whole. */
   | { k: "chart" }
-  | { k: "xp"; mul: number }
+  /** What a build changes on the side of the host: experience, burning, the hold of ice, fire that jumps over. */
+  | { k: "xp"; mul: number; burn: number; cold: number; spread: number }
   | { k: "fx"; fx: PlayerFx };
 
 const SNAP = 1;
@@ -238,7 +259,7 @@ function readPlayer(v: DataView, o: number): PlayerState {
   };
 }
 const PSIZE = 14;
-const ESIZE = 13;
+const ESIZE = 15;
 
 export function encodeState(p: PlayerState): ArrayBuffer {
   const b = new ArrayBuffer(1 + PSIZE);
@@ -276,6 +297,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     v.setUint8(o + 10, clamp(Math.ceil(e.hp * 255), 0, 255));
     v.setUint8(o + 11, e.state);
     v.setUint8(o + 12, e.status);
+    v.setUint16(o + 13, (e.rank << 14) | e.affixes);
     o += ESIZE;
   }
   return b;
@@ -299,6 +321,7 @@ export function decodeSnapshot(b: ArrayBuffer): Snapshot | null {
       x: v.getInt16(o + 3) / Q, y: v.getInt16(o + 5) / Q, z: v.getInt16(o + 7) / Q,
       yaw: (v.getUint8(o + 9) / 256) * Math.PI * 2, hp: v.getUint8(o + 10) / 255,
       state: v.getUint8(o + 11) as EnemyState, status: v.getUint8(o + 12),
+      rank: (v.getUint16(o + 13) >> 14) as Rank, affixes: v.getUint16(o + 13) & 0x3fff,
     });
   }
   return s;

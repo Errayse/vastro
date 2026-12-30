@@ -9,7 +9,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { SPEAKERS, type Said } from "@/game/story";
 import { Art, Face, hex as css, tone } from "./art";
-import { AbyssHud } from "./Abyss";
+import { AbyssHud, Lull } from "./Abyss";
 import { Icon, Part, Spark } from "./icons";
 
 export function Hud({ game, s }: { game: Game; s: UiState }) {
@@ -30,6 +30,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
       {h && (
         <div style={{ "--dark": h.abyss?.dark ?? 0 } as React.CSSProperties} className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
           {h.abyss && <div className="gloom" aria-hidden="true" />}
+          {!!h.abyss?.lull && <Lull on={h.abyss.lull} />}
           <div className="hud-tl">
             <div key={h.level} className="lvl" title="Уровень отряда"><b><small>ур.</small>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
             <div className="sparks"><Spark />{h.sparks}{h.phase === "camp" && <><Part />{h.parts}</>}</div>
@@ -109,7 +110,9 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
                   <Art id={sp.id} /><kbd>{key(i ? "spell2" : "spell1")}</kbd>{sp.cd > 0 && <span>{Math.ceil(sp.cd)}</span>}
                 </div>
               ))}
-              <div className={h.hook >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.hook, color: "#7cf0dc" } as React.CSSProperties}><Art id="hook" /><kbd>{key("hook")}</kbd></div>
+              <div className={h.trick.on || h.trick.k >= 1 ? "spell ready" : "spell"} style={{ "--p": 1 - h.trick.k, color: css(CLASSES[h.trick.cls].color) } as React.CSSProperties}>
+                <Art id={CLASSES[h.trick.cls].trick.art} /><kbd>{key("trick")}</kbd>{h.trick.cd > 0 && !h.trick.on && <span>{Math.ceil(h.trick.cd)}</span>}
+              </div>
             </div>
             <div className="ammo">
               <div><span style={{ color: css(h.seal ? ELEMENT_COLOR[h.seal] : WEAPONS[h.weapon].color) }}>{h.seal && <Icon name="seal" className="seal" />}{WEAPONS[h.weapon].name}</span><small><kbd>{key("swap")}</kbd> {WEAPONS[h.other].name}</small></div>
@@ -123,12 +126,16 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
             </div>
           )}
           <div className="hud-bottom">
+            {h.hint && (
+              <p key={h.hint.text} className={h.hint.done ? "hint hint-done" : "hint"} role="status">
+                {h.hint.keys.map((k) => <kbd key={k}>{k}</kbd>)}<span>{h.hint.text}</span>
+              </p>
+            )}
             {h.prompt && (
               <div className={h.prompt.bad ? "prompt bad" : "prompt"}>
                 <kbd style={{ "--p": h.prompt.hold } as React.CSSProperties}>{key("use")}</kbd>{h.prompt.text}
               </div>
             )}
-            {h.hint && !h.prompt && <p className="hint">{h.hint}</p>}
           </div>
           {h.down && (
             <div className="downed" role="status">

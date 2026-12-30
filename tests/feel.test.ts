@@ -4,7 +4,7 @@ import { Spring } from "../src/game/core/spring";
 import { WEAPONS, type WeaponId } from "../src/game/data/weapons";
 import { Recoil } from "../src/game/player/recoil";
 import { slowed, steadied, zoomed } from "../src/game/render/aim";
-import { settle } from "../src/game/render/actors";
+import { cooled, settle, struckHeat } from "../src/game/render/actors";
 import { BEATS, blowAt, FENCES, HOLDS } from "../src/game/render/holds";
 import { Wobble } from "../src/game/render/wobble";
 
@@ -79,7 +79,7 @@ test("every weapon has a place for the hands, every blade its own series", () =>
 
 test("a blow runs from the pose it began in without a jump", () => {
   for (const [id, f] of Object.entries(FENCES)) {
-    for (const b of [...f.chain, f.heavy]) {
+    for (const b of [...f.chain, f.heavy, f.thrust, f.over, f.sweep, f.rise]) {
       expect(blowAt(f.rest, b, 0)).toEqual([...f.rest]);
       let was = blowAt(f.rest, b, 0);
       for (let t = 0.005; t <= 1; t += 0.005) {
@@ -109,4 +109,17 @@ test("a thing that was hit sways and stands exactly as before", () => {
   expect(Math.acos(1 - most) * 2).toBeLessThan(0.12);
   for (let i = 0; i < 600; i++) w.update(1 / 60);
   expect(q.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6);
+});
+
+test("a struck body glows by the strength of the blow and cools down soon", () => {
+  expect(struckHeat(0.3)).toBeLessThan(struckHeat(1));
+  expect(struckHeat(9)).toBe(1);
+  let heat = 1;
+  let t = 0;
+  while (heat > 0 && t < 3) {
+    heat = cooled(heat, 1 / 60);
+    t += 1 / 60;
+  }
+  expect(t).toBeGreaterThan(0.3);
+  expect(t).toBeLessThan(1);
 });

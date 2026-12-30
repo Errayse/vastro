@@ -2,10 +2,11 @@ import type { Rng } from "../core/util";
 import type { PerkDef, Stats } from "./perks";
 
 /** Gifts found only under the ground. The corrupted ones take as much as they give, until a font makes them clean. */
-export type Tier = "corrupt" | "blessed" | "divine";
+export type Tier = "corrupt" | "blessed" | "divine" | "deep";
 export const TIER: Record<Tier, { name: string; color: string; lead: string }> = {
-  corrupt: { name: "Скверна", color: "#c04dff", lead: "Огромная сила и расплата за неё. Смыть или освятить скверну можно в купели." },
+  corrupt: { name: "Скверна", color: "#c04dff", lead: "Огромная сила и расплата за неё. Свежая скверна не смывается: с ней придётся повоевать." },
   blessed: { name: "Благословение", color: "#8fe8ff", lead: "Тихая сила без расплаты." },
+  deep: { name: "Дар глубины", color: "#7fe0ff", lead: "Он растёт только там, где темно. Наверху от него мало толку." },
   divine: { name: "Божественный дар", color: "#ffe9a0", lead: "Свет самой Вастро. Расплаты нет." },
 };
 export interface BoonDef extends PerkDef {
@@ -64,12 +65,28 @@ const GOOD: readonly BoonDef[] = [
   make("divine", "d_word", "orbit", "Имя звезды", "+90% к силе заклинаний и умения, они готовы на 30% раньше", (s) => { s.spell += 0.9; s.skill += 0.9; s.spellCd *= 0.7; s.skillCd *= 0.7; }),
 ];
 
+/** Gifts of the abyss change what is worth doing there. Their work is done by the game itself: it looks them up by id. */
+const DEEP: readonly BoonDef[] = [
+  make("deep", "e_dive", "falling", "Нырок", "Первые 4 секунды вне света: +60% к урону", () => {}),
+  make("deep", "e_eater", "ghost", "Едок тьмы", "Каждая секунда тьмы в тебе: +4% к урону. Отпускает она вдвое медленнее", () => {}),
+  make("deep", "e_brink", "last", "Последняя спичка", "На краю урон растёт вдвое сильнее, темп стрельбы +25%", () => {}),
+  make("deep", "e_butcher", "blast", "Мясник", "Добитый вблизи враг взрывается и ранит всех рядом", () => {}),
+  make("deep", "e_pocket", "embers", "Горячие карманы", "Каждый уголь при тебе: +9% к урону. Отдать его Крохе или оставить себе?", () => {}),
+  make("deep", "e_still", "mask", "Не дыши", "Пока стоишь на месте и не стреляешь, тьма не жжёт", () => {}),
+  make("deep", "e_second", "phoenix", "Ещё не конец", "Раз за ярус смертельный удар оставляет тебя в живых и отбрасывает всех рядом", () => {}),
+  make("deep", "e_dance", "dash", "Танец с факелом", "Рывок стряхивает с тебя 3 секунды тьмы", () => {}),
+  make("deep", "e_heart", "duel", "Коллекционер", "Каждое сердце тьмы и каждый хозяин: +6% к урону и +8 к здоровью до конца рейса", () => {}),
+  make("deep", "e_back", "bastion", "Спиной к огню", "Рядом с Крохой урон по тебе −30%, вдали от него +10%", () => {}),
+  make("deep", "e_hound", "r_wind", "Гончая", "Убийство вне света лечит на 6% и возвращает рывок", () => {}),
+  make("deep", "e_debt", "blood", "Долг крови", "Лишнее лечение от добивания становится щитом", () => {}),
+];
+
 const HOLY = "_holy";
 /** A corrupted gift after the font: the same strength, nothing taken. */
 export const holyOf = (id: string) => id + HOLY;
 const CLEAN = FOUL.map(({ gift, def }) => make("divine", holyOf(def.id), def.art ?? def.icon, def.name, def.desc, gift));
 
-export const BOONS: readonly BoonDef[] = [...FOUL.map((f) => f.def), ...GOOD];
+export const BOONS: readonly BoonDef[] = [...FOUL.map((f) => f.def), ...GOOD, ...DEEP];
 export const ALL_BOONS: readonly BoonDef[] = [...BOONS, ...CLEAN];
 const BY_ID: ReadonlyMap<string, BoonDef> = new Map(ALL_BOONS.map((b) => [b.id, b]));
 export const boonOf = (id: string) => BY_ID.get(id);
@@ -82,6 +99,8 @@ export function rollBoons(r: Rng, build: Readonly<Record<string, number>>, tier:
   return out;
 }
 
+/** So many foes must fall before a font takes a gift: until then it is still fresh. */
+export const FRESH = 40;
 export const foulIn = (build: Readonly<Record<string, number>>): BoonDef[] => FOUL.map((f) => f.def).filter((b) => build[b.id]);
 /** Sparks a font asks to keep the gift and drop the price: each next one costs more. */
 export const holyPrice = (build: Readonly<Record<string, number>>, stage: number) =>

@@ -114,11 +114,14 @@ const CERAMIC: Stuff = { metal: 0.85, relief: 0.6, grain: 0.35, gloss: 0.75 };
 const WOOD: Stuff = { metal: 0.8, relief: 1.1, grain: 1, gloss: 0.15 };
 const STUFF: Record<string, Stuff | undefined> = {
   rock_a: STONE, rock_b: STONE, arch: STONE, pillar: STONE, statue: { ...STONE, moss: 0.6 }, altar: { ...STONE, metal: 0.8, moss: 0.5 }, well: { ...STONE, metal: 0.6 },
+  heap: { ...BRASS, moss: 0, gloss: 0.3 }, snuffer: { ...BRASS, moss: 0, gloss: 0.3 }, cups: { ...CERAMIC, moss: 0 }, horse: { ...WOOD, moss: 0 }, blocks: { ...WOOD, moss: 0 }, doorway: { ...WOOD, moss: 0 }, chair: { ...WOOD, moss: 0 },
   face: { ...CERAMIC, moss: 0.4 }, hand: { ...CERAMIC, moss: 0.4 }, shellbig: { gloss: 0.6, relief: 0.8, grain: 0.5, moss: 0.4 },
   tree_a: TREE, tree_b: TREE, tree_c: TREE, mushroom: { ...TREE, gloss: 0.45, through: 0.8 }, crystal: { gloss: 0.95, relief: 0.3, grain: 0.15, through: 0.6 },
   gear: { ...BRASS, moss: 0.55 }, boiler: BRASS, clock: BRASS, valve: BRASS, vent: BRASS, forge: BRASS, lamp: { ...BRASS, moss: 0 }, mailbox: BRASS, beacon: { ...BRASS, moss: 0 }, anchor: BRASS, jumppad: BRASS, chest: { ...BRASS, moss: 0.1 },
   tram: { ...BRASS, moss: 0, gloss: 0.45 }, boat: { ...WOOD, moss: 0.6 },
   c_gunner: CERAMIC, c_runner: CERAMIC, c_stoker: CERAMIC, c_stargazer: CERAMIC, vera: CERAMIC, keeper: CERAMIC, doll: { ...CERAMIC, gloss: 0.9 }, cog: BRASS, gunner: BRASS, ringer: { ...BRASS, moss: 0 },
+  kroha: { ...BRASS, moss: 0 }, sooter: { gloss: 0.12, relief: 1, grain: 0.9 }, blind: { ...CERAMIC, gloss: 0.75 }, palm: { ...CERAMIC, gloss: 0.8 }, nanny: { ...CERAMIC, gloss: 0.6 },
+  heart: { gloss: 0.7, relief: 0.8, grain: 0.3, through: 0.6 }, cap: { ...BRASS, moss: 0, gloss: 0.3 }, choir: { ...CERAMIC, gloss: 0.8 }, cradle: { ...CERAMIC, gloss: 0.55 }, stalker: { gloss: 0.25, relief: 0.9, grain: 0.7 },
   crab: { gloss: 0.6, metal: 0.8, relief: 0.8, grain: 0.6 }, jelly: { gloss: 0.9, relief: 0.4, through: 0.9 }, moth: { gloss: 0.2, through: 0.7 }, mothqueen: { gloss: 0.25, through: 0.6, relief: 0.8 },
 };
 export const stuffOf = (model: string): Stuff => STUFF[model] ?? (model.startsWith("w_") ? { metal: 1, gloss: 0.6, relief: 0.7, grain: 0.8 } : model.startsWith("camp_") ? WOOD : { relief: 0.7, grain: 0.5, gloss: 0.3, metal: 0.7 });
@@ -137,8 +140,12 @@ export interface StyleOptions {
   legs?: number;
   /** A skin: shadows, middle tones and lights that replace the painted colours. Lamps keep their light. */
   tones?: readonly [number, number, number];
+  /** How much of the paint has faded to ash. Warm brass and rust hold on longer than the rest. */
+  ash?: number;
   /** Non-instanced flash uniform holder. */
   fx?: { uFx: { value: THREE.Vector4 } };
+  /** A weapon that glows from its far end down to the hands: colour, and how hot it is in `w`. */
+  hot?: { value: THREE.Vector4 };
   stuff?: Stuff;
   /** Metres across, for things much smaller than a stone: relief and pores shrink with it. */
   size?: number;
@@ -152,7 +159,7 @@ const rgb = (n: number) => {
 };
 
 export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE.MeshStandardMaterial {
-  const key = JSON.stringify({ ...o, fx: !!o.fx });
+  const key = JSON.stringify({ ...o, fx: !!o.fx, hot: !!o.hot });
   const { metal = 0, gloss = 0.2, relief = 0, grain = 0, moss = 0, through = 0 } = o.stuff ?? {};
   const { size = 1 } = o;
   // Asked anew at every build of the shader: the quality may change while the material lives.
@@ -171,6 +178,7 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
     s.uniforms.uSunD = shared.uSunDir;
     s.uniforms.uSurf = surfaces.uSurf;
     if (o.fx) s.uniforms.uFx = o.fx.uFx;
+    if (o.hot) s.uniforms.uHot = o.hot;
     const inst = o.instanced;
     s.vertexShader = s.vertexShader
       .replace("#include <common>", `#include <common>
@@ -179,9 +187,9 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         varying vec3 vStyleP;
         varying vec3 vStyleN;
         varying float vFoot;
-        ${inst ? "attribute vec4 iFx; attribute float iMove; varying vec4 vFx;" : ""}`)
+        ${inst ? "attribute vec4 iFx; attribute vec2 iMove; varying vec4 vFx; varying float vHeat;" : ""}`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-        ${inst ? "vFx = iFx;" : ""}
+        ${inst ? "vFx = iFx; vHeat = iMove.y;" : ""}
         ${o.flap && inst ? `{
           float w = max(abs(position.x) - ${(o.flap * 0.12).toFixed(3)}, 0.0);
           float f = sin(uTime * (${o.flap > 3 ? "5.0" : "17.0"}) + iFx.w * 6.28 - w * ${(1.4 / o.flap).toFixed(3)}) * (1.0 - iFx.y);
@@ -189,7 +197,7 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
           transformed.x -= sign(position.x) * w * abs(f) * 0.22;
         }` : ""}
         ${o.legs && inst ? `{
-          float k = clamp((${o.legs.toFixed(2)} - position.y) / ${o.legs.toFixed(2)}, 0.0, 1.0) * iMove;
+          float k = clamp((${o.legs.toFixed(2)} - position.y) / ${o.legs.toFixed(2)}, 0.0, 1.0) * iMove.x;
           float side = sign(position.x * position.z);
           transformed.z += sin(uTime * 19.0 + iFx.w * 6.28 + side * 1.57) * k * 0.34;
           transformed.y += max(cos(uTime * 19.0 + iFx.w * 6.28 + side * 1.57), 0.0) * k * 0.16;
@@ -224,10 +232,17 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         uniform vec4 uLit[3];
         varying vec3 vStyleW, vStyleP, vStyleN;
         varying float vFoot;
-        ${inst ? "varying vec4 vFx;" : o.fx ? "uniform vec4 uFx;" : ""}
+        ${inst ? "varying vec4 vFx; varying float vHeat;" : o.fx ? "uniform vec4 uFx;" : ""}
+        ${o.hot ? "uniform vec4 uHot;" : ""}
         ${LAMP_PARS}
         float inkOf(vec3 c) { return dot(c, vec3(0.35, 0.5, 0.15)); }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
+        ${o.ash ? `{
+          vec3 c = diffuseColor.rgb;
+          float grey = dot(c, vec3(0.3, 0.55, 0.15));
+          float warm = clamp((c.r - max(c.b, c.g * 0.95)) * 3.0, 0.0, 1.0);
+          diffuseColor.rgb = mix(c, vec3(grey) * 0.8, ${o.ash.toFixed(2)} * (1.0 - 0.7 * warm));
+        }` : ""}
         vec3 inked = diffuseColor.rgb;
         ${o.tones ? `{
           vec3 c = diffuseColor.rgb;
@@ -320,12 +335,23 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
             float d = length(vStyleW - uLit[i].xyz);
             totalEmissiveRadiance += c * vec3(1.0, 0.68, 0.34) * uLit[i].w * 1.1 * exp(-d * d / 900.0);
           }
+          ${o.hot ? `{
+            float h = uHot.w * smoothstep(0.08, -0.3, vStyleP.z);
+            totalEmissiveRadiance += (uHot.rgb * (0.35 + 0.9 * h) + vec3(0.9, 0.7, 0.4) * h * h) * h * (0.55 + 0.6 * mx);
+          }` : ""}
           ${inst || o.fx ? `
           vec4 fx = ${inst ? "vFx" : "uFx"};
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.85, 1.0), fx.y * 0.75);
           roughnessFactor = mix(roughnessFactor, 0.2, fx.y);
           totalEmissiveRadiance += vec3(0.12, 0.35, 0.5) * fx.y;
           totalEmissiveRadiance += vec3(1.0, 0.36, 0.08) * fx.z * (0.35 + rim) * (0.8 + 0.4 * sin(uTime * 22.0 + vStyleW.y * 7.0));
+          // A struck body cools like iron: straw, orange, dark red. Ice does not glow.
+          float heat = ${inst ? "vHeat" : "fx.w"} * (1.0 - fx.y);
+          float near = mix(0.55, 1.0, smoothstep(2.0, 9.0, length(vViewPosition)));
+          // The paint goes dark under the glow, or orange on violet would turn pink.
+          diffuseColor.rgb *= 1.0 - 0.8 * smoothstep(0.0, 0.6, heat) * near;
+          vec3 iron = mix(vec3(0.5, 0.05, 0.02), vec3(1.7, 0.36, 0.02), smoothstep(0.05, 0.5, heat)) + vec3(0.5, 0.75, 0.4) * smoothstep(0.5, 1.0, heat);
+          totalEmissiveRadiance = mix(totalEmissiveRadiance, iron * (0.55 + 0.5 * mx), smoothstep(0.0, 0.7, heat) * 0.8 * near);
           totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(1.5, 1.35, 1.2), clamp(fx.x, 0.0, 1.0) * mix(0.28, 0.8, smoothstep(3.0, 14.0, length(vViewPosition))));` : ""}
         }`);
   };

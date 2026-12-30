@@ -1,8 +1,9 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
-import { BOT_PARTS, deepHarm, deepHp, WAYS, type Way } from "../data/abyss";
-import { AFFIXES, ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
+import { BOT_PARTS, deepHarm, deepHp, FINISH_R, REEL, WAYS, type Way } from "../data/abyss";
+import { ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type EnemyDef, type EnemyId } from "../data/enemies";
 import { delveUnder, planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
+import { BOLT, harmOf, has, LEAD, MEND, payOf, RANKS, rankOdds, rollAffixes, STOUT, UNIQUE_ODDS, UNIQUES, type Rank } from "../data/ranks";
 import { REACTIONS, SPELLS, type ReactionId } from "../data/spells";
 import { ELEMENTS, type Element, type WeaponId } from "../data/weapons";
 import { campWorld } from "../world/camp";
@@ -13,6 +14,7 @@ import { Flow } from "../world/flow";
 import { Abyss } from "./abyss";
 import { aiEclipse, aiQueen, aiRinger } from "./bosses";
 import { aiBrute, aiCog, aiCrab, aiDoll, aiDuelist, aiGunner, aiJelly, aiMoth, aiMourner, aiShade, aiWeaver, aiWick } from "./brains";
+import { aiBlind, aiCap, aiChoir, aiCradle, aiNanny, aiPalm, aiSooter, aiStalker, heartBeat } from "./deep";
 import { Island } from "./island";
 import {
   encodeSnapshot, ES, PF, SF, type ClientMsg, type EnemyState, type HostMsg, type HudState, type LobbyPlayer, type Phase,
@@ -42,7 +44,16 @@ export interface Enemy extends V3 {
   cd: number;
   target: number;
   retarget: number;
+  rank: Rank;
+  affixes: number;
+  /** Rare or known by name: such foes fight with everything they have. */
   elite: boolean;
+  /** Small fry that ran out of a dead one: nobody is paid for it twice. */
+  free: boolean;
+  /** When it was last wounded, when the next lightning falls, and until when a leader drives it on. */
+  hurtAt: number;
+  boltT: number;
+  urged: number;
   scale: number;
   burn: number;
   burnDps: number;
@@ -64,7 +75,6 @@ export interface Enemy extends V3 {
   /** The nest it guards, or -1. */
   nest: number;
   dead: boolean;
-  affix: Affix | null;
   /** The veil of an elite still holds. */
   veil: boolean;
   /** Seconds the weaver's thread keeps protecting it. */
@@ -88,6 +98,10 @@ export interface SimPlayer {
   s: PlayerState;
   seen: boolean;
   xpMul: number;
+  /** What the build does to fire and ice: see the `xp` message. */
+  burn: number;
+  cold: number;
+  spread: number;
   kills: number;
 }
 
@@ -100,7 +114,14 @@ interface Well extends V3 {
   rx: number;
 }
 
-export const xpNeed = (level: number) => Math.round(55 * 1.19 ** (level - 1) + 25 * level);
+/** Experience for all levels up to this one: the first comes in a minute, about the eighth by the end of an island, the sixteenth by the end of a run. */
+const xpTotal = (level: number) => 58 * (level - 1) ** 2.35;
+export const xpNeed = (level: number) => Math.round(xpTotal(level + 1) - xpTotal(level));
+
+/** Health of foes by island, on top of what the clock adds. It keeps up with the cards of a run: see `npm run balance`. */
+export const STAGE_HP: readonly number[] = [1, 1.5, 2.2];
+/** The same for the abyss, by the island it was entered from: a hero comes down with about half of the shards he used to have, so foes fall in about the same time as before. */
+const ABYSS_HP: readonly number[] = [0.7, 1, 1.2];
 
 const STEP = 1 / 30;
 const ENEMY_CAP = 58;
@@ -153,6 +174,8 @@ export class HostSim {
   private used = new Set<number>();
   private ready = new Set<number>();
   private lit = 0;
+  /** The one with a name has already come to this island. */
+  private named = false;
   private litTotal = 0;
   private bosses = 0;
   private boss: Enemy | null = null;
@@ -184,7 +207,7 @@ export class HostSim {
     this.players.set(p.slot, {
       ...p,
       s: { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, hp: 1, weapon: p.weapons[0], flags: 0 },
-      seen: false, xpMul: 1, kills: 0,
+      seen: false, xpMul: 1, burn: 1, cold: 1, spread: 0, kills: 0,
     });
     if (this.world) {
       this.emit(this.stageMsg(), p.slot);
@@ -237,6 +260,7 @@ export class HostSim {
   dive(way: Way = "calm") {
     this.abyss ??= new Abyss(this);
     this.enter(this.stage, this.abyss.descend(way), "abyss");
+    this.abyss.settle();
   }
 
   /** The whole crew must want it, and stand together at the rift. */
@@ -256,6 +280,7 @@ export class HostSim {
     this.beacons = [0, 0, 0];
     this.active = -1;
     this.lit = 0;
+    this.named = false;
     this.boss = null;
     this.emit(this.stageMsg());
     this.emit({ k: "phase", phase });
@@ -396,11 +421,22 @@ export class HostSim {
       case "flare":
         this.abyss?.flare(p, m.p);
         break;
+      case "finish": {
+        const e = this.enemies.get(m.id);
+        if (!this.abyss || !e || e.def.boss || e.type === "heart" || e.state === ES.spawn || e.hp > e.maxHp * REEL || Math.hypot(e.x - p.s.x, e.z - p.s.z) > FINISH_R + 3) return;
+        this.emit({ k: "cue", c: "finish", p: this.center(e) });
+        if (this.rng() < 0.5) this.abyss.drop(e);
+        this.kill(e, slot, true);
+        break;
+      }
       case "chart":
         dumpWorld(this.world).forEach((part, i, all) => this.emit({ k: "chart", i, n: all.length, sum: this.world.sum, part }, slot));
         break;
       case "xp":
         p.xpMul = m.mul;
+        p.burn = m.burn;
+        p.cold = m.cold;
+        p.spread = m.spread;
         break;
       case "fx":
         this.emit({ k: "fx", by: slot, fx: m.fx });
@@ -507,21 +543,22 @@ export class HostSim {
     this.emit({ k: "phase", phase: "boss", boss: type });
   }
 
-  spawn(type: EnemyId, x: number, z: number, elite: boolean): Enemy {
+  /** `rank` true means a rare one. Bosses, targets and those bound to a quest have no rank. */
+  spawn(type: EnemyId, x: number, z: number, strong: boolean | Rank): Enemy {
     const def = ENEMIES[type];
+    const rank: Rank = def.boss || !def.cost ? 0 : strong === true ? 2 : strong || 0;
+    const affixes = rollAffixes(this.rng, type, rank, this.stage);
     const n = this.players.size;
-    const hpMul = this.diff.hp * (1 + this.stage * 0.62 + this.minutes * 0.05) * (1 + 0.3 * (n - 1)) * (elite ? 3 : 1) * (this.abyss ? deepHp(this.abyss.depth) : 1);
+    const hpMul = this.diff.hp * (this.abyss ? (ABYSS_HP[this.stage] ?? 1) * (1 + this.minutes * (0.05 / (1 + this.stage * 0.62))) : (STAGE_HP[this.stage] ?? 1) * (1 + this.minutes * 0.05)) * (1 + 0.3 * (n - 1)) * RANKS[rank].hp * (has(affixes, "stout") ? STOUT : 1) * (this.abyss ? deepHp(this.abyss.depth) : 1);
     const ground = this.world.height(x, z);
     const e: Enemy = {
       id: this.nextId++ & 0xffff, type, def, x, z, y: ground + (def.flying ? 5 : 0), vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, yaw: this.rng() * TAU,
       hp: def.hp * hpMul, maxHp: def.hp * hpMul, state: ES.spawn, t: 0.75, cd: range(this.rng, 0.4, 1.8), target: -1, retarget: 0,
-      elite, scale: elite ? 1.3 : 1, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
+      rank, affixes, elite: rank > 1, free: false, hurtAt: -99, boltT: range(this.rng, 1.5, BOLT.every), urged: 0, scale: RANKS[rank].size, burn: 0, burnDps: 0, burnBy: -1, burnTick: 0, chill: 0, frozen: 0, shock: 0, voided: 0, reactCd: 0, room: BOSS_ROOM,
       phase: this.rng() * TAU, move: 0, sub: 0, a: this.rng() * TAU, goal: { x, y: ground, z }, nest: -1, dead: false,
-      affix: null, veil: false, thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25, mark: { x, z, t: this.time + 1 }, slip: 0,
+      veil: has(affixes, "ward"), thread: 0, trail: 0, way: null, wayT: this.rng() * 0.25, mark: { x, z, t: this.time + 1 }, slip: 0,
     };
-    if (elite && !def.boss) {
-      e.affix = AFFIXES[Math.floor(this.rng() * AFFIXES.length)];
-      e.veil = e.affix === "ward";
+    if (e.elite) {
       this.emit({ k: "cue", c: "elite", p: { x, y: e.y, z } });
     }
     this.enemies.set(e.id, e);
@@ -529,7 +566,7 @@ export class HostSim {
   }
 
   dmgOut(e: Enemy) {
-    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + this.minutes * 0.013) * (e.elite ? 1.35 : 1) * (this.abyss ? deepHarm(this.abyss.depth) * (WAYS[this.abyss.way].harm ?? 1) : 1));
+    return Math.round(e.def.dmg * this.diff.dmg * (1 + this.stage * 0.24 + this.minutes * 0.013) * harmOf(e) * (this.abyss ? deepHarm(this.abyss.depth) * (WAYS[this.abyss.way].harm ?? 1) : 1));
   }
 
   // ---------------------------------------------------------------- damage
@@ -547,6 +584,7 @@ export class HostSim {
     }
     // A target of the range takes any beating.
     if (e.type !== "dummy") e.hp -= dmg;
+    e.hurtAt = this.time;
     if (!silent) this.queueDn(by, e.id, dmg, crit, el);
     if (el !== "none") this.applyElement(e, el, by, dmg, rx);
     if (e.hp <= 0) this.kill(e, by, crit);
@@ -574,15 +612,16 @@ export class HostSim {
       else if ((el === "fire" && has.shock) || (el === "shock" && has.fire)) r = "overload";
     }
     const boss = e.def.boss;
+    const cold = this.players.get(by)?.cold ?? 1;
     switch (el) {
       case "fire":
         e.burn = 4;
-        e.burnDps = Math.max(e.burnDps * 0.7, Math.min(dmg * 0.22 + 8, 160));
+        e.burnDps = Math.max(e.burnDps * 0.7, Math.min(dmg * 0.22 + 8 * (1 + this.stage * 0.5), 160) * (this.players.get(by)?.burn ?? 1));
         e.burnBy = by;
         break;
       case "frost":
-        if (e.chill > 0 && !boss) e.frozen = Math.max(e.frozen, 1.5);
-        e.chill = boss ? 1.5 : 4;
+        if (e.chill > 0 && !boss) e.frozen = Math.max(e.frozen, 1.5 * cold);
+        e.chill = (boss ? 1.5 : 4) * cold;
         break;
       case "shock":
         e.shock = 4;
@@ -622,34 +661,66 @@ export class HostSim {
   }
 
   push(e: Enemy, dx: number, dz: number, k: number) {
-    if (e.def.boss || e.type === "anchor" || e.type === "dummy") return;
+    if (e.def.boss || e.type === "anchor" || e.type === "heart" || e.type === "dummy") return;
     const l = Math.hypot(dx, dz) || 1;
-    const m = e.type === "brute" ? 0.3 : e.type === "crab" || e.type === "duelist" ? 0.45 : 1;
+    const m = e.type === "brute" ? 0.3 : e.type === "crab" || e.type === "duelist" || e.type === "palm" ? 0.45 : 1;
     e.kx += (dx / l) * k * m;
     e.kz += (dz / l) * k * m;
   }
 
-  kill(e: Enemy, by: number, crit: boolean) {
+  /** `gone` is for those who are only taken away with the floor: nobody is paid for them. */
+  kill(e: Enemy, by: number, crit: boolean, gone = false) {
     if (e.dead) return;
     e.dead = true;
     this.enemies.delete(e.id);
     const c = this.center(e);
     const p = this.players.get(by);
     if (p) p.kills++;
-    const sp = Math.round(e.def.sparks * (e.elite ? 4 : 1) * (0.8 + this.rng() * 0.6));
-    this.emit({ k: "die", id: e.id, by, t: e.type, p: c, elite: e.elite, crit, sp });
-    if (by >= 0) this.addXp(e.def.xp * (e.elite ? 3.5 : 1) * (p?.xpMul ?? 1));
+    // Rounded by chance, so that the smallest pay still adds up to its mean.
+    const sp = gone || e.free ? 0 : Math.floor(payOf(e.type, e.rank, e.affixes) * (0.8 + this.rng() * 0.4) + this.rng());
+    this.emit({ k: "die", id: e.id, by, t: e.type, p: c, rank: e.rank, affixes: e.affixes, crit, sp });
+    if (by >= 0 && !e.free) this.addXp(e.def.xp * RANKS[e.rank].xp * (p?.xpMul ?? 1));
+    if (p?.spread && e.burn > 0) this.wildfire(e, c, p);
+    if (has(e.affixes, "split") && by >= 0 && !gone) this.scatter(e);
     if (this.active >= 0) this.charge(0.006 + e.def.cost * 0.002);
     if (e.type === "wick" && by >= 0) this.explode(c, 4.6, 70 * (1 + this.stage * 0.5), "fire", 9, by, 1);
     if (e.type === "wick") this.emit({ k: "boom", p: c, r: 4.6, el: "void", by: -1 });
     this.island.onKill(e, by);
     this.abyss?.onKill(e, by, c);
-    if (e.affix === "blaze") this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 3.6, dur: 5, dmg: Math.round(this.dmgOut(e) * 0.25) });
-    if (e.def.boss && this.abyss) this.boss = null;
+    if (has(e.affixes, "blaze")) this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 3.6, dur: 5, dmg: Math.round(this.dmgOut(e) * 0.25) });
+    if (e.def.boss && this.abyss) this.boss = this.boss === e ? null : this.boss;
     else if (e.def.boss) this.bossDown(c);
     else if (by >= 0 && (e.elite || this.rng() < 0.055 + e.def.cost * 0.008)) {
-      const n = e.elite ? 2 : 1;
+      const n = e.elite ? e.rank : 1;
       for (let i = 0; i < n; i++) this.dropAt(c.x + range(this.rng, -1.5, 1.5), c.z + range(this.rng, -1.5, 1.5));
+    }
+  }
+
+  /** Fire of a burning foe jumps over to those around it. */
+  private wildfire(from: Enemy, c: V3, p: SimPlayer) {
+    for (const e of this.enemies.values()) {
+      const at = this.center(e);
+      if (e.dead || Math.hypot(at.x - c.x, at.y - c.y, at.z - c.z) - e.def.r > p.spread) continue;
+      e.burn = 4;
+      e.burnDps = Math.max(e.burnDps, from.burnDps * 0.85);
+      e.burnBy = p.slot;
+    }
+    this.emit({ k: "boom", p: c, r: p.spread, el: "fire", by: -1 });
+  }
+  /** What ran out of a dead one. Small foes leave their like, the rest leave shades. */
+  private scatter(e: Enemy) {
+    const type = e.def.cost < 1.7 ? e.type : "shade";
+    const hall = this.lock?.ids.has(e.id) ? this.lock : null;
+    for (let i = 0; i < 1 + e.rank && this.enemies.size < ENEMY_CAP; i++) {
+      const a = e.a + (i / (1 + e.rank)) * TAU;
+      const x = e.x + Math.cos(a) * 1.6;
+      const z = e.z + Math.sin(a) * 1.6;
+      if (this.world.height(x, z) < -3 || this.world.walk.far(x, z) === Infinity) continue;
+      const small = this.spawn(type, x, z, 0);
+      small.free = true;
+      small.maxHp = small.hp *= 0.7;
+      small.nest = e.nest;
+      hall?.ids.add(small.id);
     }
   }
 
@@ -753,7 +824,8 @@ export class HostSim {
         state: e.frozen > 0 && !e.def.boss ? ES.frozen : e.state,
         status: (e.burn > 0 ? SF.burn : 0) | (e.chill > 0 || e.frozen > 0 ? SF.chill : 0) | (e.shock > 0 ? SF.shock : 0)
           | (e.elite ? SF.elite : 0) | (e.voided > 0 ? SF.void : 0)
-          | (e.veil || e.thread > 0 ? SF.ward : 0) | (e.affix === "blaze" ? SF.blaze : 0) | (e.affix === "haste" ? SF.haste : 0),
+          | (e.veil || e.thread > 0 ? SF.ward : 0) | (has(e.affixes, "blaze") ? SF.blaze : 0) | (has(e.affixes, "haste") ? SF.haste : 0),
+        rank: e.rank, affixes: e.affixes,
       })),
     });
   }
@@ -950,7 +1022,7 @@ export class HostSim {
     this.credits += dt * (0.8 + this.threat * 0.62) * (0.65 + 0.45 * n) * mood;
     this.spawnT -= dt;
     if (this.spawnT > 0 || (this.breath === "rest" && this.active < 0 && this.phase !== "boss" && !deep)) return;
-    if (deep && close < DELVE.crowd + DELVE.crowdMore * (n - 1)) this.credits = Math.max(this.credits, 4 * this.pressure);
+    if (deep && close < DELVE.crowd + (this.abyss?.crowd ?? 0) + DELVE.crowdMore * (n - 1)) this.credits = Math.max(this.credits, 4 * this.pressure);
     const cap = Math.min(ENEMY_CAP, 20 + n * 7 + this.stage * 4);
     const budget = this.credits;
     this.spawnT = deep ? range(this.rng, ...DELVE.gap) : this.active >= 0 ? range(this.rng, 1.8, 3.2) : range(this.rng, 4, 7);
@@ -959,18 +1031,25 @@ export class HostSim {
     const anchor = alive[Math.floor(this.rng() * alive.length)];
     const at = deep ? this.spawnPoint(anchor.s, null, DELVE.near, DELVE.far, this.flowTo(anchor.slot)) : this.spawnPoint(anchor.s, this.active >= 0 ? this.beaconPois()[this.active] : null);
     if (!at) return;
-    const eliteChance = clamp((this.threat - 1.7) * 0.035 + this.difficulty * 0.02 + (deep ? DELVE.elite : 0), 0, 0.22) + (this.abyss?.elite ?? 0);
+    const odds = rankOdds(this.threat, this.difficulty, (deep ? DELVE.elite : 0) + (this.abyss?.elite ?? 0));
     let spent = 0;
     let guard = 0;
     while (spent < budget && this.enemies.size < cap && guard++ < 10) {
       const type = this.pick(budget - spent + 0.5);
       if (ENEMIES[type].cost > budget - spent + 0.5) break;
-      const elite = this.rng() < eliteChance && budget - spent > ENEMIES[type].cost * 2;
+      const { cost } = ENEMIES[type];
+      const roll = this.rng();
+      let rank: Rank = budget - spent <= cost * 1.4 ? 0 : roll < odds.rare && budget - spent > cost * 2 ? 2 : roll < odds.rare + odds.marked ? 1 : 0;
+      // The one with a name comes once, and not in the first minutes of a run.
+      if (!this.named && UNIQUES[type] && this.phase !== "boss" && this.age > 150 && this.rng() < UNIQUE_ODDS) {
+        this.named = true;
+        rank = 3;
+      }
       const x = at.x + range(this.rng, -4, 4);
       const z = at.z + range(this.rng, -4, 4);
       if (this.world.height(x, z) < -3 || this.world.walk.far(x, z) === Infinity) continue;
-      this.spawn(type, x, z, elite);
-      spent += ENEMIES[type].cost * (elite ? 2.5 : 1);
+      this.spawn(type, x, z, rank);
+      spent += cost * RANKS[rank].cost;
     }
     this.credits = Math.max(0, this.credits - spent);
   }
@@ -1035,7 +1114,13 @@ export class HostSim {
   /** Distances on foot to a player; null while nobody could walk there, on a floating rock or a cliff. */
   private flowTo(slot: number): Flow | null {
     const s = this.players.get(slot)?.s;
-    if (!s) return null;
+    return s ? this.flowOf(slot, s) : null;
+  }
+  /** The same to the robot of the abyss. */
+  flowBot(): Flow | null {
+    return this.abyss ? this.flowOf(-1, this.abyss.at) : null;
+  }
+  private flowOf(slot: number, s: { x: number; z: number }): Flow {
     const at = Flow.at(this.world.grid, s.x, s.z);
     let f = this.flows.get(slot);
     if (!f || (f.at !== at && this.time - f.t > 0.4)) {
@@ -1087,7 +1172,7 @@ export class HostSim {
         const d = Math.hypot(dx, dz);
         if (d > w.r + e.def.r || Math.abs(c.y - w.y) > w.r) continue;
         if (!e.def.boss) {
-          const k = (e.type === "anchor" ? 0 : e.type === "brute" ? 9 : 26) * dt;
+          const k = (e.type === "anchor" || e.type === "heart" ? 0 : e.type === "brute" ? 9 : 26) * dt;
           e.kx += (dx / (d || 1)) * k * Math.min(1, d / 2) - e.kx * 3 * dt;
           e.kz += (dz / (d || 1)) * k * Math.min(1, d / 2) - e.kz * 3 * dt;
         }
@@ -1127,7 +1212,7 @@ export class HostSim {
     const pz = e.z;
     this.act(e, dt);
     // Whatever moved it, its own will or a push while it was frozen.
-    if (this.world.roof && !e.dead) this.confine(e, px, pz);
+    if ((this.world.roof || this.world.edge) && !e.dead) this.confine(e, px, pz);
   }
 
   private act(e: Enemy, dt: number) {
@@ -1147,7 +1232,7 @@ export class HostSim {
         if (e.dead) return;
       }
     }
-    if (e.type === "anchor" || e.type === "dummy") {
+    if (e.type === "anchor" || e.type === "heart" || e.type === "dummy") {
       if (e.type === "dummy" && e.frozen <= 0 && e.goal.y > 0) {
         // One of them rides its rail across the lane.
         e.phase += dt * (e.chill > 0 ? 0.55 : 1);
@@ -1159,6 +1244,10 @@ export class HostSim {
       e.frozen -= dt;
       e.t -= dt;
       if (e.state === ES.spawn && e.t <= 0) this.set(e, ES.move);
+      if (e.type === "heart" && e.state === ES.move && e.frozen <= 0) {
+        e.cd -= dt;
+        heartBeat(this, e);
+      }
       return;
     }
     e.kx *= Math.exp(-5 * dt);
@@ -1180,7 +1269,7 @@ export class HostSim {
       if (!e.def.flying) this.settle(e, dt);
       return;
     }
-    if (e.affix === "blaze" && !e.def.flying && (e.trail -= dt) <= 0) {
+    if (has(e.affixes, "blaze") && !e.def.flying && (e.trail -= dt) <= 0) {
       e.trail = 1.3;
       this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 1.9, dur: 3.2, dmg: Math.round(this.dmgOut(e) * 0.18) });
     }
@@ -1194,7 +1283,8 @@ export class HostSim {
       }
     }
     if (e.way) e.way.to = target;
-    const slow = (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
+    this.gifted(e, target, dt);
+    const slow = (this.time < e.urged ? LEAD.pace : 1) * (e.chill > 0 ? (e.def.boss ? 0.85 : 0.55) : 1) * this.wade(e);
     switch (e.type) {
       case "shade": aiShade(this, e, target, dt, slow); break;
       case "wick": aiWick(this, e, target, dt, slow); break;
@@ -1211,9 +1301,28 @@ export class HostSim {
       case "mothqueen": aiQueen(this, e, target, dt, slow); break;
       case "ringer": aiRinger(this, e, target, dt, slow); break;
       case "eclipse": aiEclipse(this, e, target, dt, slow); break;
+      case "sooter": aiSooter(this, e, target, dt, slow); break;
+      case "blind": aiBlind(this, e, target, dt, slow); break;
+      case "palm": aiPalm(this, e, target, dt, slow); break;
+      case "nanny": aiNanny(this, e, target, dt, slow); break;
+      case "cap": aiCap(this, e, target, dt, slow); break;
+      case "choir": aiChoir(this, e, target, dt, slow); break;
+      case "cradle": aiCradle(this, e, target, dt, slow); break;
+      case "stalker": aiStalker(this, e, target, dt, slow); break;
       default: assertNever(e.type);
     }
     this.island.hold(e);
+  }
+
+  /** What the affixes do by themselves. */
+  private gifted(e: Enemy, target: PlayerState, dt: number) {
+    if (!e.affixes) return;
+    if (has(e.affixes, "mend") && this.time - e.hurtAt > MEND.after) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * MEND.rate * dt);
+    if (has(e.affixes, "leader")) for (const o of this.enemies.values()) if (o !== e && !o.def.boss && Math.hypot(o.x - e.x, o.z - e.z) < LEAD.r) o.urged = this.time + 0.3;
+    if (!has(e.affixes, "storm") || (e.boltT -= dt) > 0) return;
+    e.boltT = BOLT.every;
+    if (Math.hypot(target.x - e.x, target.z - e.z) > BOLT.reach) return;
+    this.emit({ k: "tele", p: { x: target.x, y: this.world.height(target.x, target.z), z: target.z }, r: BOLT.r, delay: BOLT.delay, dmg: Math.round(this.dmgOut(e) * BOLT.dmg), color: 0xb79bff, big: false });
   }
 
   /** Under a vault nobody walks into the rock or flies through the ceiling. */

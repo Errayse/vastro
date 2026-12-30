@@ -3,7 +3,8 @@ import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
 import { isNative, ownsWeapon, type Profile } from "@/game/data/meta";
-import { WEAPON_IDS, WEAPONS, type WeaponId } from "@/game/data/weapons";
+import { movesOf } from "@/game/data/moves";
+import { SHELF, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Art, Face, Gun, Lamps, tone } from "./art";
@@ -196,7 +197,7 @@ function Rack({ game }: { game: Game }) {
   const id = seen ?? combat.slots[combat.cur].id;
   const held = combat.slots.map((s) => s.id);
   const w = WEAPONS[id];
-  const list = [...WEAPON_IDS].sort((a, b) => Number(isNative(p.cls, b)) - Number(isNative(p.cls, a)) || Number(ownsWeapon(p, b)) - Number(ownsWeapon(p, a)));
+  const list = [...SHELF].sort((a, b) => Number(isNative(p.cls, b)) - Number(isNative(p.cls, a)) || Number(ownsWeapon(p, b)) - Number(ownsWeapon(p, a)));
   return (
     <Side game={game} title="Оружейная стойка" lead="Чужое оружие можно взять на пробу и сходить с ним в тир. Перед отправлением оно вернётся на место." purses={<Embers n={p.embers} />}>
       <div className="bench-hands">
@@ -219,7 +220,7 @@ function Rack({ game }: { game: Game }) {
         </div>
       </div>
       <div className="plate note" style={tone(w.color)}>
-        <div><b>{w.name}</b><span>{w.desc}</span></div>
+        <div><b>{w.name}</b><span>{w.desc}</span>{movesOf(id).map((t) => <small key={t}>{t}</small>)}</div>
         {!ownsWeapon(p, id) && <button className="primary" disabled={p.embers < w.cost} onClick={() => pay(game, "embers", w.cost, "buy", (q) => { q.weapons.push(id); })}>Оставить себе <Ember />{w.cost}</button>}
       </div>
     </Side>

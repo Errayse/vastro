@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { abyssLevel, BOT_PARTS, darkBurn, DEEP_CAP, deepPoints, giftAt, isLair, lightFor, lightForPoint, plainBot, burnOf, tankOf, WAY_IDS } from "../src/game/data/abyss";
+import { abyssLevel, BOT_PARTS, darkBurn, DEEP_CAP, deepPoints, giftAt, isLair, lightFor, lightForPoint, plainBot, burnOf, tankOf, trialOf, WAY_IDS } from "../src/game/data/abyss";
 import { ALL_BOONS, BOONS, foulIn, holyOf, holyPrice, rollBoons } from "../src/game/data/boons";
-import { ENEMIES } from "../src/game/data/enemies";
+import { DEEP_FOES, ENEMIES, type EnemyId } from "../src/game/data/enemies";
 import { baseStats, PERK_BY_ID, settle } from "../src/game/data/perks";
 import { HostSim } from "../src/game/sim/host";
 import { parseClientMsg, parseHostMsg } from "../src/game/sim/parse";
 import { ES, PF, type HostMsg } from "../src/game/sim/protocol";
-import { railOf, World } from "../src/game/world/world";
+import { botAt, railOf } from "../src/game/world/rail";
+import { World } from "../src/game/world/world";
 import { dumpWorld, readDump } from "../src/game/world/dump";
+import { Body } from "../src/game/player/body";
 import { makeRng } from "../src/game/core/util";
 
 /** A crew that stands where it is told and never dies. */
@@ -42,9 +44,18 @@ describe("floors of the abyss", () => {
       const w = new World(depth * 7919, 1, abyssLevel(depth, depth, way));
       expect(w.faults, `${depth}`).toEqual([]);
       expect(w.pois.filter((p) => p.kind === "door").length).toBe(2);
-      expect(w.pois.some((p) => p.kind === "hearth") && w.pois.some((p) => p.kind === "font")).toBe(true);
+      expect(w.pois.some((p) => p.kind === "hearth")).toBe(true);
+      // Water that washes a curse off is found only where a master lives: a gift has to be carried first.
+      expect(w.pois.some((p) => p.kind === "font"), `${depth}`).toBe(isLair(depth));
       const rail = railOf(w);
       for (const p of rail) expect(w.walk.far(p.x, p.z)).toBeLessThan(Infinity);
+      // The robot walks along the halls and does not climb their walls.
+      let steep = 0;
+      for (let s = 0; s < rail[rail.length - 1].s; s += 1) {
+        const q = botAt(w, rail, s);
+        if (w.normal(q.x, q.z).y < 0.72 || w.room(q.x, q.z) < 2.4) steep++;
+      }
+      expect(steep / rail[rail.length - 1].s, `${depth}`).toBeLessThan(0.02);
     }
   });
   it("come out the same on every machine and travel whole", () => {
@@ -56,8 +67,53 @@ describe("floors of the abyss", () => {
     if (!back) return;
     const b = new World(99, 0, l, back);
     expect(b.pois).toEqual(a.pois);
+    for (const p of railOf(a)) expect(b.height(p.x, p.z)).toBeCloseTo(a.height(p.x, p.z), 1);
     // The robot walks by its own map on every screen, so the way must be the same length.
     expect(Math.abs((railOf(b).at(-1)?.s ?? 0) - (railOf(a).at(-1)?.s ?? 0))).toBeLessThan(1.5);
+  });
+});
+
+describe("the emptiness", () => {
+  it("is all there is around the ground: no walls and no vault", () => {
+    for (const depth of [2, 7, 12, 17]) {
+      const w = new World(depth * 31, 0, abyssLevel(depth * 31, depth, "calm"));
+      expect(w.roof).toBeNull();
+      expect(w.vault(w.arena.x, w.arena.z)).toBe(Infinity);
+      // Every hall of the way ends in the air, whichever way one looks.
+      for (const p of w.places) {
+        let open = 0;
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2;
+          for (let d = p.r; d < p.r + 22; d++) if (w.height(p.x + Math.cos(a) * d, p.z + Math.sin(a) * d) < -20) { open++; break; }
+        }
+        expect(open, `${depth} ${p.k}`).toBeGreaterThan(12);
+      }
+    }
+  });
+  it("gives back whoever falls and lets no master be pushed into it", () => {
+    const { sim, run, abyss, all } = crew(1, 4);
+    sim.dive("calm");
+    run(1, true);
+    const w = sim.world;
+    const hall = w.places[0];
+    const body = new Body();
+    body.place({ x: hall.x, y: w.height(hall.x, hall.z) + 0.1, z: hall.z }, 0);
+    for (let i = 0; i < 40; i++) body.update(0.02, null, baseStats(), w);
+    body.p.x = hall.x + 300;
+    let fell = false;
+    for (let i = 0; i < 400 && !fell; i++) {
+      body.update(0.02, null, baseStats(), w);
+      fell = body.events.some((e) => e.e === "fall");
+    }
+    expect(fell).toBe(true);
+    expect(w.height(body.p.x, body.p.z)).toBeGreaterThan(-3);
+    all(abyss().at.x, abyss().at.z);
+    const e = sim.spawn("cap", hall.x + 10, hall.z, false);
+    for (let i = 0; i < 120; i++) {
+      e.kx = 30;
+      sim.update(0.05);
+    }
+    expect(w.height(e.x, e.z)).toBeGreaterThan(-3);
   });
 });
 
@@ -88,6 +144,7 @@ describe("the way down", () => {
   it.each([1, 4])("goes floor by floor for a crew of %i, with ambushes, drilling and a master on the fifth", { timeout: 90_000 }, (n) => {
     const { sim, heard, all, abyss, run } = crew(n);
     sim.dive();
+    const seen = new Set<string>();
     for (let floor = 1; floor <= 6; floor++) {
       const a = abyss();
       expect(a.depth).toBe(floor);
@@ -100,7 +157,11 @@ describe("the way down", () => {
       });
       expect(t, `floor ${floor}`).toBeLessThan(300);
       const cues = heard.filter((m) => m.k === "cue").map((m) => (m.k === "cue" ? m.c : ""));
-      expect(cues.filter((c) => c === "ambush").length).toBe(2);
+      seen.add(a.trial);
+      if (a.trial === "siege") expect(cues.filter((c) => c === "ambush").length).toBe(1);
+      if (a.trial === "hearts") expect(cues.filter((c) => c === "heart").length).toBeGreaterThan(1);
+      if (a.trial === "mute") expect(cues.includes("snuff")).toBe(true);
+      if (a.trial === "hunt") expect(cues.includes("prize")).toBe(true);
       expect(cues.includes("drill")).toBe(!isLair(floor));
       expect(heard.some((m) => m.k === "phase" && m.boss)).toBe(isLair(floor));
       expect(heard.some((m) => m.k === "floor" && m.depth === floor)).toBe(true);
@@ -116,14 +177,17 @@ describe("the way down", () => {
     }
     expect(sim.phase).toBe("abyss");
     expect(sim.hud().abyss?.depth).toBe(7);
+    // Every floor of a belt asks for something else.
+    expect(seen.size).toBeGreaterThanOrEqual(5);
   });
 
   it("keeps telling guests the truth after an ambush that ran out of time", () => {
     const { sim, heard, abyss, run } = crew(2);
     sim.dive("calm");
     const a = abyss();
-    a.s = a.length * 0.35;
-    run(1, false, () => a.st === "trap");
+    a.trial = "siege";
+    a.s = a.length * 0.44;
+    run(6, false, () => a.st === "trap");
     expect(a.st).toBe("trap");
     a.t = 0.01;
     heard.length = 0;
@@ -145,6 +209,176 @@ describe("the way down", () => {
       if (!sim.enemies.size) empty += 0.5;
     }
     expect(empty).toBeLessThan(9);
+  });
+});
+
+describe("trials", () => {
+  /** A floor with the trial that is asked for. */
+  const floor = (trial: "siege" | "hearts" | "chase" | "hunt" | "mute", n = 1) => {
+    const c = crew(n);
+    for (let seed = 1; seed < 200; seed++) {
+      const depth = [1, 2, 3, 4, 6, 7, 8, 9].find((d) => trialOf(seed, d) === trial);
+      if (!depth) continue;
+      c.sim.start(seed);
+      for (let i = 0; i < depth; i++) c.sim.dive();
+      c.heard.length = 0;
+      break;
+    }
+    expect(c.abyss().trial).toBe(trial);
+    return c;
+  };
+
+  it("never come twice in a row within a belt", () => {
+    for (let seed = 1; seed < 60; seed++) {
+      const belt = [1, 2, 3, 4].map((d) => trialOf(seed, d));
+      expect(new Set(belt).size, `${seed}`).toBe(4);
+    }
+  });
+  it("hearts hold the robot until they are broken, and light the place when they are", () => {
+    const { sim, heard, abyss, run } = floor("hearts");
+    const a = abyss();
+    const hearts = () => [...sim.enemies.values()].filter((e) => e.type === "heart");
+    expect(hearts().length).toBeGreaterThan(1);
+    const spots = hearts().map((h) => [h.x, h.z]);
+    run(60, false, () => { a.fuel = 90; for (const e of [...sim.enemies.values()]) if (e.type !== "heart") sim.kill(e, 0, false); return a.st === "hold"; });
+    expect(a.st).toBe("hold");
+    const s = a.s;
+    run(3, false, () => { a.fuel = 90; return false; });
+    expect(a.s).toBe(s);
+    // They stand where they have grown.
+    expect(hearts().every((h) => spots.some(([x, z]) => Math.hypot(h.x - x, h.z - z) < 0.5))).toBe(true);
+    for (const h of hearts()) sim.kill(h, 0, false);
+    expect(heard.some((m) => m.k === "cue" && m.c === "heart")).toBe(true);
+    run(1, true);
+    expect(a.st).toBe("walk");
+    expect(a.s).toBeGreaterThan(s);
+  });
+  it("the dark at the heels catches those who stand and lets go those who run", () => {
+    const { sim, abyss, run, stand } = floor("chase");
+    const a = abyss();
+    run(20, true);
+    const gap = a.s - (sim.hud().abyss?.wall ?? 0);
+    expect(gap).toBeGreaterThan(20);
+    // Left alone, the robot stands, and the dark comes to it.
+    const p = a.at;
+    stand(0, p.x + a.light * 3, p.z);
+    a.fuel = 100;
+    let t = 0;
+    for (; t < 30 && a.s - (sim.hud().abyss?.wall ?? 0) > 2; t += 0.1) { stand(0, sim.world.arena.x, sim.world.arena.z); sim.update(0.1); }
+    expect(t).toBeLessThan(15);
+    const fuel = a.fuel;
+    for (let i = 0; i < 20; i++) sim.update(0.1);
+    expect(fuel - a.fuel).toBeGreaterThan(12);
+  });
+  it("silence puts the light out for a while and gives it back", () => {
+    const { heard, abyss, run } = floor("mute");
+    const a = abyss();
+    const full = a.light;
+    run(30, true, () => heard.some((m) => m.k === "cue" && m.c === "snuff"));
+    // There is always a sigh first.
+    const cues = heard.flatMap((m) => (m.k === "cue" && (m.c === "sigh" || m.c === "snuff") ? [m.c] : []));
+    expect(cues).toEqual(["sigh", "snuff"]);
+    expect(a.light).toBeLessThan(6);
+    run(8, true, () => { a.fuel = 95; return a.light > 6; });
+    expect(a.light).toBeGreaterThan(full * 0.7);
+  });
+  it("a hunter left behind pays nobody", () => {
+    const { sim, heard, abyss, run } = floor("hunt");
+    const a = abyss();
+    run(40, false, () => { a.fuel = 95; for (const e of [...sim.enemies.values()]) if (e.type !== "stalker") sim.kill(e, 0, false); return [...sim.enemies.values()].some((e) => e.type === "stalker"); });
+    a.s = a.length;
+    a.st = "drill";
+    a.t = 0.01;
+    heard.length = 0;
+    run(1, false, () => a.st === "rest");
+    const left = heard.flatMap((m) => (m.k === "die" && m.t === "stalker" ? [m.sp] : []));
+    expect(left).toEqual([0]);
+    expect(heard.some((m) => m.k === "cue" && m.c === "prize")).toBe(false);
+  });
+  it("somebody walks behind, and leaves a prize when he is put out", () => {
+    const { sim, heard, abyss, run } = floor("hunt");
+    const beast = () => [...sim.enemies.values()].find((e) => e.type === "stalker");
+    run(40, false, () => { abyss().fuel = 95; for (const e of [...sim.enemies.values()]) if (e.type !== "stalker") sim.kill(e, 0, false); return !!beast(); });
+    const b = beast();
+    if (!b) throw new Error("nobody");
+    expect(sim.bossAlive).toBe(false);
+    for (let i = 0; i < 100; i++) { run(0.1, false); abyss().fuel = 95; }
+    expect(sim.enemies.has(b.id)).toBe(true);
+    sim.kill(b, 0, false);
+    expect(heard.some((m) => m.k === "cue" && m.c === "prize")).toBe(true);
+    expect(abyss().st).toBe("walk");
+  });
+});
+
+describe("dwellers of the abyss", () => {
+  const alone = (type: EnemyId) => {
+    const c = crew();
+    c.sim.dive();
+    const a = c.abyss();
+    a.trial = "siege";
+    for (const e of [...c.sim.enemies.values()]) c.sim.kill(e, -1, false);
+    const p = a.at;
+    const e = c.sim.spawn(type, p.x + 3, p.z + 1, false);
+    return { ...c, e, a };
+  };
+  it("do something to the crew or to the light, each and every one", { timeout: 60_000 }, () => {
+    for (const type of DEEP_FOES) {
+      if (type === "blind") continue;
+      const { sim, heard, e, a, run } = alone(type);
+      const before = a.fuel;
+      let acted = false;
+      const states = new Set<number>();
+      run(30, false, () => {
+        for (const o of [...sim.enemies.values()]) if (o !== e && !["cap", "choir", "cradle", "stalker", "nanny"].includes(type)) sim.kill(o, -1, false);
+        states.add(e.state);
+        expect(Number.isFinite(e.x + e.y + e.z + e.yaw), type).toBe(true);
+        acted ||= heard.some((m) => m.k === "tele" || m.k === "proj" || m.k === "lull") || states.size > 3 || (type === "sooter" && e.state === ES.cast && a.fuel < before - 1);
+        return acted || type === "heart";
+      });
+      if (type !== "heart" && type !== "nanny") expect(acted, type).toBe(true);
+      for (const m of heard) expect(parseHostMsg(JSON.stringify(m)), `${type} ${JSON.stringify(m).slice(0, 160)}`).not.toBeNull();
+    }
+  });
+  it("the blind one passes by those who stand still and leaps at a shot", () => {
+    const { sim, stand, e } = alone("blind");
+    const [x, z] = [e.x + 7, e.z];
+    sim.pause = true;
+    let leapt = false;
+    for (let i = 0; i < 12; i++) { stand(0, x, z); sim.update(0.1); }
+    e.x = x - 7;
+    for (let i = 0; i < 8; i++) { stand(0, x, z); sim.update(0.1); leapt ||= e.state === ES.wind; }
+    expect(leapt).toBe(false);
+    for (let i = 0; i < 40; i++) {
+      sim.setState(0, { x, y: sim.world.height(x, z), z, vx: 0, vz: 0, yaw: 0, pitch: 0, hp: 1, weapon: "revolver", flags: PF.ground | PF.fire });
+      sim.update(0.1);
+      leapt ||= e.state === ES.roll;
+    }
+    expect(leapt).toBe(true);
+  });
+  it("the fallen rise beside a nanny once, and not when she is gone", () => {
+    const { sim, e, a, run } = alone("nanny");
+    const fall = () => { const o = sim.spawn("blind", e.x + 2, e.z, false); sim.kill(o, 0, false); };
+    const alive = () => [...sim.enemies.values()].filter((o) => o.type === "blind").length;
+    sim.pause = true;
+    fall();
+    const was = alive();
+    a.trial = "chase";
+    run(3, false);
+    expect(alive()).toBeGreaterThan(was);
+  });
+  it("only what is already half down can be finished by hand, and only from near", () => {
+    const { sim, stand, e } = alone("sooter");
+    for (let i = 0; i < 12; i++) sim.update(0.1);
+    stand(0, e.x + 2, e.z);
+    sim.handle(0, { k: "finish", id: e.id });
+    expect(sim.enemies.has(e.id)).toBe(true);
+    e.hp = e.maxHp * 0.1;
+    stand(0, e.x + 30, e.z);
+    sim.handle(0, { k: "finish", id: e.id });
+    expect(sim.enemies.has(e.id)).toBe(true);
+    stand(0, e.x + 2, e.z);
+    sim.handle(0, { k: "finish", id: e.id });
+    expect(sim.enemies.has(e.id)).toBe(false);
   });
 });
 
@@ -198,6 +432,10 @@ describe("messages", () => {
     expect(parseClientMsg(JSON.stringify({ k: "tune", id: "constructor" }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ k: "flare", p: { x: 1, y: 2, z: 3 } }))).not.toBeNull();
     expect(parseClientMsg(JSON.stringify({ k: "flare", p: { x: null, y: 2, z: 3 } }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ k: "finish", id: 7 }))).not.toBeNull();
+    expect(parseClientMsg(JSON.stringify({ k: "finish", id: "7" }))).toBeNull();
+    expect(parseHostMsg(JSON.stringify({ k: "lull", warn: 1.5, dur: 3, dmg: 20 }))).not.toBeNull();
+    expect(parseHostMsg(JSON.stringify({ k: "lull", warn: 1.5, dur: 3000, dmg: 20 }))).toBeNull();
     expect(parseHostMsg(JSON.stringify({ k: "floor", depth: 3, way: "calm" }))).not.toBeNull();
     expect(parseHostMsg(JSON.stringify({ k: "floor", depth: 3, way: "up" }))).toBeNull();
   });
@@ -244,7 +482,9 @@ describe("light of the depth", () => {
     }
     expect(deepPoints(1e9)).toBe(DEEP_CAP);
     expect(lightFor(4, "fall")).toBe(lightFor(4, "calm") + lightFor(3, "calm"));
-    expect(["corrupt", "blessed", "divine"].every((t) => [1, 2, 3, 4, 5].some((d) => giftAt(d) === t))).toBe(true);
+    // A dirty hero is paid more for every floor.
+    expect(lightFor(4, "calm", 3)).toBeGreaterThan(lightFor(4, "calm") * 1.5);
+    expect((["corrupt", "blessed", "divine", "deep", "arms"] as const).every((t) => Array.from({ length: 10 }, (_, i) => i + 1).some((d) => giftAt(d) === t))).toBe(true);
   });
   it("the dark forgives a moment and kills within half a minute", () => {
     expect(darkBurn(1, 1)).toBe(0);

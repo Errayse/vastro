@@ -969,7 +969,164 @@ def void():
     return bed(x * .05 + y * .3, -24), s
 
 
-CUES = {"music_menu": menu, "music_calm": calm, "music_combat": combat, "music_peak": peak, "music_boss": boss, "music_victory": victory,
+# ---------------------------------------------------------------- the abyss, 132 bpm, 64 beats
+DEEP_GRID = ["Am", "Am", "Bb", "Am", "Am", "Am", "Ebmaj7", "E7b9", "Am", "Am", "Bb", "Bb", "Fm", "Fm", "E7b9", "E7b9"]
+DEEP_TIME = (132, 64)
+
+
+def deep_calm():
+    """Hardly music: a floor that hums, and a tune that never gets past its middle."""
+    s = Song(*DEEP_TIME)
+    n = s.n
+    t = S.tt(n)
+    loop = n / S.SR
+    f = lambda hz: round(hz * loop) / loop
+    drone = sum(a * np.sin(S.TAU * f(hz) * t + 2.2 * np.sin(S.TAU * k * t / loop + k)) for hz, a, k in ((55, 1, 1), (58.3, .5, 2), (82.4, .35, 3), (27.5, .8, 1)))
+    s.add("drone", np.stack([drone, np.roll(drone, n // 7)]) * (.75 + .25 * np.sin(S.TAU * 2 * t / loop)), 0)
+    for start, off in ((6, 0), (36, .04)):
+        for i, (nm, b) in enumerate((("A4", 0), ("C5", 1.5), ("E5", 2.5), ("D5", 4), ("C5", 5), ("B4", 6.5))):
+            s.add("box", S.musicbox(note(nm) + (12 if start > 10 else 0) - off, .5 - i * .05, .7), start + b * 1.25, .8, -.2 + i * .1, .02 * i)
+    for b, m, v in ((0, 45, "oo"), (16, 46, "oo"), (28, 51, "oh"), (40, 45, "oo"), (52, 52, "oh")):
+        s.add("choir", S.choir(m, 5.0, .8, v, 2.0, 2.6, .6), b, .8, -.3)
+        s.add("choir", S.choir(m + 1 if b in (28, 52) else m + 7, 4.6, .6, v, 2.4, 2.6, .7), b + .6, .7, .35)
+    for b in (0, 32):
+        s.add("drum", S.boom(.6, 29, 1.6), b, .8)
+        s.add("drum", S.taiko(.4, 40, 1.4), b + .03, .8)
+    for b, d in ((13, 3.0), (47, 3.4)):
+        s.add("air", S.riser(d, .4, 180, 1400, 5)[..., ::-1], b, .6, .3)
+    lv = dict(drone=-23, box=-26, choir=-24, drum=-25, air=-36)
+    out = s.render(lv, {"hall": dict(box=1, choir=-2, drum=-4, air=0)}, irs())
+    return S.master(out, -20, low=1, high=-1, sat=.3), s
+
+
+def deep_combat():
+    s = Song(*DEEP_TIME)
+    kp = []
+    for bar, name in enumerate(DEEP_GRID):
+        sec = 0 if bar < 8 else 1 if bar < 12 else 2
+        fill = bar in (7, 11, 15)
+        k = ("x..x..x.x..x..x.", "x..x..x.x.x.x.x.", "x.x...x.x.x...x.")[sec]
+        kp.append(k)
+        drums(s, bar, k, "....x.......x..." if not fill else "....x..x..x.xxxx", 1, "", hat_v=.6, kv=1.0, sv=1.0)
+        for q, v in steps("x.....x...x....." if not fill else "x.x.x.xxx.xxxxxx"):
+            s.add("taiko", S.taiko(v, 47 if q % 8 == 0 else 60, .5, q % 5), bar * 4 + q / 4, .9, (-.3, .3)[q % 2])
+        s.add("plate", S.cog(1.0, 196 if bar % 2 else 233, .4), bar * 4 + 1, .8, .25)
+        s.add("plate", S.cog(.8, 311, .2), bar * 4 + 3.5, .7, -.35)
+        root = bass_note(name, 28)
+        # The riff sits on the root, bites the semitone above it, and drops.
+        for q, m, v in ((0, 0, 1), (1, 0, .7), (3, 0, .9), (4, 1, 1), (6, 0, .9), (7, 0, .7), (8, 0, 1), (10, 6, .95), (11, 5, .9), (12, 1, 1), (14, 0, .9)):
+            s.add("riff", S.synthbass(root + m, .12, v, 1500, 2.4), bar * 4 + q / 4, .9)
+            s.add("riff", S.synthbass(root + 12 + m, .1, v * .8, 2200, 2.0), bar * 4 + q / 4, .7, .15)
+            s.add("low", S.synthbass(root - 12 + m if root + m >= 40 else root + m, .13, v, 420, 1.0), bar * 4 + q / 4, .9)
+        for q in range(0, 16, 2):
+            s.add("spicc", S.spicc(root + 24 + (0, 1, 0, 6, 0, 1, 7, 6)[q // 2], .1, .9 if q % 6 == 0 else .5, 1.0), bar * 4 + q / 4, .7, -.4 if q % 4 else .4)
+        if bar in (0, 8, 12):
+            s.add("crash", S.crash(1.0, 1.5, bar), bar * 4, .8, -.2)
+            s.add("boom", S.boom(1.0, 31, 1.2), bar * 4, .9)
+        if bar % 4 == 3:
+            for j, m in enumerate(lead_voices([name], 45, 62)[0]):
+                s.add("swell", S.brass(m, 1.6, 1.0, att=.08, swell=.95, bright=1.2), bar * 4, .7, (j - 1.5) * .4)
+    pads(s, "choir", DEEP_GRID, 0, S.choir, .95, 45, 64, .1, vowel="oh", att=.1, rel=.5, breath=.25)
+    # The tune of the lullaby in brass; here too it stops half way.
+    for start in (32, 48):
+        for nm, b, d in (("A2", 0, 1.4), ("C3", 1.5, .9), ("E3", 2.5, 1.4), ("D3", 4, .9), ("C3", 5, 1.4), ("B2", 6.5, 3.4)):
+            s.add("brass", S.brass(note(nm), d * s.spb / S.SR, 1.0, att=.04, bright=1.3), start + b, 1.0, -.1)
+            s.add("brass", S.brass(note(nm) + 12, d * s.spb / S.SR, .8, att=.05), start + b, .6, .2)
+    for b in (30, 46, 62):
+        s.add("air", S.riser(.9, .9, 300, 8000, 2), b, .6)
+    s.duck(["riff", "low", "choir", "spicc"], kick_beats(kp), .42, .11)
+    s.fx("riff", lambda x: S.hp(S.drive(x * 3.2, 3.2), 90, 2))
+    s.fx("low", lambda x: S.hp(x, 34, 2))
+    lv = dict(kick=-18.5, snare=-19.5, hat=-31, taiko=-20.5, plate=-24, riff=-19.5, low=-21, spicc=-25, crash=-26, boom=-24, choir=-23, swell=-23, brass=-19.5, air=-30)
+    out = s.render(lv, {"hall": dict(brass=-7, choir=-5, swell=-6, taiko=-9, plate=-5, crash=-8, snare=-11, air=-6),
+                        "room": dict(snare=-8, taiko=-9, riff=-16, spicc=-10)}, irs())
+    return S.master(out, -14.8, low=-1, high=2, sat=1.0), s
+
+
+def deep_peak():
+    s = Song(*DEEP_TIME)
+    for bar, name in enumerate(DEEP_GRID):
+        fill = bar % 4 == 3
+        for q in range(16):
+            v = 1.0 if q % 3 == 0 or fill else .45
+            s.add("toms", S.taiko(v, (84, 110, 96, 126)[q % 4], .14, q % 5), bar * 4 + q / 4, .8, (-.5, .5, -.2, .4)[q % 4])
+        for q, v in steps("..x...x...x...x." if not fill else "x.x.x.x.x.x.x.x."):
+            s.add("anvil", S.cog(v, 1480 if q % 8 == 2 else 1320, .14), bar * 4 + q / 4, .7, .4 if q % 8 == 2 else -.4)
+        ostinato(s, "ostinato", bar, name, [0, 1, 0, 2, 0, 1, 3, 2], 69, 92, lambda m, v: S.spicc(m, .08, v, 1.1), .8, 4, (0, 3, 6, 8, 11, 14))
+        stabs(s, bar, name, "x..x..x.....x.x." if bar % 2 else "x..x..x.........", 50, 67, 36)
+        for j, m in enumerate(lead_voices([name], 62, 79)[0]):
+            s.add("cry", S.choir(m, .3, 1.0, "ah", .02, .4), bar * 4, .6, (j - 1.5) * .4)
+            if bar % 2:
+                s.add("cry", S.choir(m + 1, .22, .8, "ah", .02, .3), bar * 4 + 2.5, .5, (1.5 - j) * .4)
+    for b in (14, 30, 46, 62):
+        s.add("air", S.riser(.9, .9, 900, 10000, 2), b, .6)
+    s.duck(["ostinato", "cry"], range(64), .25, .1)
+    s.fx("toms", lambda x: S.hp(x, 80, 2))
+    s.fx("stab", lambda x: S.hp(x, 100, 2))
+    lv = dict(toms=-20.5, anvil=-28, stab=-21, ostinato=-24, cry=-23.5, air=-31)
+    out = s.render(lv, {"hall": dict(toms=-12, stab=-8, ostinato=-10, cry=-5, anvil=-4, air=-7), "room": dict(toms=-8, ostinato=-12, anvil=-10)}, irs())
+    return S.master(out, -20, ceil=-6, low=-3, high=1.5, sat=.7), s
+
+
+def deep_bed(seed, hum, bands, rate, extra=None):
+    """The room tone of a belt: air, a hum of its own, and far things that happen once in a loop."""
+    n = 20 * S.SR
+    t = S.tt(n)
+    mod = .7 + .2 * np.sin(S.TAU * t / 20 + seed) + .1 * np.sin(S.TAU * rate * t / 20)
+    x = stereo_bed(n, bands, 1200 + seed * 40, mod)
+    x /= np.std(x)
+    h = sum(a * np.sin(S.TAU * f * t + 1.6 * np.sin(S.TAU * k * t / 20 + k)) for f, a, k in hum)
+    y = x * .045 + np.stack([h, np.roll(h, 9000)]) * .05
+    s = Song(60, 20)
+    if extra:
+        extra(s, S.rng(1300 + seed))
+        y = y + s.render({k: -29 for k in s.bus}, {"hall": {k: 3 for k in s.bus}}, irs()) * .7
+    return bed(y, -23.5), s
+
+
+def deep_1():
+    """The snuffery: cinders tick as they cool, chains turn."""
+    def far(s, r):
+        for _ in range(70):
+            s.add("cinder", S.woodblock(r.uniform(.1, .4), r.uniform(1800, 4200)), r.uniform(0, 20), .5, r.uniform(-.9, .9))
+        for b in (2.5, 9.4, 15.8):
+            for i in range(9):
+                s.add("chain", S.cog(.4, 700 + 60 * (i % 3), .05), b + i * .16 + r.uniform(0, .05), .6, -.5 + b / 16)
+    return deep_bed(1, ((48.0, 1, 1), (51.05, .7, 2), (96.0, .3, 3)), [(40, 160, .8, -.3, 1), (160, 700, .4, -.5, 1.3), (1500, 5000, .08, -.6, 2)], 3, far)
+
+
+def deep_2():
+    """The moat: wind over the necks of a thousand broken jugs, and drops."""
+    def far(s, r):
+        for _ in range(26):
+            s.add("drops", S.musicbox(int(r.integers(78, 98)), r.uniform(.1, .35), .5), r.uniform(0, 20), .5, r.uniform(-.8, .8))
+        for b, m in ((1.0, 57), (8.5, 58), (14.0, 53)):
+            s.add("jug", S.glass(m, 3.5, .8, att=1.4, rel=2), b, .7, -.4 + b / 18)
+    return deep_bed(2, ((61.75, 1, 1), (65.4, .5, 3), (185, .12, 2)), [(60, 300, .6, -.3, 1), (400, 1100, .5, -.4, 1.5), (1100, 3000, .2, -.6, 2)], 4, far)
+
+
+def deep_3():
+    """The quiet hour: someone rocks something, and does not stop."""
+    def far(s, r):
+        for i in range(10):
+            s.add("rock", S.woodblock(.5, 260 if i % 2 else 310), i * 2 + .2, .6, -.3)
+            s.add("rock", S.woodblock(.25, 420), i * 2 + 1.25, .5, -.2)
+        for b, k in ((4.0, "A5"), (4.8, "C6"), (5.3, "E6"), (6.1, "D6"), (6.6, "C6"), (7.5, "B5")):
+            s.add("hum", S.choir(note(k) - 12, .7, .5, "oo", .15, .8, .4), b, .5, .5)
+    return deep_bed(3, ((55, 1, 1), (82.5, .5, 2), (110.3, .25, 3)), [(50, 220, .7, -.3, 1), (220, 900, .3, -.5, 1.2), (3000, 7000, .05, -.8, 1.5)], 5, far)
+
+
+def deep_4():
+    """Nothing at all. The ear begins to make things up."""
+    def far(s, r):
+        for b, m in ((3.0, 69), (12.7, 68)):
+            s.add("ring", S.glass(m + 12, 4.0, .5, att=2.0, rel=2.4), b, .4, .3 - b / 20)
+        s.add("one", S.taiko(.5, 36, 1.8), 9.0, .8)
+    return deep_bed(4, ((31.0, 1.4, 1), (33.05, 1, 2), (46.25, .4, 1)), [(30, 110, .8, -.2, 1), (110, 400, .18, -.5, 1)], 2, far)
+
+
+CUES = {"music_calm_4": deep_calm, "music_combat_4": deep_combat, "music_peak_4": deep_peak, "amb_deep_1": deep_1, "amb_deep_2": deep_2, "amb_deep_3": deep_3, "amb_deep_4": deep_4,
+        "music_menu": menu, "music_calm": calm, "music_combat": combat, "music_peak": peak, "music_boss": boss, "music_victory": victory,
         "music_defeat": defeat, "amb_wind": wind, "music_calm_2": amber_calm, "music_combat_2": amber_combat, "music_peak_2": amber_peak,
         "music_calm_3": waste_calm, "music_combat_3": waste_combat, "music_peak_3": waste_peak, "amb_tide": tide, "amb_gears": gears, "amb_void": void}
 

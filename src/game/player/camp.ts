@@ -5,7 +5,7 @@ import { CLASSES } from "../data/classes";
 import { finishFor, skinFor } from "../data/gear";
 import { isNative, PLAYER_COLORS } from "../data/meta";
 import { guestOf, talkOf, type Memory, type Talk } from "../data/talks";
-import { WEAPON_IDS, WEAPONS, type WeaponId } from "../data/weapons";
+import { SHELF, WEAPONS, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { lanterns, makeKeeper, makeRig, play, weaponMesh, type Keeper, type Lamps, type Rig } from "../render/actors";
 import { Bot } from "../render/bot";
@@ -165,7 +165,7 @@ export class CampView {
     const room = (a: number) => Math.min(...taken.map((s) => Math.hypot(fire.x + Math.sin(a) * 1.9 - s.x, fire.z + Math.cos(a) * 1.9 - s.z)));
     const a = Array.from({ length: 16 }, (_, i) => (i / 16) * Math.PI * 2).reduce((x, y) => (room(y) > room(x) ? y : x));
     const [x, z] = [fire.x + Math.sin(a) * 1.9, fire.z + Math.cos(a) * 1.9];
-    const body = new Bot();
+    const body = new Bot(0);
     this.bot = { body, at: { x, y: this.g.world.height(x, z), z }, yaw: a + Math.PI };
     this.nod(0);
     this.root.add(body.root);
@@ -176,7 +176,7 @@ export class CampView {
     const { body, at, yaw } = this.bot;
     const { p } = this.g.body;
     const near = Math.hypot(p.x - at.x, p.z - at.z) < 5;
-    body.update(dt, { ...at, yaw: near ? Math.atan2(p.x - at.x, p.z - at.z) : yaw, speed: 0, light: 2.2, fuel: 0.5, drill: false, t: this.t });
+    body.update(dt, { ...at, yaw: near ? Math.atan2(p.x - at.x, p.z - at.z) : yaw, speed: 0, light: 2.2, fuel: 0.5, melting: false, fear: 0, hushed: false });
   }
 
   private add(...list: THREE.Mesh[]) {
@@ -194,7 +194,7 @@ export class CampView {
   /** Six weapons of the arsenal lie on the rack, those of the hero first. */
   private guns(at: Spot) {
     const { cls } = this.g.profile;
-    const list = [...WEAPON_IDS].sort((a, b) => Number(isNative(cls, b)) - Number(isNative(cls, a))).slice(0, RAILS.length * 2);
+    const list = [...SHELF].sort((a, b) => Number(isNative(cls, b)) - Number(isNative(cls, a))).slice(0, RAILS.length * 2);
     list.forEach((id: WeaponId, i) => {
       const gun = weaponMesh(id, false, finishFor(this.g.profile, id), this.g.profile.gear[id]);
       const side = i % 2 ? 0.66 : -0.66;

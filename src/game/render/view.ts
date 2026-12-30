@@ -9,12 +9,15 @@ import { disposeSurfaces, drawSurfaces, surfaces } from "./surface";
 
 const GRADE = `
 uniform vec3 uLow, uHigh;
-uniform float uHurt, uFocus, uDead, uFlash, uSpeed, uWarm, uSlow;
+uniform float uHurt, uFocus, uDead, uFlash, uSpeed, uWarm, uSlow, uDread, uDeep;
 float gh(float x) { return fract(sin(x * 127.1) * 43758.5453); }
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec2 c = uv - 0.5;
   float r = dot(c * vec2(1.15, 1.0), c * vec2(1.15, 1.0));
   vec3 col = inputColor.rgb;
+  // Nothing green has ever grown in the abyss: moss down there is the colour of ash.
+  float moss = max(0.0, col.g - max(col.r, col.b)) * uDeep;
+  col += vec3(0.25, -0.8, 0.12) * moss;
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(vec3(lum), col, 1.24 - uDead * 1.1);
   // Shadows lean to the colour of the sky and lights to that of the star.
@@ -38,6 +41,18 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float lick = 0.5 + 0.5 * sin(uv.x * 34.0 + time * 9.0) * sin(uv.x * 13.0 - time * 6.0);
   col += vec3(1.0, 0.42, 0.1) * uWarm * (smoothstep(0.16, 0.5, r) * 0.35 + smoothstep(0.24 + 0.1 * lick, 0.0, uv.y) * 0.4);
   col = mix(col, vec3(lum) * vec3(0.72, 0.9, 1.15), uSlow * 0.45);
+  // The dark of the abyss comes in from the edges in tongues, takes colour away and swallows weak light.
+  if (uDread > 0.001) {
+    float a = atan(c.y, c.x * 1.2);
+    float t = time * 0.35;
+    float edge = r + 0.05 * sin(a * 3.0 + t * 2.0) + 0.04 * sin(a * 7.0 - t * 3.1) + 0.03 * sin(a * 13.0 + t * 5.3 + sin(a * 5.0));
+    float throb = 0.04 * uDread * sin(time * (2.0 + 3.0 * uDread));
+    float ink = smoothstep(0.62 - 0.5 * uDread - throb, 0.8 - 0.36 * uDread, edge);
+    float l2 = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(l2) * vec3(0.8, 0.94, 1.12), uDread * 0.55 * (1.0 - smoothstep(0.25, 0.8, l2)));
+    col *= 1.0 - ink * (0.35 + 0.62 * uDread);
+    col += (fract(sin(dot(uv * 1.7 + fract(time * 1.3), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.035 * uDread;
+  }
   // A grain too fine to see keeps the sky from breaking into bands.
   col += (fract(sin(dot(uv + fract(time), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
   // Up to here opacity stood for mirrors; the page behind must not show through.
@@ -49,7 +64,7 @@ class GradeEffect extends Effect {
     super("Grade", GRADE, {
       blendFunction: BlendFunction.NORMAL,
       uniforms: new Map<string, THREE.Uniform>([
-        ...["uHurt", "uFocus", "uDead", "uFlash", "uSpeed", "uWarm", "uSlow"].map((k): [string, THREE.Uniform] => [k, new THREE.Uniform(0)]),
+        ...["uHurt", "uFocus", "uDead", "uFlash", "uSpeed", "uWarm", "uSlow", "uDread", "uDeep"].map((k): [string, THREE.Uniform] => [k, new THREE.Uniform(0)]),
         ["uLow", new THREE.Uniform(new THREE.Color(0x203050))], ["uHigh", new THREE.Uniform(new THREE.Color(0xffffff))],
       ]),
     });
@@ -92,6 +107,9 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   }
 }
 
+/** The longest wait for shaders, ms. */
+const PATIENCE = 120_000;
+
 /** Renderer, camera pair (world + first-person gun) and the post stack. */
 export class View {
   readonly renderer: THREE.WebGLRenderer;
@@ -108,6 +126,8 @@ export class View {
   private readonly rays = new THREE.Color(0, 0, 0);
   /** Set when much of the scene is new: the next frame gets everything ready before it is drawn. */
   cold = true;
+  /** When the shaders that are being built were ordered; 0 when there are none. */
+  private since = 0;
   private ease = 1;
   private readonly spent: (() => void)[] = [];
 
@@ -117,11 +137,15 @@ export class View {
     // Asking about errors makes the page wait for every shader in turn instead of all of them at once.
     this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    drawSurfaces(this.renderer);
     surfaces.detail = q.detail;
     this.quality = q;
     this.composer = this.build();
     this.resize();
+  }
+
+  /** Draws what every place is made of. Comes before the first place. */
+  prepare() {
+    return drawSurfaces(this.renderer);
   }
 
   setQuality(q: Quality) {
@@ -180,10 +204,21 @@ export class View {
     this.resize();
   }
 
-  /** Builds the shaders and sends the textures of both scenes, seen or not, so that none of it happens in a fight. */
-  private warm() {
+  /** Something is still being made ready; until then the last picture stays. */
+  get busy() {
+    return this.cold || this.since > 0;
+  }
+  /** How much of it is ready, 0 to 1. */
+  ready = 0;
+
+  /**
+   * Orders the shaders and sends the textures of both scenes, seen or not, so that none of it happens in a fight.
+   * Direct3D may need a minute for the first set. It works aside as long as nobody asks for the result, so nothing is drawn before `built`.
+   */
+  private order() {
     const { renderer } = this;
     this.cold = false;
+    this.since ||= performance.now();
     const was = renderer.getRenderTarget();
     // A shader also depends on where it draws to.
     renderer.setRenderTarget(this.composer.inputBuffer);
@@ -198,8 +233,14 @@ export class View {
       });
     }
     renderer.setRenderTarget(was);
-    rehearse(() => this.composer.render(0));
-    for (const free of this.spent.splice(0)) free();
+  }
+  private built() {
+    const programs = (this.renderer.info.programs ?? []) as unknown as { isReady(): boolean }[];
+    let done = 0;
+    for (const p of programs) if (p.isReady()) done++;
+    this.ready = done / Math.max(1, programs.length);
+    // Late is better than never: past the limit the picture waits for the rest the old way.
+    return done === programs.length || performance.now() - this.since > PATIENCE;
   }
   /** Frees something once the next place is ready. */
   readonly afterWarm = (free: () => void) => {
@@ -262,7 +303,13 @@ export class View {
     // The hands are lit by the same sky.
     this.gunScene.environment = this.scene.environment;
     this.gunScene.environmentIntensity = 1.5 * this.scene.environmentIntensity;
-    if (this.cold) this.warm();
+    if (this.cold) this.order();
+    if (this.since) {
+      if (!this.built()) return;
+      this.since = 0;
+      rehearse(() => this.composer.render(0));
+      for (const free of this.spent.splice(0)) free();
+    }
     this.composer.render(dt);
   }
 

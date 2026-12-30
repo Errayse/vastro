@@ -1,4 +1,5 @@
 import { clamp, makeNoise, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
+import { isLair } from "../data/abyss";
 import type { Biome } from "../data/biomes";
 import { levelLook } from "../data/looks";
 import { planRun, type Level } from "../data/levels";
@@ -7,6 +8,8 @@ import type { Camp } from "./camp";
 import { restAt, restSolids } from "./haven";
 import type { Dump } from "./dump";
 import { Flow } from "./flow";
+import { offRail, railOf } from "./rail";
+import { layVoid } from "./voids";
 import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, VOID, type Place } from "./lands";
 
 export { ARENA_R, CELL };
@@ -61,7 +64,7 @@ export interface Poi extends V3 {
   kind: PoiKind;
   yaw: number;
   quest?: Quest;
-  /** It stands on a floating rock: only a jump or the hook gets there. */
+  /** It stands on a floating rock: a pad under it throws there. */
   high?: boolean;
 }
 /** A steam grate: it erupts on the run's clock, so every screen sees the same eruption without a message. */
@@ -85,6 +88,7 @@ export const SOLID: Record<string, { r: number; h: number } | undefined> = {
   rock_a: { r: 1.7, h: 2.5 }, rock_b: { r: 1.4, h: 5 }, pillar: { r: 0.8, h: 4.6 }, crystal: { r: 1, h: 2.3 },
   lamp: { r: 0.2, h: 4 }, gear: { r: 1.8, h: 4 }, statue: { r: 1.25, h: 4 }, beacon: { r: 1.45, h: 9 },
   boat: { r: 1.7, h: 2.4 }, shellbig: { r: 0.95, h: 3 }, boiler: { r: 1.5, h: 4.4 }, clock: { r: 1, h: 6.2 }, face: { r: 2.1, h: 3.4 }, hand: { r: 1.1, h: 4 },
+  heap: { r: 1.7, h: 2.6 }, snuffer: { r: 1.2, h: 4.2 }, cups: { r: 1.25, h: 4 }, horse: { r: 1.3, h: 2.6 }, blocks: { r: 1.5, h: 3.4 }, doorway: { r: 1.1, h: 4.4 }, chair: { r: 0.9, h: 5.4 },
   valve: { r: 0.45, h: 1.4 }, forge: { r: 0.8, h: 1.4 }, mailbox: { r: 0.3, h: 1.4 },
   stash: { r: 0.5, h: 0.8 }, chest: { r: 0.7, h: 0.9 }, altar: { r: 0.9, h: 1.1 }, well: { r: 0.95, h: 0.7 }, shrine: { r: 0.9, h: 1.1 }, font: { r: 0.95, h: 0.7 }, cache: { r: 0.7, h: 0.9 },
 };
@@ -122,6 +126,8 @@ export class World {
   heights!: Float32Array;
   /** The vault over an underground level, on the same grid. Null under the open sky. */
   roof: Float32Array | null = null;
+  /** Metres to the edge of the ground, below zero over the emptiness: only in the abyss, where pieces of ground hang in the dark. */
+  edge: Float32Array | null = null;
   /** The same heights without the rock, for whoever looks for a way on foot. */
   footing!: Float32Array;
   /** Trodden roads on the same grid, 0 to 1. */
@@ -152,7 +158,7 @@ export class World {
   readonly sum: number;
   private readonly buckets = new Map<number, Collider[]>();
   private noise!: ReturnType<typeof makeNoise>;
-  private places: Place[] = [];
+  places: Place[] = [];
   private links: [number, number][] = [];
 
   constructor(readonly seed: number, readonly stage: number, readonly level: Level = planRun(seed)[stage], dump?: Dump) {
@@ -194,9 +200,10 @@ export class World {
     this.clearings = [];
     this.buckets.clear();
     this.noise = makeNoise(Math.floor(rng() * 2 ** 31));
-    const ground = layGround(this.level, this.biome, rng, this.noise);
+    const ground = this.level.land === "abyss" ? layVoid(this.level, rng, this.noise) : layGround(this.level, this.biome, rng, this.noise);
     this.heights = ground.heights;
     this.roof = ground.roof;
+    this.edge = ground.edge;
     this.footing = this.walkable();
     this.trail = ground.trail;
     this.places = ground.places;
@@ -272,13 +279,13 @@ export class World {
       this.solid(kind, x, z, 1);
     };
     for (const turn of [Math.PI - 0.55, Math.PI + 0.55]) put("door", gate.x + Math.cos(from + turn) * 17, gate.z + Math.sin(from + turn) * 17, 4);
-    put("font", gate.x + Math.cos(from + Math.PI / 2) * 14, gate.z + Math.sin(from + Math.PI / 2) * 14, 3);
+    // Water that washes the foul off stands only behind a master.
+    if (isLair(this.level.depth ?? 1)) put("font", gate.x + Math.cos(from + Math.PI / 2) * 14, gate.z + Math.sin(from + Math.PI / 2) * 14, 3);
     // Room for a small camp: the crew rests here while the floor is quiet.
     put("hearth", gate.x + Math.cos(from - Math.PI / 2) * 12, gate.z + Math.sin(from - Math.PI / 2) * 12, 6);
     // Stores lie away from the robot's way: whoever wants them leaves the light.
     const rail = railOf(this);
-    const off = (x: number, z: number) => Math.min(...rail.map((p) => Math.hypot(p.x - x, p.z - z)));
-    const halls = this.places.slice(2).map((p) => ({ p, d: off(p.x, p.z) })).filter((o) => o.d > 11 && this.walk.far(o.p.x, o.p.z) < Infinity).sort((q, w) => q.d - w.d);
+    const halls = this.places.slice(2).map((p) => ({ p, d: offRail(rail, p.x, p.z) })).filter((o) => o.d > 11 && this.walk.far(o.p.x, o.p.z) < Infinity).sort((q, w) => q.d - w.d);
     for (const { p } of halls.slice(0, 6)) put("cache", p.x, p.z, 4);
     this.scatterProps(rng);
   }
@@ -338,6 +345,7 @@ export class World {
     const add = (v: number) => { h = Math.imul(h ^ Math.round(v * 32), 0x01000193); };
     for (const v of this.heights) add(v);
     for (const v of this.roof ?? []) add(v);
+    for (const v of this.edge ?? []) add(v);
     for (const c of this.colliders) { add(c.x); add(c.z); add(c.y1); }
     for (const p of [...this.pois, ...this.pads, ...this.vents]) { add(p.x); add(p.z); add(p.y); }
     return h >>> 0;
@@ -385,6 +393,7 @@ export class World {
   }
 
   height(x: number, z: number) {
+    if (this.edge && this.sample(this.edge, x, z) < 0) return VOID;
     return this.sample(this.heights, x, z);
   }
   /** Height of the vault, endless under the open sky. */
@@ -395,13 +404,14 @@ export class World {
   room(x: number, z: number) {
     return this.roof ? this.sample(this.roof, x, z) - this.sample(this.heights, x, z) : Infinity;
   }
-  /** Is this grid point inside the rock? */
+  /** Is this grid point inside the rock, or off the ground of the abyss? */
   rock(k: number) {
-    return this.roof !== null && this.roof[k] - this.heights[k] < 1;
+    return (this.roof !== null && this.roof[k] - this.heights[k] < 1) || (this.edge !== null && this.edge[k] < 0);
   }
 
   private walkable() {
-    const { heights, roof } = this;
+    const { heights, roof, edge } = this;
+    if (edge) return heights.map((h, k) => (edge[k] < 0.5 ? VOID : h));
     return roof ? heights.map((h, k) => (roof[k] - h < 3 ? VOID : h)) : heights;
   }
 
@@ -490,6 +500,9 @@ export class World {
     const rest = this.places.filter((p) => p.k === "spot");
     // The best of the floating rocks carry a chest each.
     const rocks = this.islets.filter((o) => o.r > 4.2 && this.walk.far(o.x, o.z) < Infinity && o.y - this.height(o.x, o.z) < 14);
+    // Nobody can reach a rock without a pad that throws there.
+    const lifts = new Map(rocks.map((o) => [o, this.lift(o)]));
+    for (let i = rocks.length - 1; i >= 0; i--) if (!lifts.get(rocks[i])) rocks.splice(i, 1);
     let high = this.many(this.level.secrets ?? 1, 0.8) * Math.sign(this.level.secrets ?? 1);
     const lone = 60 * this.scale ** 0.4;
     for (const kind of kinds) {
@@ -497,6 +510,12 @@ export class World {
       if (kind === "chest" && high > 0 && rocks.length) {
         high--;
         const [o] = rocks.splice(Math.floor(rng() * rocks.length), 1);
+        const pad = lifts.get(o);
+        if (pad) {
+          this.pads.push(pad);
+          // Nothing grows in the way of the throw.
+          for (const k of [0, 0.25, 0.5]) this.clearings.push({ x: pad.x + (o.x - pad.x) * k, z: pad.z + (o.z - pad.z) * k, r: 2.6 });
+        }
         this.addPoi(kind, o.x, o.z, rng() * TAU, undefined, o.y);
         this.addCollider({ t: "c", x: o.x, z: o.z, r: 0.7, y0: o.y - 0.5, y1: o.y + 0.9 });
         continue;
@@ -651,6 +670,8 @@ export class World {
 
   private scatterProps(rng: Rng) {
     const wood = this.level.land === "forest";
+    // The robot must have a clean road, and nothing may stand where it would walk through it.
+    const rail = this.level.depth ? railOf(this) : null;
     const place = (list: readonly string[], count: number, minGap: number, s0: number, s1: number, tree = false) => {
       const own = new Spread(minGap);
       for (let n = 0, tries = 0; n < count && tries < count * 30; tries++) {
@@ -659,6 +680,7 @@ export class World {
         if (this.onTrail(x, z) || !this.free(x, z, tree ? 1.5 : 2.5, tree ? 3 : 6) || this.normal(x, z).y < 0.8) continue;
         // Trees gather in groves instead of an even sprinkle.
         if (tree && !wood && this.noise.fbm(x * 0.03 + 50, z * 0.03, 2) < -0.06) continue;
+        if (rail && offRail(rail, x, z) < 3.6) continue;
         if (!own.add(x, z)) continue;
         const model = list[Math.floor(rng() * list.length)];
         const s = range(rng, s0, s1);
@@ -680,7 +702,7 @@ export class World {
     };
     place(this.biome.landmarks, this.many(11, 1.6), 26, 0.95, 1.6);
     const many = { few: 0.55, normal: 1, many: 1.25 }[this.level.trees ?? "normal"];
-    place(this.biome.trees, Math.round(LAND[this.level.land].trees * many * this.scale ** 1.9), wood ? 4.6 : 5, wood ? 0.95 : 0.75, wood ? 1.7 : 1.45, true);
+    place(this.biome.trees, Math.round((this.level.land === "abyss" ? 60 : LAND[this.level.land].trees) * many * this.scale ** 1.9), wood ? 4.6 : 5, wood ? 0.95 : 0.75, wood ? 1.7 : 1.45, true);
     place(this.biome.props, this.many(62, 1.7), 11, 0.8, 1.7);
     if (this.level.depth) return;
     this.lightRoads();
@@ -765,6 +787,39 @@ export class World {
         clear = this.vault(px, pz) > h + 2.2 && this.height(px, pz) < h + (k > 19 ? 1 : -1.5) && !this.islets.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + 0.5 && Math.abs(o.y - o.r * 0.3 - h) < o.r * 0.5 + 2);
       }
       if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
+    }
+    return null;
+  }
+
+  /** A pad on the ground that throws onto a floating rock, from the first side where the way up is free. */
+  private lift(o: Islet): Pad | null {
+    for (const d of [13, 16, 19, 22, 25]) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TAU + d;
+        const x = o.x - Math.cos(a) * d;
+        const z = o.z - Math.sin(a) * d;
+        if (this.walk.far(x, z) === Infinity || !this.free(x, z, 2.5, 3) || this.normal(x, z).y < 0.93) continue;
+        const y = this.height(x, z);
+        const up = o.y - y;
+        if (up < 4 || up > 24) continue;
+        const vy = Math.sqrt(2 * RISE * (up + 5));
+        const rise = vy / RISE;
+        const top = up + 5;
+        // It comes down beside the chest, not on its lid.
+        const time = rise + Math.sqrt((2 * 5) / FALL);
+        const v = (d - 1.8) / time;
+        let clear = true;
+        for (let k = 1; k <= 30 && clear; k++) {
+          const t = (time * k) / 30;
+          const h = y + (t < rise ? vy * t - (RISE * t * t) / 2 : top - (FALL * (t - rise) ** 2) / 2);
+          const px = x + Math.cos(a) * v * t;
+          const pz = z + Math.sin(a) * v * t;
+          clear = this.vault(px, pz) > h + 2.2 && this.height(px, pz) < h + 0.3
+            && !this.resolve({ x: px, y: h + 0.3, z: pz }, 0.6, 1.8, 0)
+            && !this.islets.some((q) => Math.hypot(q.x - px, q.z - pz) < q.r + 0.7 && h + 2 > q.y - q.r * 0.6 && h < q.y - (q === o ? 0.05 : 0));
+        }
+        if (clear) return { x, y, z, vx: Math.cos(a) * v, vy, vz: Math.sin(a) * v };
+      }
     }
     return null;
   }
@@ -899,20 +954,6 @@ export class World {
     if (l < 0.5) return true;
     return !this.raycast(a, { x: dx / l, y: dy / l, z: dz / l }, l - 0.3);
   }
-}
-
-/** The way of the robot through a floor of the abyss: corners, and metres walked up to each. */
-export function railOf(w: World): { x: number; z: number; s: number }[] {
-  const flow = new Flow(w.footing, w.arena.x, w.arena.z);
-  const out = [{ x: w.spawn.x, z: w.spawn.z, s: 0 }];
-  for (let i = 0; i < 300; i++) {
-    const p = out[out.length - 1];
-    const q = flow.next(w, p.x, p.z);
-    const d = q ? Math.hypot(q.x - p.x, q.z - p.z) : 0;
-    if (!q || d < 0.01) break;
-    out.push({ ...q, s: p.s + d });
-  }
-  return out;
 }
 
 function inside(c: Collider, x: number, z: number, pad: number) {

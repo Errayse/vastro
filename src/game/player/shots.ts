@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { assertNever, type V3 } from "../core/util";
 import { ENEMIES } from "../data/enemies";
 import { gunDef } from "../data/gear";
+import { KNACK } from "../data/moves";
 import { isFlying, type Element, type FlyingKind, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import type { EnemyView } from "../render/actors";
@@ -22,6 +23,8 @@ export interface OwnShot {
   home: number;
   /** Enemies it may still pass through or turn to. For arrows, discs and needles `dmg` is a multiplier of the weapon. */
   pierce?: number;
+  /** A coal thrown out by another one: it throws no more. */
+  small?: true;
   /** Where the trail starts: the muzzle, while the shot itself flies along the eye line. */
   from?: V3;
 }
@@ -181,7 +184,7 @@ export class Shots {
       s.trail -= dt;
       if (s.trail <= 0) {
         s.trail = 0.022;
-        fx.burst(s.p, { n: 1, color: 0xfff0c0, color2: OWN[s.kind].color, speed: 0.8, size: s.kind === "fireball" ? 0.9 : s.kind === "nade" ? 0.4 : 0.22, life: 0.32, drag: 3 });
+        fx.burst(s.p, { n: 1, color: 0xfff0c0, color2: OWN[s.kind].color, speed: 0.8, size: s.kind === "fireball" ? 0.9 : s.small ? 0.2 : s.kind === "nade" ? 0.4 : 0.22, life: 0.32, drag: 3 });
       }
       let hit: { p: V3; v: EnemyView | null } | null = null;
       const foe = this.g.combat?.targets(s.p, d, step + 0.1, 0.28)[0];
@@ -382,6 +385,16 @@ export class Shots {
     return best;
   }
 
+  /** A direct hit breaks the coal: pieces of it fall around. */
+  private scatter(s: Live, p: V3) {
+    const { coals, dmg, r } = KNACK.launcher;
+    const turn = Math.random() * Math.PI * 2;
+    for (let i = 0; i < coals; i++) {
+      const a = turn + (i / coals) * Math.PI * 2;
+      this.own({ kind: "nade", p: { ...p, y: p.y + 0.5 }, v: { x: Math.cos(a) * 6, y: 7.5, z: Math.sin(a) * 6 }, grav: 17, r: s.r * r, dmg: s.dmg * dmg, el: s.el, life: 2, home: 0, small: true });
+    }
+  }
+
   private impact(s: Live, p: V3, v: EnemyView | null) {
     switch (s.kind) {
       case "arrow":
@@ -397,7 +410,9 @@ export class Shots {
         this.g.fx.element(p, s.kind === "nade" && s.el === "none" ? "fire" : s.el, s.r || 5);
         this.g.audio.play(s.kind === "nade" ? "explosion" : "explosion_big", { at: p, vol: s.kind === "nade" ? 0.8 : 0.75 });
         this.g.shakeAt(p, 0.5);
-        if (s.mine) this.g.send({ k: "boom", p, r: s.r, dmg: Math.round(s.dmg), el: s.el, kb: 9, fx: false, rx: 1 + (this.g.build.alchemy ?? 0) });
+        const own = this.g.volcano(s.dmg, s.el);
+        if (s.mine && s.kind === "nade" && v && !s.small) this.scatter(s, p);
+        if (s.mine) this.g.send({ k: "boom", p, r: s.r, dmg: Math.round(own.dmg), el: own.el, kb: 9, fx: false, rx: 1 + (this.g.build.alchemy ?? 0) });
         break;
       case "fly":
         this.g.fx.burst(p, { n: 5, color: 0xffffff, color2: 0xffe07a, speed: 5, size: 0.25, life: 0.3, streak: 1 });

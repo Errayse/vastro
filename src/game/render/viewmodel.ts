@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { Spring } from "../core/spring";
 import { clamp, clamp01, damp, lerp, smoothstep } from "../core/util";
 import type { ClassId } from "../data/classes";
+import type { Gesture } from "../data/moves";
 import type { GunGear, SkinId } from "../data/gear";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { weaponMesh } from "./actors";
@@ -11,6 +12,7 @@ import { aimUniforms, disposeGun, ironEye, type Eye } from "./dress";
 import { BEATS, blowAt, FENCES, HOLDS, mirrored, type Blow, type Fence, type Key } from "./holds";
 import { shared } from "./materials";
 import { surfaces } from "./surface";
+import { leave, wait } from "./wings";
 
 /** A weapon ready for the hands. */
 interface Held {
@@ -37,6 +39,8 @@ export interface HandState {
   charge: number;
   visible: boolean;
   guard?: number;
+  /** The stoker's boiler door: what it can still take and how hot it is, 0 to 1. */
+  door?: { left: number; heat: number } | null;
   /** The aim button is held. */
   aim?: boolean;
   /** Where the shots go on the screen, from -1 to 1. */
@@ -55,26 +59,42 @@ const UNDER = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().m
 /** Over a handle, palm down. */
 const OVER = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)));
 
-const TRAIL = 40;
-const TRAIL_LIFE = 0.13;
-/** The light a blade leaves in the air, in the space of the eye. */
+const TRAIL = 64;
+const TRAIL_LIFE = 0.3;
+/** The strokes a blade leaves in the air, in the space of the eye: torn lines that hang for a moment after the blade is gone. */
 class Trail {
   readonly mesh: THREE.Mesh;
   private readonly at = new Float32Array(TRAIL * 6);
   private readonly age = new Float32Array(TRAIL * 2).fill(9);
+  /** How far the tip had come, so that the tears stay where they are while the stroke grows. */
+  private readonly run = new Float32Array(TRAIL * 2);
   private n = 0;
   constructor() {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(this.at, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute("aAge", new THREE.BufferAttribute(this.age, 1).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute("aRun", new THREE.BufferAttribute(this.run, 1).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute("aEdge", new THREE.BufferAttribute(Float32Array.from({ length: TRAIL * 2 }, (_, i) => i % 2), 1));
     g.setIndex(Array.from({ length: TRAIL - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3]).flat());
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: new THREE.Color() }, uK: { value: 1 } },
-      vertexShader: "attribute float aAge, aEdge; varying float vA, vE; void main(){ vA = aAge; vE = aEdge; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: `varying float vA, vE; uniform vec3 uC; uniform float uK;
-        void main(){ float a = clamp(1.0 - vA, 0.0, 1.0); float edge = smoothstep(0.0, 0.85, vE) * smoothstep(1.0, 0.95, vE); float hot = smoothstep(0.78, 0.95, vE) * smoothstep(1.0, 0.96, vE);
-          gl_FragColor = vec4((uC * edge * 0.55 + (uC + 0.5) * hot * 0.9) * a * a * uK, 1.0); }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: new THREE.Color() }, uK: { value: 1 }, uSeed: { value: 0 }, uMist: surfaces.uMist },
+      vertexShader: "attribute float aAge, aEdge, aRun; varying float vA, vE, vR; void main(){ vA = aAge; vE = aEdge; vR = aRun; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `varying float vA, vE, vR; uniform vec3 uC; uniform float uK, uSeed; uniform sampler2D uMist;
+        // One stroke of a dry brush: it thins and tears as it grows old.
+        float stroke(float at, float w, float row, float old) {
+          float n = texture2D(uMist, vec2(vR * 0.55 + uSeed, row + uSeed)).z;
+          float body = smoothstep(0.3, 0.5, n + 0.42 - old * 1.05);
+          return smoothstep(w * body, w * body * 0.55, abs(vE - at)) * step(0.02, body);
+        }
+        void main(){
+          float a = clamp(vA, 0.0, 1.0);
+          // A crescent: thin at the blade, full behind it, thin again where it dies.
+          float full = smoothstep(-0.12, 0.3, a) * (1.0 - 0.6 * a);
+          float s = stroke(0.86, 0.15 * full, 0.13, a) + stroke(0.6, 0.055 * full, 0.47, a * 1.2 + 0.24) * 0.8 + stroke(0.42, 0.03 * full, 0.81, a * 1.3 + 0.34) * 0.65;
+          float veil = smoothstep(0.1, 0.9, vE) * smoothstep(1.0, 0.96, vE) * (1.0 - a) * (1.0 - a) * 0.16;
+          // White where the blade has just been, its own colour behind, an ember at the end.
+          vec3 c = mix(uC + 0.55, uC, smoothstep(0.0, 0.45, a)) * mix(1.25, 0.5, a);
+          gl_FragColor = vec4((c * s + uC * veil) * smoothstep(1.0, 0.8, a) * uK, 1.0); }`,
     }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
@@ -83,6 +103,9 @@ class Trail {
   add(root: THREE.Vector3, tip: THREE.Vector3) {
     this.at.copyWithin(6, 0, (TRAIL - 1) * 6);
     this.age.copyWithin(2, 0, (TRAIL - 1) * 2);
+    const far = this.n ? this.run[0] + Math.hypot(tip.x - this.at[9], tip.y - this.at[10], tip.z - this.at[11]) : 0;
+    this.run.copyWithin(2, 0, (TRAIL - 1) * 2);
+    this.run[0] = this.run[1] = far;
     this.at.set([root.x, root.y, root.z, tip.x, tip.y, tip.z]);
     this.age[0] = this.age[1] = 0;
     this.n = Math.min(TRAIL, this.n + 1);
@@ -93,15 +116,19 @@ class Trail {
     const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
     u.uC.value.set(color);
     u.uK.value = power;
+    u.uSeed.value = Math.random();
   }
   update(dt: number) {
     let live = 0;
+    // The hands turn a corner in the middle of a blow; the stroke rounds it off, as a brush would.
+    for (let i = 1; i < this.n - 1; i++) for (let k = 0; k < 6; k++) this.at[i * 6 + k] = this.at[i * 6 + k] * 0.4 + (this.at[i * 6 + k - 6] + this.at[i * 6 + k + 6]) * 0.3;
     for (let i = 0; i < this.n * 2; i++) if ((this.age[i] += dt / TRAIL_LIFE) < 1) live++;
     // What was never written lies on the last real place, so that no stray corner is drawn.
     for (let i = Math.max(this.n, 1); i < TRAIL; i++) for (let k = 0; k < 6; k++) this.at[i * 6 + k] = this.at[(Math.max(this.n, 1) - 1) * 6 + k];
+    this.run.fill(this.run[(Math.max(this.n, 1) - 1) * 2], Math.max(this.n, 1) * 2);
     this.mesh.visible = live > 2;
     if (!this.mesh.visible) return;
-    this.mesh.geometry.getAttribute("position").needsUpdate = this.mesh.geometry.getAttribute("aAge").needsUpdate = true;
+    for (const k of ["position", "aAge", "aRun"]) this.mesh.geometry.getAttribute(k).needsUpdate = true;
   }
   dispose() {
     this.mesh.geometry.dispose();
@@ -119,6 +146,33 @@ const SR = new THREE.Vector3();
 const SL = new THREE.Vector3();
 const X = new THREE.Vector3(1, 0, 0);
 
+/** Broken arcs that turn around a growing heart and close in on it; a full charge sends rings out. */
+function COIL() {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.44), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+    uniforms: { uC: { value: new THREE.Color() }, uK: { value: 0 }, uFull: { value: 0 }, uTime: shared.uTime },
+    vertexShader: "varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `varying vec2 vU; uniform vec3 uC; uniform float uK, uFull, uTime;
+      float arc(float r, float a, float at, float turn, float len) {
+        float t = fract((a + turn) / 6.2832) / len;
+        float w = 0.035 * smoothstep(0.0, 0.7, t) * smoothstep(1.0, 0.85, t);
+        return smoothstep(0.012, 0.0, abs(r - at) - w) * step(t, 1.0) * step(0.002, w);
+      }
+      void main(){
+        float r = length(vU), a = atan(vU.y, vU.x);
+        float near = mix(0.8, 0.34, uK);
+        float v = arc(r, a, near, -uTime * 9.0, 0.3) + arc(r, a, near * 1.17, -uTime * 6.5 - 2.4, 0.17) + arc(r, a, near * 0.8, uTime * 11.0 + 1.0, 0.2);
+        float heart = smoothstep(0.02, 0.0, r - 0.13 * uK);
+        float halo = pow(max(0.0, 1.0 - r / (0.2 + 0.4 * uK)), 2.0) * uK;
+        float p = fract(uFull * 1.5);
+        float ring = uFull > 0.0 ? smoothstep(0.03, 0.0, abs(r - 0.2 - 0.75 * p)) * (1.0 - p) : 0.0;
+        gl_FragColor = vec4(uC * (v * 1.3 + halo * 0.9 + ring * 0.8) * smoothstep(0.0, 0.2, uK) + (uC + 0.6) * heart * 1.1 + 0.35 * v * uK, 1.0); }`,
+  }));
+  m.renderOrder = 9;
+  m.visible = false;
+  return m;
+}
+
 /** The star of a shot seen from behind, and two crossed tongues that run forward from the muzzle. */
 function FLASH() {
   const face = new THREE.PlaneGeometry(0.44, 0.44);
@@ -135,6 +189,11 @@ export class ViewModel {
   private readonly flash: THREE.Mesh;
   private readonly light: THREE.PointLight;
   private readonly palm: THREE.Mesh;
+  /** Light that gathers at the end of a weapon while it is being charged. */
+  private readonly coil: THREE.Mesh;
+  /** How hot the weapon is: blows, shots and a gathered charge heat it. */
+  private heat = 0;
+  private readonly tint = new THREE.Color();
   private readonly shell: THREE.Mesh;
   private readonly trail: Trail;
   private arms: Arms | null = null;
@@ -167,6 +226,8 @@ export class ViewModel {
   private poseL: Key = REST;
   private drawn = 0;
   private guard = 0;
+  private doorK = 0;
+  private door: { root: THREE.Group; grate: THREE.MeshBasicMaterial } | null = null;
 
   /** `look` tells how a weapon left the bench, `who` whose arms these are. */
   private warm = 3;
@@ -223,7 +284,8 @@ export class ViewModel {
     this.shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.04, 6, 14), new THREE.MeshStandardMaterial({ color: 0xc08a48, metalness: 0.9, roughness: 0.3, emissive: 0xffa040, emissiveIntensity: 0.25 }));
     this.shell.visible = false;
     this.trail = new Trail();
-    this.root.add(this.flash, this.palm, this.shell, this.trail.mesh);
+    this.coil = COIL();
+    this.root.add(this.flash, this.palm, this.shell, this.trail.mesh, this.coil);
   }
 
 
@@ -237,6 +299,7 @@ export class ViewModel {
       this.root.remove(this.arms.right.mesh, this.arms.left.mesh);
       this.arms.dispose();
     }
+    if (cls === "stoker") this.door ??= boilerDoor(this.root);
     this.arms = makeArms(cls, skin);
     this.root.add(this.arms.right.mesh, this.arms.left.mesh);
   }
@@ -294,6 +357,7 @@ export class ViewModel {
     if (id === this.cur && !fresh) return;
     if (id !== this.cur) {
       this.swapT = 0;
+      this.heat = 0;
       this.blow = null;
       this.sight = 0;
       this.poseR = FENCES[id]?.rest ?? REST;
@@ -338,20 +402,21 @@ export class ViewModel {
     this.back.k = 300 / w;
     this.rise.k = 230 / w;
     this.flashT = 1;
+    this.heat = Math.min(0.9, this.heat + 0.2 * kick);
     const u = (this.flash.material as THREE.ShaderMaterial).uniforms;
     u.uC.value.set(color);
     u.uR.value = Math.random() * 6;
     this.light.color.set(color);
   }
 
-  /** Blow `step` of a series (0, 1, 2), or the strong one after a held button. */
-  swing(step: number, heavy: boolean, dur: number) {
+  /** Blow `step` of a series (0, 1, 2), the strong one after a held button, or one outside the series. */
+  swing(step: number, heavy: boolean | Exclude<Gesture, "chain">, dur: number) {
     const f = FENCES[this.cur];
     if (!f) return;
     const i = ((step % 3) + 3) % 3;
-    const b = heavy ? f.heavy : f.chain[i];
+    const b = typeof heavy === "string" ? f[heavy] : heavy ? f.heavy : f.chain[i];
     const who = heavy ? "both" : (f.pair?.[i] ?? "r");
-    const big = heavy || i === 2;
+    const big = !!heavy || i === 2;
     this.blow = { r: who !== "l" ? b : null, l: f.pair && who !== "r" ? (b.map(mirrored) as unknown as Blow) : null, fromR: this.poseR, fromL: this.poseL, t: 0, dur: Math.max(0.12, dur), big };
     this.trail.start(WEAPONS[this.cur].color, big ? 1.25 : 0.85);
     this.drawn = 0;
@@ -359,6 +424,7 @@ export class ViewModel {
   /** The blade met something: it stops for a blink. `hard` is stone and iron, which throw it back. */
   struck(power: number, hard = false) {
     this.stop = Math.max(this.stop, 0.035 + 0.045 * power);
+    this.heat = Math.max(this.heat, (hard ? 0.35 : 0.6) + 0.4 * power);
     this.sink.v -= 0.5 * power;
     this.roll.v += (Math.random() - 0.5) * 6 * power;
     if (!hard) return;
@@ -449,11 +515,13 @@ export class ViewModel {
         h.twin.position.z += back * 0.42;
         h.twin.quaternion.premultiply(Q);
       }
+      this.shut(dt, o, h);
       h.hold.updateMatrix();
       this.pose(dt, h, o, blade);
       this.muzzleLocal(this.flash.position);
       this.flash.quaternion.copy(h.hold.quaternion);
       if (blade) this.streak();
+      this.glow(dt, h, o, blade);
       // A telescope fills the view: the weapon itself would only be in the way.
       if (h.eye.kind === "scope" && this.sight > 0.86) this.root.position.y = -9;
     }
@@ -461,7 +529,7 @@ export class ViewModel {
     // Everything that lights up only now and then is drawn unseen at first, so that no blow or spell waits for its shader.
     if (this.warm > 0 && this.root.visible) {
       this.warm--;
-      for (const m of [this.trail.mesh, this.palm, this.shell]) {
+      for (const m of [this.trail.mesh, this.palm, this.shell, this.coil]) {
         if (m.visible) continue;
         m.visible = true;
         m.scale.setScalar(m === this.trail.mesh ? 1 : 1e-4);
@@ -503,7 +571,42 @@ export class ViewModel {
     place(h.hold, this.poseR);
     if (h.twin) place(h.twin, this.poseL);
   }
+  /** The boiler door rises before the hero on his left arm, the weapon makes way for it. */
+  private shut(dt: number, o: HandState, h: Held) {
+    this.doorK = damp(this.doorK, o.door ? 1 : 0, o.door ? 26 : 14, dt);
+    if (!this.door) return;
+    const { root, grate } = this.door;
+    root.visible = this.doorK > 0.02;
+    if (!root.visible) return;
+    const k = this.doorK;
+    const push = this.back.x;
+    root.position.set(-0.12 + this.swayX * 0.6, -0.72 + 0.54 * k + this.swayY * 0.6 + this.sink.x * 0.3, -0.62 + push * 0.5);
+    root.rotation.set(-0.06 + push * 0.4, 0.16, 0.05 + this.roll.x * 0.12);
+    const heat = o.door?.heat ?? 0;
+    const flicker = 0.85 + 0.15 * Math.sin(this.breath * 23);
+    // A door about to give way glows red instead of gold.
+    grate.color.setRGB(0.5 + 2.6 * heat * flicker, 0.16 + 1.2 * heat * flicker * (0.35 + 0.65 * (o.door?.left ?? 1)), 0.05 + 0.35 * heat);
+    h.hold.position.x += 0.1 * k;
+    h.hold.position.y -= 0.09 * k;
+    h.hold.position.z += 0.05 * k;
+  }
   private steps: { from: number; to: number } | null = null;
+
+  /** Heat in the metal and the charge at the end of it. */
+  private glow(dt: number, h: Held, o: HandState, blade: boolean) {
+    this.heat = Math.max(0, this.heat * Math.exp(-(blade ? 5 : 2.6) * dt) - 0.02 * dt);
+    this.tint.set(WEAPONS[this.cur].color);
+    const hot = Math.max(this.heat, o.charge * 0.85);
+    (h.gun.userData.hot as { value: THREE.Vector4 } | undefined)?.value.set(this.tint.r, this.tint.g, this.tint.b, hot < 0.01 ? 0 : hot);
+    this.coil.visible = o.charge > 0.02;
+    if (!this.coil.visible) return;
+    this.muzzleLocal(this.coil.position);
+    this.coil.scale.setScalar((blade ? 0.8 : 1) * lerp(1, 0.6, this.sight));
+    const u = (this.coil.material as THREE.ShaderMaterial).uniforms;
+    u.uC.value.copy(this.tint);
+    u.uK.value = o.charge;
+    u.uFull.value = o.charge > 0.98 ? u.uFull.value + dt : 0;
+  }
 
   private streak() {
     const s = this.steps;
@@ -517,7 +620,7 @@ export class ViewModel {
     if (!blow) return;
     const tip = (-length * 0.5 - w.grip[0]) * w.scale;
     const root = tip * (this.cur === "hammer" || this.cur === "scythe" ? 0.62 : 0.3);
-    const n = Math.min(14, Math.ceil((s.to - s.from) / 0.03));
+    const n = Math.min(28, Math.ceil((s.to - s.from) / 0.016));
     for (let i = 1; i <= n; i++) {
       const [x, y, z, yaw, pitch, roll] = blowAt(from, blow, lerp(s.from, s.to, i / n));
       Q2.setFromEuler(E.set(pitch, yaw, roll));
@@ -586,6 +689,13 @@ export class ViewModel {
       }
       this.shell.visible = r > 0.45 && r < 0.82;
     }
+    if (this.door && this.doorK > 0.05) {
+      P.lerp(P2.copy(this.door.root.position).add(SL.set(-0.06, -0.03, 0.1)), this.doorK);
+      SL.set(-0.23, -0.36, 0.1);
+      Q.slerp(Q2.setFromEuler(E.set(0.9, -0.2, 0.5)), this.doorK);
+      grip = GRIPS.fist;
+      flat = false;
+    }
     if (this.throwT < 1) {
       const t = this.throwT;
       const k = Math.sin(Math.min(1, t * 1.25) * Math.PI) * 0.999;
@@ -625,12 +735,44 @@ export class ViewModel {
     this.scene.clear();
     this.clearGuns();
     this.arms?.dispose();
+    if (this.door) leave(this.door.root);
+    this.door?.root.traverse((m) => {
+      if (!(m instanceof THREE.Mesh)) return;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    });
     this.trail.dispose();
-    for (const m of [this.flash, this.palm, this.shell]) {
+    for (const m of [this.flash, this.palm, this.shell, this.coil]) {
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();
     }
   }
+}
+
+/** The door of a boiler: a round iron plate in a brass rim, rivets, a hinge and a grate with the fire behind it. */
+function boilerDoor(parent: THREE.Group) {
+  const root = new THREE.Group();
+  const iron = new THREE.MeshStandardMaterial({ color: 0x4b4f5c, metalness: 0.85, roughness: 0.42 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc8954a, metalness: 0.95, roughness: 0.28 });
+  const grate = new THREE.MeshBasicMaterial({ color: 0x55200a });
+  const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
+    const mesh = new THREE.Mesh(g, m);
+    mesh.position.set(x, y, z);
+    root.add(mesh);
+  };
+  const flat = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2);
+  add(flat(new THREE.CylinderGeometry(0.225, 0.225, 0.02, 48)), iron);
+  add(new THREE.TorusGeometry(0.225, 0.016, 12, 56), brass);
+  add(new THREE.TorusGeometry(0.115, 0.009, 10, 40), brass, 0, 0.02, 0.012);
+  add(new THREE.CircleGeometry(0.11, 32), grate, 0, 0.02, 0.0115);
+  for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(0.009, 2 * Math.sqrt(0.11 ** 2 - (i * 0.036) ** 2), 0.012), iron, i * 0.036, 0.02, 0.015);
+  const rivets = Array.from({ length: 14 }, (_, i) => new THREE.SphereGeometry(0.009, 10, 8).translate(Math.cos((i / 14) * Math.PI * 2) * 0.185, Math.sin((i / 14) * Math.PI * 2) * 0.185, 0.012));
+  add(mergeGeometries(rivets), brass);
+  add(new THREE.CapsuleGeometry(0.012, 0.12, 6, 12), brass, 0.232, 0, 0);
+  parent.add(root);
+  // The first block of a fight must not wait for its shader.
+  wait(root);
+  return { root, grate };
 }
 
 /** How long the blade stays where the blow left it, waiting for the next one: a share of the blow. */

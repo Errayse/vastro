@@ -61,8 +61,12 @@ export class Skills {
   }
   /** Damage of abilities follows the island, the tree and the damage cards. */
   private get power() {
+    return this.g.stats.skill * this.might;
+  }
+  /** The same for the tricks of the right button. */
+  get might() {
     const { stats, stage } = this.g;
-    return stats.skill * spellScale(stage) * (0.5 + 0.5 * Math.max(stats.dmg, stats.spell));
+    return spellScale(stage) * (0.5 + 0.5 * Math.max(stats.dmg, stats.spell));
   }
 
   // ------------------------------------------------------------ multipliers
@@ -83,8 +87,8 @@ export class Skills {
     const { build, body } = this.g;
     let m = 0;
     if (this.cls === "runner") m += clamp01((body.speed - 9) / 11) * (0.35 + 0.2 * (build.r_wind ?? 0));
-    if (this.has("storm")) m += lerp(-0.3, 0.5, clamp01(body.speed / 13));
-    if (this.has("airborne") && !body.grounded) m += 0.25;
+    if (this.has("storm")) m += lerp(-0.3, 0.6, clamp01(body.speed / 13));
+    if (this.has("airborne") && !body.grounded) m += 0.3;
     if (build.g_heat) m += this.heat * 0.01;
     if (build.recoil) m += body.grounded ? -0.1 : 0.35;
     if (build.berserk) m += 0.7 * this.g.wounds;
@@ -108,7 +112,7 @@ export class Skills {
 
   /** Multiplier of the next blade swing; a riposte is spent on it. */
   blade(): number {
-    const m = (1 + 0.05 * this.fury) * (this.riposteT > 0 ? 2 : 1);
+    const m = (1 + 0.03 * this.fury) * (this.riposteT > 0 ? 2 : 1);
     this.riposteT = 0;
     return m;
   }
@@ -271,20 +275,6 @@ export class Skills {
     }
     if (seen.size) audio.play("spell_chain", { vol: 0.8 });
   }
-  kicked(enemy: number) {
-    const { build, body, enemies, audio, fx } = this.g;
-    const v = enemies.views.get(enemy);
-    if (!build.harpoon || !v) return;
-    const c = center(v);
-    this.g.boom(c, 3, 150 * this.g.stats.dmg * spellScale(this.g.stage), "none", 16, false);
-    fx.explosion(c, 2.6, 0x7cf0dc);
-    audio.play("hook_strike");
-    this.g.shake(0.4);
-    body.hookCd = 0;
-    body.v.y = 10;
-    body.jumpsLeft = Math.max(body.jumpsLeft, 1);
-    body.invuln = Math.max(body.invuln, 0.35);
-  }
 
   // ------------------------------------------------------------ ability
 
@@ -342,6 +332,7 @@ export class Skills {
     this.g.vm.cast(def.color);
     this.g.shake(0.25);
     this.cd = this.max = def.skill.cd * this.g.stats.skillCd;
+    this.g.lessons?.did("skill");
     this.g.send({ k: "fx", fx: { f: "skill", c: this.cls, p: round(at), b: (this.cls === "runner" ? [{ x: at.x + look.x * 13, y: at.y + look.y * 13, z: at.z + look.z * 13 }] : marks).slice(0, 24).map(round) } });
   }
 
@@ -462,7 +453,7 @@ export class Skills {
       const a = Math.random() * 6.28;
       fx.burst({ x: body.p.x + Math.cos(a) * 1.6, y: body.p.y + 0.1, z: body.p.z + Math.sin(a) * 1.6 }, { n: 1, color: 0xffe9b0, color2: 0xffb45c, speed: 0.1, up: 2, size: 0.13, life: 0.8, drag: 0.4 });
     }
-    body.haste = build.berserk ? 1 + 0.25 * this.g.wounds : 1;
+    body.haste = (build.berserk ? 1 + 0.25 * this.g.wounds : 1) * this.g.tricks.slow;
 
     this.sweep();
     this.trails(dt, stats.spell);

@@ -1,10 +1,11 @@
 import { makeRng } from "../core/util";
-import { ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
+import { DEEP_FOES, ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
 import { PLACED, type Quest } from "./story";
 
 /** The lie of the land: it decides how the level plays, not only how it looks. */
 export const LANDS = ["hills", "mountains", "forest", "canyon", "archipelago", "ring", "cave"] as const;
-export type LandType = (typeof LANDS)[number];
+/** The abyss is not for the list of levels: the game makes its floors itself. */
+export type LandType = (typeof LANDS)[number] | "abyss";
 export const SIZES = ["small", "medium", "large", "huge"] as const;
 export const RELIEFS = ["low", "normal", "high"] as const;
 export const AMOUNTS = ["few", "normal", "many"] as const;
@@ -176,7 +177,7 @@ export function planRun(seed: number): readonly Level[] {
 export const MAX_DEPTH = 9999;
 const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "depth", "rule", "enemies", "events", "delve", "haven"];
 /** Foes the errands bring themselves, and the target of the camp range. */
-const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy"];
+const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy", ...DEEP_FOES];
 export const ROAMERS: readonly EnemyId[] = ENEMY_IDS.filter((id) => !ENEMIES[id].boss && !GUESTS.includes(id));
 
 /** What is wrong with a description, in words that say how to mend it. Empty when it is fine. Descriptions also come from other players. */
@@ -193,25 +194,25 @@ export function levelProblems(v: unknown): string[] {
   say(l.chapter === 0 || l.chapter === 1 || l.chapter === 2, "chapter: 0, 1 или 2, то есть первый, второй или третий остров рейса.");
   text("name", 28);
   text("lore", 160);
-  word("land", LANDS, true);
+  word("land", l.depth === undefined ? LANDS : ["abyss"], true);
   word("size", SIZES);
   word("relief", RELIEFS);
   word("paths", AMOUNTS);
   word("trees", AMOUNTS);
   word("mood", MOODS);
   word("rule", RULES, true);
-  say(l.depth === undefined || (Number.isInteger(l.depth) && (l.depth as number) >= 1 && (l.depth as number) <= MAX_DEPTH && l.land === "cave"), "depth: целое число от 1, только для land: \"cave\". Ярусы бездны игра делает сама.");
+  say(l.depth === undefined || (Number.isInteger(l.depth) && (l.depth as number) >= 1 && (l.depth as number) <= MAX_DEPTH ), "depth: целое число от 1. Ярусы бездны игра делает сама.");
   say(l.land !== "cave" || l.rule !== "gaze", "rule: gaze не работает в cave, под землёй нет неба. Выберите tide или geysers.");
   say(l.haven === undefined || (typeof l.haven === "boolean" && l.land === "cave"), "haven: true или false, и только для cave.");
   say(l.delve === undefined || (typeof l.delve === "boolean" && l.land === "cave"), "delve: true или false, и только для cave. В список уровней его ставить не нужно.");
   say(l.secrets === undefined || [0, 1, 2, 3].includes(l.secrets as number), "secrets: 0, 1, 2 или 3.");
   const foes = typeof l.enemies === "object" && l.enemies !== null && !Array.isArray(l.enemies) ? Object.entries(l.enemies) : [];
   for (const [id, w] of foes) {
-    say((ROAMERS as readonly string[]).includes(id), `enemies: ${id.slice(0, 40)} нельзя. Можно: ${ROAMERS.join(", ")}.`);
+    say((ROAMERS as readonly string[]).includes(id) || (l.depth !== undefined && id !== "heart" && (DEEP_FOES as readonly string[]).includes(id)), `enemies: ${id.slice(0, 40)} нельзя. Можно: ${ROAMERS.join(", ")}.`);
     say(typeof w === "number" && w > 0 && w <= 10, `enemies.${id.slice(0, 40)}: число больше 0 и не больше 10.`);
   }
   say(foes.length >= 3, "enemies: нужно хотя бы три вида врагов.");
-  say(foes.some(([id]) => id === "shade" || id === "doll"), "enemies: добавьте shade или doll, без них в начале уровня некому выходить.");
+  say(l.depth !== undefined || foes.some(([id]) => id === "shade" || id === "doll"), "enemies: добавьте shade или doll, без них в начале уровня некому выходить.");
   const ev = l.events;
   say(Array.isArray(ev) && ev.length === 2 && ev[0] !== ev[1] && ev.every((q) => (PLACED as readonly unknown[]).includes(q)), `events: два разных поручения из списка: ${PLACED.join(", ")}.`);
   return out;

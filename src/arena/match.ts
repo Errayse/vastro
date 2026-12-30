@@ -319,7 +319,7 @@ export class ArenaMatch {
     this.reloadT = this.charge = 0;
     // Built now, while nobody is swinging at the hero.
     if (gun) this.s.vm.ready([this.blade, gun]);
-    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол ${this.key("swap")} или колесом, целиться ${this.key("hook")}`);
+    if (gun) this.note(`${ITEMS[gun].name} за спиной: сменить клинок на ствол ${this.key("swap")} или колесом, целиться ${this.key("trick")}`);
   }
 
   /** The match has been decided. */
@@ -755,7 +755,7 @@ export class ArenaMatch {
     const at = onScreen(cam, this.body.look());
     vm.update(dt || real * 0.0001, {
       // A gun has nothing to block with, so the button of the block raises it to the eye.
-      aim: control && !!def && (input.down("hook") || input.down("aim")), at, aspect: cam.aspect,
+      aim: control && !!def && (input.down("trick") || input.down("aim")), at, aspect: cam.aspect,
       speed: this.body.speed, grounded: this.body.grounded, sliding: this.body.sliding, dx: free ? input.dx : 0, dy: free ? input.dy : 0,
       reload: def && this.reloadT > 0 ? 1 - this.reloadT / def.reload : 0, vy: this.body.v.y, charge: this.charge, guard: this.guardK, visible: !this.dead && !this.over && !this.build,
     });
@@ -763,7 +763,7 @@ export class ArenaMatch {
     this.look(real);
     overlay.draw(dt, cam, {
       crosshair: !this.dead && ui.modal === "none" && !ui.map && !this.over, markers: ui.map || ui.modal !== "none" ? [] : this.markers(), chart: null, yaw: this.body.yaw, charge: this.charge,
-      spread: ((def ? def.spread : 0.02) + this.bloom) * steadied(vm.aiming), hookReady: false, hookAim: false, aiming: vm.aiming, at,
+      spread: ((def ? def.spread : 0.02) + this.bloom) * steadied(vm.aiming), mark: false, aiming: vm.aiming, at,
     });
     if (ui.modal === "none" || ui.modal === "pause") {
       if (!ui.map && ui.modal === "none") this.sheet.bars(cam, this.bars());
@@ -913,7 +913,7 @@ export class ArenaMatch {
     if (this.armed && !gun) this.draw(false);
     const was = this.guard;
     const left = this.hud?.guard ?? 1;
-    this.guard = control && !this.armed && this.s.input.down("hook") && this.fireT < 0.12 && left > (was ? 0 : 0.15);
+    this.guard = control && !this.armed && this.s.input.down("trick") && this.fireT < 0.12 && left > (was ? 0 : 0.15);
     if (this.guard !== was) {
       if (this.guard) this.s.audio.play("weapon_swap", { vol: 0.35, rate: 1.5 });
       this.tell();
@@ -1038,12 +1038,12 @@ export class ArenaMatch {
       }
       return;
     }
+    const big = heavy || this.step === 2;
     for (const { m, c, d } of hits) {
       const l = Math.max(0.5, d);
       const p = { x: c.x - ((m.x - eye.x) / l) * Math.min(m.r, l) * 0.6, y: c.y, z: c.z - ((m.z - eye.z) / l) * Math.min(m.r, l) * 0.6 };
-      fx.impact(p, { x: -look.x, y: 0.3, z: -look.z }, WEAPONS[id].color, true);
+      fx.impact(p, { x: -look.x, y: 0.3, z: -look.z }, WEAPONS[id].color, true, big ? 2.2 : 1.6);
     }
-    const big = heavy || this.step === 2;
     this.s.overlay.hitmark(big);
     audio.play("blade_hit", { vol: big ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 200, 0.8, 1.3), gap: 0.04 });
     this.shake(big ? 0.4 : 0.16);
@@ -1273,7 +1273,7 @@ export class ArenaMatch {
       BUILDABLE.forEach((k, i) => {
         if (input.hit(`pick${i + 1}` as "pick1")) this.build = k;
       });
-      if (input.hit("hook")) this.build = null;
+      if (input.hit("trick")) this.build = null;
       else if (input.hit("fire")) this.place();
     }
     if (input.hit("ping")) {

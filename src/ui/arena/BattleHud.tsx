@@ -70,7 +70,7 @@ export function BattleHud({ game, s, a }: { game: Game; s: UiState; a: ArenaUi }
             <Gun id={m.armed && m.gun ? m.gun : m.blade} />
             <div>
               <span style={{ color: hex(m.infuse ? CORE_INFO[m.infuse.core].color : WEAPONS[m.blade].color) }}>{WEAPONS[m.armed && m.gun ? m.gun : m.blade].name}</span>
-              {m.gun ? <small><kbd>{key("swap")}</kbd> {WEAPONS[m.armed ? m.blade : m.gun].name}{m.armed && <> <kbd>{key("hook")}</kbd> прицел</>}</small> : <small><kbd>{key("hook")}</kbd> блок</small>}
+              {m.gun ? <small><kbd>{key("swap")}</kbd> {WEAPONS[m.armed ? m.blade : m.gun].name}{m.armed && <> <kbd>{key("trick")}</kbd> прицел</>}</small> : <small><kbd>{key("trick")}</kbd> блок</small>}
             </div>
             {m.armed && m.gun
               ? <><b className={m.ammo <= m.mag * 0.25 ? "low" : ""}>{m.reloading > 0 ? <i style={bar(m.reloading)} /> : m.ammo}</b><em>/{m.mag}</em></>
@@ -83,10 +83,10 @@ export function BattleHud({ game, s, a }: { game: Game; s: UiState; a: ArenaUi }
           {m.stunned && <p className="hint">Ты оглушён</p>}
           {m.capture && <div className="battle-capture" style={tone(m.capture.mine ? "#8dffc4" : "#ff8ea2")}><b>{m.capture.text}</b><div><i style={bar(m.capture.k)} /></div></div>}
           {m.prompt.map((p) => <div key={p.key} className={p.bad ? "prompt bad" : "prompt"}><kbd>{key(p.key)}</kbd>{p.text}</div>)}
-          {!m.build && m.pick < 0 && !m.capture && !m.prompt.length && m.time < 45 && <p className="hint">{m.time < 22 ? <><kbd>{key("fire")}</kbd> удар, держи для сильного. <kbd>{key("hook")}</kbd> блок: подними вовремя и отобьёшь</> : <><kbd>{key("perks")}</kbd> купи первые вещи, <kbd>{key("build")}</kbd> строить, <kbd>{key("map")}</kbd> карта</>}</p>}
+          {!m.build && m.pick < 0 && !m.capture && !m.prompt.length && m.time < 45 && <p className="hint">{m.time < 22 ? <><kbd>{key("fire")}</kbd> удар, держи для сильного. <kbd>{key("trick")}</kbd> блок: подними вовремя и отобьёшь</> : <><kbd>{key("perks")}</kbd> купи первые вещи, <kbd>{key("build")}</kbd> строить, <kbd>{key("map")}</kbd> карта</>}</p>}
         </div>
         {m.pick >= 0 && !m.build && !a.map && <Pick m={m} cls={me.cls} />}
-        {m.build && <Build m={m} put={key("fire")} off={key("hook")} />}
+        {m.build && <Build m={m} put={key("fire")} off={key("trick")} />}
         {m.respawn > 0 && a.modal !== "end" && (
           <div className="downed" role="status"><b>Ты погас</b><span>Вернёшься на базу через {Math.ceil(m.respawn)} с. <kbd>{key("perks")}</kbd> открыть лавку</span></div>
         )}

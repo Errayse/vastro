@@ -5,7 +5,7 @@ import type { Enemy, HostSim } from "./host";
 import { ES, type PlayerState } from "./protocol";
 
 /** Picks the next boss move without repeating the last one. */
-function nextMove(sim: HostSim, e: Enemy, count: number) {
+export function nextMove(sim: HostSim, e: Enemy, count: number) {
   e.move = (e.move + 1 + Math.floor(sim.rng() * (count - 1))) % count;
   e.sub = 0;
 }

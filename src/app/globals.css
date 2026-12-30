@@ -132,6 +132,8 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 @keyframes line-star { from { scale: 0.88; rotate: -4deg; } to { scale: 1.06; rotate: 4deg; } }
 .line-gem { position: absolute; top: 50%; left: 0; width: 2.9rem; translate: 0 -50%; } .line-gem:last-child { left: auto; right: 0; }
 .boot > p { position: relative; } .boot p { color: var(--paper); text-shadow: 0 0 0.5rem #000; }
+/* Short waits pass without it. */
+.veil { z-index: 20; background: var(--night); align-content: center; animation: boot-late 0.3s 0.25s both; }
 /* Plain CSS, so the hint appears even when the scripts never start. */
 .boot .boot-late { max-width: 32em; animation: boot-late 0.4s 12s both; }
 @keyframes boot-late { from { opacity: 0; } }
@@ -322,10 +324,12 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .ammo { display: flex; align-items: flex-end; gap: 0.3rem; } .ammo .gun { width: 8.4rem; height: 4.2rem; margin-right: 0.6rem; } .ammo > div { display: grid; text-align: right; margin-right: 0.8rem; font-weight: 600; } .ammo small { font-weight: 400; color: #dcd9d2; }
 .ammo b { font-size: 3.1rem; line-height: 0.85; min-width: 1.3em; text-align: right; } .ammo b.low { color: var(--red); } .ammo b i { display: block; height: 0.4rem; margin-bottom: 1rem; width: 3.6rem; background: var(--amber); transform-origin: left; } .ammo em { font-style: normal; color: #dcd9d2; }
 .seal { width: 1em; height: 1em; vertical-align: -0.12em; margin-right: 0.35rem; }
-.hud-bottom { left: 50%; bottom: 27vh; translate: -50% 0; text-align: center; }
+.hud-bottom { left: 50%; bottom: 27vh; translate: -50% 0; display: grid; justify-items: center; gap: 1.4rem; text-align: center; white-space: nowrap; }
 .prompt { display: flex; align-items: center; gap: 1.1rem; min-height: 2.75em; font: 400 1.4rem/1.1 var(--display); color: #fff3d6; text-shadow: var(--halo-hot); border-image: var(--blade) 0 44 fill / 0 2.75em; padding: 0 2.9em 0 0; }
 .prompt kbd { position: relative; isolation: isolate; width: 3.4rem; height: 3.4rem; margin-left: -0.6rem; padding: 0; background: none; box-shadow: none; font: 700 1.35rem/1 var(--text); color: #fff; text-shadow: 0 1px 3px #071030, 0 0 0.6em #071030; } .prompt kbd::before { background: linear-gradient(-45deg, #f2a53a, #ffd98f calc(var(--p) * 100%), #1b4a94 0); } .prompt.bad { color: #ffb3bf; }
-.hint { font-size: 1.15rem; font-weight: 500; }
+/* A lesson of the first run: the key and what it does. The star lights up once the player has done it. */
+.hint { position: relative; display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 0.7rem 3.4rem; font: 400 1.3rem/1.3 var(--display); background: linear-gradient(90deg, transparent, rgb(14 28 72 / 0.8) 14% 86%, transparent); border-block: 1px solid; border-image: linear-gradient(90deg, transparent, #d9a765 20% 80%, transparent) 1; text-shadow: 0 1px 3px #050812, var(--halo); animation: speech 0.25s; } .hint kbd { font-size: 1rem; }
+.hint::after { content: ""; position: absolute; left: 50%; bottom: -0.9rem; width: 1.7rem; height: 1.7rem; translate: -50% 0; background: var(--gem) center / contain no-repeat; transition: scale 0.25s; } .hint-done { color: #ffe9b8; text-shadow: var(--halo-hot); } .hint-done::after { background: var(--star) center / contain no-repeat; scale: 2.6; }
 .downed { left: 50%; top: 34%; translate: -50% 0; text-align: center; display: grid; gap: 0.4rem; } .downed b { font: 400 3rem/1 var(--display); color: #ffc3cd; } .downed span { font-size: 1.15rem; }
 .banner { position: absolute; top: 19%; left: 0; right: 0; text-align: center; padding: 0 2rem; text-shadow: 0 2px 14px rgb(5 8 18 / 0.9); animation: banner 0.6s cubic-bezier(0.2, 0.9, 0.3, 1); }
 .ui > .banner, .ui > .toasts { pointer-events: none; }
@@ -371,6 +375,7 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 .card-epic, .card-legendary { animation-duration: 0.75s; } .deal { position: relative; display: flex; } .deal-legendary::before, .deal-epic::before, .deal-divine::before { content: ""; position: absolute; inset: -5rem; z-index: -1; background: repeating-conic-gradient(color-mix(in srgb, var(--c) 42%, transparent) 0 6deg, transparent 6deg 24deg); mask: radial-gradient(closest-side, #000 45%, transparent); animation: spin 24s linear infinite; pointer-events: none; } .deal-epic::before { opacity: 0.45; }
 @keyframes spin { to { rotate: 1turn; } }
 .card-price { display: grid; width: 100%; margin-top: auto; padding-top: 0.5rem; border-top: 1px solid var(--line); color: #ff9cab; font-weight: 600; } .card-price small { color: var(--soft); font-weight: 400; }
+.card-way { color: color-mix(in srgb, var(--c) 70%, #fff); font-weight: 700; font-size: 0.95rem; } .cards-head .card-way { display: block; font-size: 1.15rem; }
 .card-foot { display: grid; justify-items: center; gap: 0.35rem; color: var(--soft); font-size: 0.92rem; margin-top: auto; padding-bottom: 0.6rem; } .card-price + .card-foot { margin-top: 0.3rem; }
 .card-key { position: absolute; bottom: -1.1rem; left: 50%; translate: -50% 0; font-size: 1.15rem; min-width: 2.3rem; height: 2.3rem; }
 .build { display: flex; flex-wrap: wrap; gap: 0.7rem; max-width: 46rem; justify-content: center; } .build li { position: relative; line-height: 0; } .build .art { width: 2.8rem; height: 2.8rem; border-radius: 50%; box-shadow: 0 0 0 2px var(--c), 0 0 0 4px var(--night); } .build b { position: absolute; right: -0.35rem; bottom: -0.35rem; font-size: 0.78rem; line-height: 1; background: var(--night); color: var(--brass-lit); box-shadow: 0 0 0 1px var(--brass-dark); padding: 0.18rem 0.35rem; }
@@ -423,18 +428,20 @@ output { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* the abyss */
 .gloom { position: absolute; inset: 0; pointer-events: none; opacity: var(--dark); background: radial-gradient(ellipse at 50% 50%, transparent 22%, rgb(20 6 40 / 0.72) 62%, rgb(4 0 10 / 0.97)); transition: opacity 0.12s linear; }
-.lampion { display: grid; justify-items: center; gap: 0.45rem; width: 23rem; } .lampion-head { display: flex; gap: 0.8rem; align-items: baseline; } .lampion-head b { font: 400 1.6rem/1.1 var(--display); color: #ffe3a8; text-shadow: var(--halo); } .lampion-head span { color: var(--soft); }
+.lampion { display: grid; justify-items: center; gap: 0.45rem; width: 23rem; } .lampion-head { white-space: nowrap; display: flex; gap: 0.8rem; align-items: baseline; } .lampion-head b { font: 400 1.6rem/1.1 var(--display); color: #ffe3a8; text-shadow: var(--halo); } .lampion-head span { color: var(--soft); }
 .fire { position: relative; width: 100%; height: 1.15rem; background: linear-gradient(#0a1a44, #1f4d9c); box-shadow: 0 0 0 1px #c79a5f, 0 0 0 3px rgb(6 10 28 / 0.6); } .fire i { display: block; height: 100%; background: linear-gradient(#ffe08a, #ff7a2a); transform-origin: left; transition: transform 0.25s linear; } .fire span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.85rem; font-weight: 700; line-height: 1; text-shadow: 0 1px 3px #000, 0 0 4px #000; }
 .boss .lampion { width: 16rem; height: auto; margin-top: 0.9rem; background: none; box-shadow: none; } .boss .lampion-head { display: none; } .boss .lampion .fire { height: 0.95rem; margin: 0; } .boss .fire i { background: linear-gradient(#ffe08a, #ff7a2a); } .boss .fire span { color: #fff; }
 .lampion.low .fire { animation: link-lost 0.4s ease-in-out infinite alternate; } .lampion.low .fire i { background: linear-gradient(#ff9a8a, #d8283c); }
 .lampion ul { display: flex; gap: 1.3rem; font-weight: 700; font-size: 1.1rem; } .lampion li { display: flex; align-items: center; gap: 0.4rem; } .lampion .art { width: 1.7rem; height: 1.7rem; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--brass-dark); } .lampion kbd { font-size: 0.8rem; }
 .dark-warn { color: #d9b8ff; font-weight: 600; }
+.chase { font: 400 1.35rem/1.1 var(--display); color: #dcd2ff; text-shadow: 0 0 0.8rem #000; } .chase.near { color: #ff8f7a; animation: link-lost 0.3s ease-in-out infinite alternate; } .on-edge { color: #ffb27a; font-weight: 700; text-shadow: var(--halo-hot); }
+.lull { position: absolute; left: 50%; top: 27%; translate: -50% 0; display: grid; justify-items: center; gap: 0.3rem; } .lull b { font: 400 clamp(2.6rem, 5vw, 4.4rem)/1 var(--display); color: #e6dcff; text-shadow: 0 0 1.6rem rgb(150 110 255 / 0.9), 0 0 0.3rem #000; } .lull span { color: #fff; text-shadow: 0 1px 4px #000; } .lull-1 b { font-size: clamp(1.8rem, 3vw, 2.6rem); } .lull-2 b { animation: link-lost 0.9s ease-in-out infinite alternate; }
 .stoke { width: min(66rem, 100%); display: grid; grid-template-columns: 1fr auto; gap: 1.4rem; align-items: center; }
 .ware-bot { min-height: 0; display: grid; grid-template-columns: 4.2rem 1fr; column-gap: 0.9rem; align-content: start; } .ware-bot .art { width: 4.2rem; aspect-ratio: 1; grid-row: 1 / 3; margin: 0; } .ware-bot > span:not(.lamps), .ware-bot em { grid-column: 1 / -1; }
 .foul { width: min(56rem, 100%); display: grid; gap: 0.8rem; } .foul li { display: grid; grid-template-columns: 4.6rem 1fr auto auto; gap: 1.1rem; align-items: center; } .foul .art { width: 4.6rem; height: 4.6rem; border-radius: 50%; box-shadow: 0 0 0 2px var(--c), 0 0 0 4px var(--night); } .foul div { display: grid; gap: 0.15rem; } .foul b { font: 400 1.25rem/1.15 var(--display); color: var(--c); } .foul em { font-style: normal; color: #ff9cab; } .foul button { display: flex; align-items: center; gap: 0.35rem; }
 /* Gifts of the dark and of the star are cards of their own colour. */
 .card-corrupt { background: linear-gradient(color-mix(in srgb, var(--c) 34%, #1a0b38), #0d0722 62%); } .card-corrupt .card-rank { color: #fff; z-index: 1; } .card-corrupt .card-art { isolation: isolate; } .card-corrupt .card-art::before { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(ellipse at 50% 110%, rgb(122 31 208 / 0.65), transparent 65%); }
-.card-corrupt .card-price { padding-bottom: 0.9rem; } .deal-divine::before { inset: -6rem; } .card-divine { box-shadow: 0 0 0 2px var(--c), 0 0 0 6px var(--night), 0 0 0 7.5px var(--brass-lit), 0 0 4rem rgb(255 216 112 / 0.6); }
+.card-corrupt .card-price { padding-bottom: 0.9rem; } .deal-divine::before { inset: -6rem; } .card-deep { background: linear-gradient(#0c2430, #03080c 62%); box-shadow: 0 0 0 2px var(--c), 0 0 0 6px #03080c, 0 0 0 7px rgb(127 224 255 / 0.5), 0 0 3rem rgb(80 200 255 / 0.35); } .card-deep .card-art { filter: saturate(0.6) contrast(1.15) hue-rotate(12deg); } .card-divine { box-shadow: 0 0 0 2px var(--c), 0 0 0 6px var(--night), 0 0 0 7.5px var(--brass-lit), 0 0 4rem rgb(255 216 112 / 0.6); }
 .end-deep h1 { font-size: clamp(2.8rem, 4.6vw, 4.6rem); } .end-deep section { gap: 1.1rem; }
 .gain-deep .icon { width: 1.8rem; height: 1.8rem; align-self: center; color: #c9a4ff; } .gain-deep b { color: #dcc4ff; }
 

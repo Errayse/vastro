@@ -7,6 +7,7 @@ import type { Letter } from "./data/story";
 import type { Element, WeaponId } from "./data/weapons";
 import type { AbyssUi } from "./player/abyss";
 import type { PowerUi } from "./player/island";
+import type { Lesson } from "./player/lessons";
 import type { Reading } from "./player/meter";
 import type { Spoken } from "./story";
 import type { LobbyPlayer, Phase, RunResult } from "./sim/protocol";
@@ -51,7 +52,7 @@ export interface HudUi {
   dashes: number;
   maxDashes: number;
   dashFill: number;
-  hook: number;
+  trick: { cls: ClassId; k: number; cd: number; on: boolean };
   sparks: number;
   parts: number;
   /** The damage counter of the range. */
@@ -74,13 +75,15 @@ export interface HudUi {
   power: PowerUi | null;
   abyss: AbyssUi | null;
   seal: Element | null;
-  hint: string;
+  hint: Lesson | null;
 }
 export interface UiState {
   screen: Screen;
   modal: Modal;
   loading: number;
   loadingText: string;
+  /** How much of the new place is ready to be drawn, 0 to 1; null when all of it is. */
+  wait: number | null;
   /** The opening film is on, over the menu. */
   intro: boolean;
   /** The title painting covers the island behind the menu. */
@@ -94,7 +97,7 @@ export interface UiState {
   trophy: { list: Trophy[]; left: number } | null;
   letter: Letter | null;
   /** What the font can clean; it sanctifies only one gift. */
-  font: { list: BoonDef[]; price: number; sparks: number; spent: boolean } | null;
+  font: { list: BoonDef[]; fresh: Record<string, number>; price: number; sparks: number; spent: boolean } | null;
   camp: CampTab;
   /** What is being said right now. */
   line: Spoken | null;
@@ -122,7 +125,7 @@ export interface UiState {
 export class Store {
   private listeners = new Set<() => void>();
   state: UiState = {
-    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", intro: false, title: true, hud: null, toasts: [], banner: null, grown: null, cards: null, trophy: null, letter: null, font: null, camp: "bench", line: null, shop: null,
+    screen: "boot", modal: "none", loading: 0, loadingText: "Разжигаем фонари", wait: null, intro: false, title: true, hud: null, toasts: [], banner: null, grown: null, cards: null, trophy: null, letter: null, font: null, camp: "bench", line: null, shop: null,
     build: [], lobby: null, rooms: null, nearby: null, crew: null, link: null, busy: "", error: "", locked: false, map: false, end: null, profileRev: 0,
   };
   readonly get = () => this.state;

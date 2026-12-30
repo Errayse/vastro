@@ -1,5 +1,5 @@
 import { makeRng } from "../core/util";
-import type { EnemyId } from "./enemies";
+import { BELT, beltAt, beltOf, TRIALS, type Trial } from "./belts";
 import type { Level } from "./levels";
 
 /** The little robot that leads the crew down. Its light is all they have. */
@@ -21,7 +21,7 @@ export const BOT_PARTS: readonly BotDef[] = [
   { id: "lean", name: "Экономная горелка", art: "oil", max: 4, desc: "Огонь тратится медленнее", value: (n) => `−${n * 11}%` },
   { id: "shell", name: "Латунный панцирь", art: "shell", max: 3, desc: "Враги рядом выпивают меньше огня", value: (n) => `−${n * 25}%` },
   { id: "legs", name: "Крепкие лапы", art: "step", max: 3, desc: "Идёт быстрее, враги слабее его держат", value: (n) => `+${n * 16}%` },
-  { id: "gun", name: "Искромёт", art: "storm", max: 4, desc: "Бьёт током врагов в круге света", value: (n) => `${n * 45} урона` },
+  { id: "gun", name: "Разрядник", art: "storm", max: 4, desc: "Бьёт током врагов в круге света", value: (n) => `${n * 45} урона` },
   { id: "heart", name: "Тёплое сердце", art: "ember", max: 3, desc: "Лечит всех, кто стоит в свете", value: (n) => `${(n * 0.8).toFixed(1).replace(".", ",")}% в секунду` },
 ];
 export type BotBuild = Record<BotPart, number>;
@@ -36,8 +36,8 @@ export const CARRY = 5;
 export const FLARES = 5;
 export const FLARE = { r: 10, time: 15 };
 /** Seconds of drilling through the floor, and the calm after it. */
-export const DRILL = 26;
-export const CALM = 45;
+export const DRILL = 22;
+export const CALM = 40;
 
 export const tankOf = (b: BotBuild) => FUEL + 30 * b.tank;
 export const burnOf = (b: BotBuild, depth: number, way: Way) => (0.85 + 0.03 * Math.min(depth, 30)) * (1 - 0.11 * b.lean) * (WAYS[way].burn ?? 1);
@@ -66,24 +66,32 @@ export interface WayDef {
 }
 /** Every floor ends with two ways down. */
 export const WAYS: Record<Way, WayDef> = {
-  calm: { name: "Тихий ход", risk: "Просто темно", gain: "Никакой надбавки" },
+  calm: { name: "Тихий ход", risk: "Темно, как везде", gain: "Никакой надбавки" },
   hungry: { name: "Сырой воздух", risk: "Огонь тратится на 40% быстрее", gain: "+4 латуни для Крохи", burn: 1.4, brass: 4 },
   crowd: { name: "Людно", risk: "Врагов в полтора раза больше", gain: "+60% света глубины", crowd: 1.5, pay: 1.6 },
   cruel: { name: "Злая глубина", risk: "Враги бьют на 40% сильнее", gain: "Вдвое больше света глубины", harm: 1.4, pay: 2 },
-  blind: { name: "Слепой ход", risk: "Кроха светит на 30% ближе", gain: "Благословение в конце", light: 0.7, gift: "blessed" },
+  blind: { name: "Тусклый ход", risk: "Кроха светит на 30% ближе", gain: "Благословение в конце", light: 0.7, gift: "blessed" },
   proud: { name: "Старшие", risk: "Много врагов с особой силой", gain: "Ещё одна скверна на выбор", elite: 0.3, gift: "corrupt" },
   fall: { name: "Провал", risk: "Сразу на два яруса глубже", gain: "Свет за оба яруса", skip: 2 },
 };
 
 /** Every fifth floor has a master instead of the drilling. */
 export const isLair = (depth: number) => depth % 5 === 0;
-/** Which gift the crew chooses when a floor is passed. */
-export const giftAt = (depth: number) => (isLair(depth) ? "divine" : depth % 3 === 0 ? "blessed" : "corrupt") as "divine" | "blessed" | "corrupt";
+/** What the crew chooses from when a floor is passed. It turns with the floors, so that every one brings something else. */
+export type Reward = "divine" | "blessed" | "corrupt" | "deep" | "arms";
+export function giftAt(depth: number): Reward {
+  if (isLair(depth)) return "divine";
+  // One whole turn takes two belts.
+  return (["deep", "arms", "corrupt", "deep", "divine", "corrupt", "deep", "blessed", "arms"] as const)[(depth - 1) % 10] ?? "deep";
+}
+/** Foul gifts on a hero make the dark burn hotter, and its light pay better. */
+export const FOUL_BURN = 0.14;
+export const FOUL_PAY = 0.2;
 /** Light of the depth for a passed floor and for those it skipped. It turns into points of the great tree. */
-export function lightFor(depth: number, way: Way) {
+export function lightFor(depth: number, way: Way, foul = 0) {
   let sum = 0;
   for (let i = 0; i < (WAYS[way].skip ?? 1); i++) sum += Math.max(1, depth - i) * 10;
-  return Math.round(sum * (WAYS[way].pay ?? 1));
+  return Math.round(sum * (WAYS[way].pay ?? 1) * (1 + FOUL_PAY * foul));
 }
 export const DEEP_CAP = 20;
 /** Points of the tree for all the light ever carried out. */
@@ -91,34 +99,41 @@ export const deepPoints = (light: number) => Math.min(DEEP_CAP, Math.floor(Math.
 export const lightForPoint = (n: number) => 15 * n * n;
 
 /** How much stronger foes grow with the depth: they never stop. */
-export const deepHp = (depth: number) => (1 + 0.2 * depth) * 1.07 ** Math.max(0, depth - 5);
-export const deepHarm = (depth: number) => (1 + 0.09 * depth) * 1.03 ** Math.max(0, depth - 8);
+export const deepHp = (depth: number) => (1 + 0.22 * depth) * 1.075 ** Math.max(0, depth - 5);
+export const deepHarm = (depth: number) => (1.15 + 0.1 * depth) * 1.035 ** Math.max(0, depth - 8);
 
 /** Darkness burns more with every second in it: share of health a second by the seconds spent. */
 export const DARK_MAX = 20;
-export const darkBurn = (stacks: number, depth: number) => (stacks < 1.5 ? 0 : 0.0075 * stacks * (1 + 0.02 * depth));
+export const darkBurn = (stacks: number, depth: number, foul = 0) => (stacks < 1.5 ? 0 : 0.0085 * stacks * (1 + 0.02 * depth) * (1 + FOUL_BURN * foul));
 
-const POOLS: readonly Partial<Record<EnemyId, number>>[] = [
-  { shade: 5, crab: 1.8, jelly: 1.6, moth: 1.6, wick: 1.4 },
-  { shade: 3.4, wick: 2.6, cog: 2.6, gunner: 1.2, brute: 1.3, mourner: 1 },
-  { doll: 3.4, shade: 3, mourner: 1.8, weaver: 1.4, brute: 1.2, wick: 1.4 },
-];
-const LORE = [
-  "Здесь никогда не было полудня. Держитесь круга света.",
-  "Кто-то дышит в темноте в такт вашим шагам.",
-  "Камень тёплый. Лучше не думать отчего.",
-  "Стены помнят тех, кто шёл без фонаря.",
-  "Свет Крохи виден издалека. Не только вам.",
-] as const;
+/** A foe this weak reels, and can be finished by hand from this near. */
+export const REEL = 0.2;
+export const FINISH_R = 7;
+/** Share of health under which a hero is on the edge, and what it gives. */
+export const EDGE = 0.35;
+export const EDGE_DMG = 0.35;
+
+/** The trial of a floor. The first three belts have an order of their own, below them it is drawn anew. */
+export function trialOf(seed: number, depth: number): Trial {
+  const at = (depth - 1) % BELT;
+  const belt = Math.floor((depth - 1) / BELT);
+  const known: readonly (readonly Trial[])[] = [["siege", "hearts", "chase", "hunt"], ["mute", "chase", "hearts", "hunt"], ["hunt", "siege", "mute", "chase"]];
+  if (belt < known.length) return known[belt][at] ?? "siege";
+  const rng = makeRng(seed ^ Math.imul(belt + 7, 0x9e3779b1));
+  const left = [...TRIALS];
+  const list = Array.from({ length: BELT }, () => left.splice(Math.floor(rng() * left.length), 1)[0]);
+  return list[at];
+}
 
 /** A floor of the abyss: always new, always dark. */
 export function abyssLevel(seed: number, depth: number, way: Way): Level {
-  const rng = makeRng(seed ^ Math.imul(depth, 0x2545f491));
-  const chapter = Math.floor(rng() * 3) as 0 | 1 | 2;
+  const belt = beltOf(depth);
+  const at = beltAt(depth);
   const { name, risk } = WAYS[way];
+  const line = belt.lines[(depth - 1 + (seed & 3)) % belt.lines.length];
   return {
-    id: `abyss-${depth}`, chapter, name: `Бездна. Ярус ${depth}`, lore: way === "calm" ? LORE[Math.floor(rng() * LORE.length)] : `${name}. ${risk}.`,
-    land: "cave", size: "small", paths: "few", secrets: 0, rule: "geysers", depth, enemies: POOLS[chapter], events: ["valves", "forge"],
+    id: `abyss-${depth}`, chapter: (at % 3) as 0 | 1 | 2, name: `${belt.name}. Ярус ${depth}`, lore: way === "calm" ? line : `${name}. ${risk}.`,
+    land: "abyss", size: "small", secrets: 0, rule: "geysers", depth, enemies: belt.foes, events: ["valves", "forge"],
   };
 }
 /** Two different ways; the second one always asks for something. */

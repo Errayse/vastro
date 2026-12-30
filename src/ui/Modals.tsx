@@ -2,7 +2,7 @@ import { useState } from "react";
 import { BATTLE_BINDS, BINDS, label, standsFor, walkKeys } from "@/game/data/binds";
 import { boonOf, TIER } from "@/game/data/boons";
 import { CLASSES } from "@/game/data/classes";
-import { RARITY } from "@/game/data/perks";
+import { ELEMENT_NAMES, lengthOf, PATHS, pathOf, RARITY, stepsOf, type PerkDef } from "@/game/data/perks";
 import { LETTERS } from "@/game/data/story";
 import { ELEMENT_COLOR, WEAPONS, type Element } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
@@ -41,12 +41,22 @@ export function Modals({ game, s }: { game: Game; s: UiState }) {
   }
 }
 
+const wayOf = (p: PerkDef) => (p.path ? `${ELEMENT_NAMES[PATHS[p.path].element]} · ${PATHS[p.path].name}` : "");
+
+/** Where the hero stands on the way of an element, and what is closed because of it. */
+function WayLine({ game }: { game: Game }) {
+  const id = pathOf(game.build);
+  if (!id) return <>Выбери стихию. Остальные закроются, пока не пройдёшь её путь до конца</>;
+  const { name, element, line } = PATHS[id];
+  return <><b className="card-way" style={tone(ELEMENT_COLOR[element])}>{ELEMENT_NAMES[element]} · {name}, {stepsOf(game.build, id)} из {lengthOf(id)}</b> {line}</>;
+}
+
 function Cards({ game, s }: { game: Game; s: UiState }) {
   const c = s.cards;
   if (!c) return null;
   return (
     <div className="modal modal-cards">
-      <header className="cards-head"><h2>{c.title}</h2>{!c.style && <p>{c.tier ? TIER[c.tier].lead : "Выбери осколок"}</p>}</header>
+      <header className="cards-head"><h2>{c.title}</h2>{!c.style && <p>{c.tier ? TIER[c.tier].lead : <WayLine game={game} />}</p>}</header>
       {c.style && <p className="lead">Одна карточка на каждый остров. Она меняет то, как ты двигаешься и дерёшься, и берёт за это плату.</p>}
       <div className="cards" key={c.list.map((p) => p.id).join() + c.left}>
         {c.list.map((p, i) => {
@@ -56,6 +66,7 @@ function Cards({ game, s }: { game: Game; s: UiState }) {
               <span className="card-art"><Art id={p.art ?? p.id} /></span>
               {p.cls && <Face who={p.cls} />}
               <span className="card-rank">{c.style ? "Стиль боя" : c.tier ? TIER[c.tier].name : RARITY[p.rarity].name}</span>
+              {p.path && <small className="card-way" style={tone(ELEMENT_COLOR[PATHS[p.path].element])}>{wayOf(p)}</small>}
               <b>{p.name}</b>
               <span className="card-text">{p.desc}</span>
               {"price" in p && typeof p.price === "string" && <span className="card-price"><small>Плата</small>{p.price}</span>}
@@ -81,10 +92,11 @@ function Trophies({ game, s }: { game: Game; s: UiState }) {
   const t = s.trophy;
   if (!t) return null;
   const now = game.combat?.weapon.name ?? "";
+  const deep = t.list.some((a) => WEAPONS[a.id].deep);
   return (
     <div className="modal modal-cards">
-      <h2>Работа мастера Горна</h2>
-      <p className="lead">Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место оружия «{now}» до конца рейса.</p>
+      <h2>{deep ? "Оружие бездны" : "Работа мастера Горна"}</h2>
+      <p className="lead">{deep ? <>Его никто не делал. Бьёт сильнее всего, что есть наверху, и берёт за это своё. Займёт место оружия «{now}» до конца рейса.</> : <>Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место оружия «{now}» до конца рейса.</>}</p>
       <div className="cards">
         {t.list.map((a, i) => {
           const w = WEAPONS[a.id];
@@ -116,7 +128,7 @@ function LetterSheet({ game, s }: { game: Game; s: UiState }) {
     <div className="modal modal-letter">
       <article className="letter"><h2>{l.title}</h2><p>{l.text}</p></article>
       <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "use")}</kbd> Убрать в карман</button></div>
-      <p className="muted">Найдено писем: {game.profile.letters.length} из {LETTERS.length}. Перечитать можно в меню, раздел «История».</p>
+      {LETTERS.includes(l) && <p className="muted">Найдено писем: {game.profile.letters.length} из {LETTERS.length}. Перечитать можно в меню, раздел «История».</p>}
     </div>
   );
 }
@@ -144,7 +156,8 @@ function Shop({ game, s }: { game: Game; s: UiState }) {
           const color = it.perk ? RARITY[it.perk.rarity].color : "#7dffc8";
           return (
             <button key={`${i}${it.perk?.id ?? it.kind}`} className={it.kind === "perk" ? "ware" : "ware ware-small"} disabled={it.sold || poor} style={tone(color)} onClick={() => game.buy(i)}>
-              <Art id={it.perk?.id ?? (it.kind === "spare" ? "wick" : "swap")} />
+              <Art id={it.perk ? it.perk.art ?? it.perk.id : it.kind === "spare" ? "wick" : "swap"} />
+              {it.perk?.path && <small className="card-way" style={tone(ELEMENT_COLOR[PATHS[it.perk.path].element])}>{wayOf(it.perk)}</small>}
               <b>{it.perk?.name ?? (it.kind === "spare" ? "Запасной фитиль" : "Другой товар")}</b>
               <span>{it.perk?.desc ?? (it.kind === "spare" ? "Ещё одно возвращение в этом рейсе" : "Обновить осколки на прилавке")}</span>
               <em>{it.sold ? "Куплено" : <><Spark />{it.price}</>}</em>

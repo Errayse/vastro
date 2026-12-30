@@ -1,4 +1,60 @@
 {
+ "music_calm_4": {
+  "file": "music_calm_4.mp3",
+  "loop": true,
+  "gain": 0.55,
+  "loopStart": 0.09288,
+  "loopEnd": 29.183787,
+  "dur": 29.276667
+ },
+ "music_combat_4": {
+  "file": "music_combat_4.mp3",
+  "loop": true,
+  "gain": 0.55,
+  "loopStart": 0.09288,
+  "loopEnd": 29.183787,
+  "dur": 29.276667
+ },
+ "music_peak_4": {
+  "file": "music_peak_4.mp3",
+  "loop": true,
+  "gain": 0.55,
+  "loopStart": 0.09288,
+  "loopEnd": 29.183787,
+  "dur": 29.276667
+ },
+ "amb_deep_1": {
+  "file": "amb_deep_1.mp3",
+  "loop": true,
+  "gain": 0.55,
+  "loopStart": 0.09288,
+  "loopEnd": 20.09288,
+  "dur": 20.18576
+ },
+ "amb_deep_2": {
+  "file": "amb_deep_2.mp3",
+  "loop": true,
+  "gain": 0.55,
+  "loopStart": 0.09288,
+  "loopEnd": 20.09288,
+  "dur": 20.18576
+ },
+ "amb_deep_3": {
+  "file": "amb_deep_3.mp3",
+  "loop": true,
+  "gain": 0.5,
+  "loopStart": 0.09288,
+  "loopEnd": 20.09288,
+  "dur": 20.18576
+ },
+ "amb_deep_4": {
+  "file": "amb_deep_4.mp3",
+  "loop": true,
+  "gain": 0.6,
+  "loopStart": 0.09288,
+  "loopEnd": 20.09288,
+  "dur": 20.18576
+ },
  "music_menu": {
   "file": "music_menu.mp3",
   "loop": true,
@@ -1582,5 +1638,205 @@
   "loopStart": 0,
   "loopEnd": 5.424014,
   "dur": 5.424014
+ },
+ "deep_drip": {
+  "file": "deep_drip.mp3",
+  "loop": false,
+  "gain": 0.42,
+  "loopStart": 0,
+  "loopEnd": 3.667143,
+  "dur": 3.667143
+ },
+ "deep_metal": {
+  "file": "deep_metal.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 5.156576,
+  "dur": 5.156576
+ },
+ "deep_breath": {
+  "file": "deep_breath.mp3",
+  "loop": false,
+  "gain": 0.55,
+  "loopStart": 0,
+  "loopEnd": 3.343197,
+  "dur": 3.343197
+ },
+ "deep_bell": {
+  "file": "deep_bell.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 7.080499,
+  "dur": 7.080499
+ },
+ "deep_china": {
+  "file": "deep_china.mp3",
+  "loop": false,
+  "gain": 0.45,
+  "loopStart": 0,
+  "loopEnd": 3.629955,
+  "dur": 3.629955
+ },
+ "deep_whisper": {
+  "file": "deep_whisper.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 3.519841,
+  "dur": 3.519841
+ },
+ "deep_lull": {
+  "file": "deep_lull.mp3",
+  "loop": false,
+  "gain": 0.55,
+  "loopStart": 0,
+  "loopEnd": 6.615034,
+  "dur": 6.615034
+ },
+ "deep_box": {
+  "file": "deep_box.mp3",
+  "loop": false,
+  "gain": 0.45,
+  "loopStart": 0,
+  "loopEnd": 6.588481,
+  "dur": 6.588481
+ },
+ "deep_step": {
+  "file": "deep_step.mp3",
+  "loop": false,
+  "gain": 0.55,
+  "loopStart": 0,
+  "loopEnd": 2.768889,
+  "dur": 2.768889
+ },
+ "deep_sigh": {
+  "file": "deep_sigh.mp3",
+  "loop": false,
+  "gain": 0.75,
+  "loopStart": 0,
+  "loopEnd": 2.254082,
+  "dur": 2.254082
+ },
+ "deep_snuff": {
+  "file": "deep_snuff.mp3",
+  "loop": false,
+  "gain": 0.95,
+  "loopStart": 0,
+  "loopEnd": 2.719524,
+  "dur": 2.719524
+ },
+ "deep_lunge": {
+  "file": "deep_lunge.mp3",
+  "loop": false,
+  "gain": 0.95,
+  "loopStart": 0,
+  "loopEnd": 1.994354,
+  "dur": 1.994354
+ },
+ "deep_slip": {
+  "file": "deep_slip.mp3",
+  "loop": false,
+  "gain": 0.6,
+  "loopStart": 0,
+  "loopEnd": 2.098821,
+  "dur": 2.098821
+ },
+ "deep_slap": {
+  "file": "deep_slap.mp3",
+  "loop": false,
+  "gain": 0.8,
+  "loopStart": 0,
+  "loopEnd": 0.840771,
+  "dur": 0.840771
+ },
+ "deep_sniff": {
+  "file": "deep_sniff.mp3",
+  "loop": false,
+  "gain": 0.6,
+  "loopStart": 0,
+  "loopEnd": 1.700839,
+  "dur": 1.700839
+ },
+ "deep_rise": {
+  "file": "deep_rise.mp3",
+  "loop": false,
+  "gain": 0.9,
+  "loopStart": 0,
+  "loopEnd": 2.736122,
+  "dur": 2.736122
+ },
+ "deep_finish": {
+  "file": "deep_finish.mp3",
+  "loop": false,
+  "gain": 1.0,
+  "loopStart": 0,
+  "loopEnd": 2.033764,
+  "dur": 2.033764
+ },
+ "deep_heart_die": {
+  "file": "deep_heart_die.mp3",
+  "loop": false,
+  "gain": 1.0,
+  "loopStart": 0,
+  "loopEnd": 4.13161,
+  "dur": 4.13161
+ },
+ "deep_beat": {
+  "file": "deep_beat.mp3",
+  "loop": false,
+  "gain": 0.9,
+  "loopStart": 0,
+  "loopEnd": 1.630136,
+  "dur": 1.630136
+ },
+ "deep_wall": {
+  "file": "deep_wall.mp3",
+  "loop": true,
+  "gain": 0.8,
+  "loopStart": 0.09288,
+  "loopEnd": 4.09288,
+  "dur": 4.18576
+ },
+ "bot_hum": {
+  "file": "bot_hum.mp3",
+  "loop": true,
+  "gain": 0.5,
+  "loopStart": 0.09288,
+  "loopEnd": 8.09288,
+  "dur": 8.18576
+ },
+ "heart_loop": {
+  "file": "heart_loop.mp3",
+  "loop": true,
+  "gain": 0.55,
+  "loopStart": 0.09288,
+  "loopEnd": 1.59288,
+  "dur": 1.68576
+ },
+ "shot_vein": {
+  "file": "shot_vein.mp3",
+  "loop": false,
+  "gain": 0.85,
+  "loopStart": 0,
+  "loopEnd": 0.380816,
+  "dur": 0.380816
+ },
+ "shot_maw": {
+  "file": "shot_maw.mp3",
+  "loop": false,
+  "gain": 1.0,
+  "loopStart": 0,
+  "loopEnd": 0.596372,
+  "dur": 0.596372
+ },
+ "shot_pupil": {
+  "file": "shot_pupil.mp3",
+  "loop": false,
+  "gain": 0.5,
+  "loopStart": 0,
+  "loopEnd": 0.234898,
+  "dur": 0.234898
  }
 }

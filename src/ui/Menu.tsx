@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CLASSES } from "@/game/data/classes";
+import { BELTS } from "@/game/data/belts";
 import { DAWNS, LETTERS, TENTH } from "@/game/data/story";
 import { TALKS } from "@/game/data/talks";
 import { chapter, SPEAKERS } from "@/game/story";
@@ -110,6 +111,7 @@ function Solo({ game, back, toHero }: { game: Game; back: () => void; toHero: ()
 
 function Story({ game, back }: { game: Game; back: () => void }) {
   const known = LETTERS.filter((l) => game.profile.letters.includes(l.id));
+  const pages = BELTS.map((b) => b.note).filter((n) => game.profile.notes.includes(n.id));
   const dawns = DAWNS.slice(0, game.profile.dawn);
   const told = TALKS.filter((t) => game.profile.talks.includes(t.id));
   useEffect(() => () => game.voice.stop(), [game]);
@@ -147,6 +149,9 @@ function Story({ game, back }: { game: Game; back: () => void }) {
             </details>
           ))}
         </div>
+        <h3>Листки из бездны: {pages.length} из {BELTS.length}</h3>
+        {pages.length === 0 && <p className="muted">Под подземельями есть спуск ниже. Кто-то ходил туда до вас и оставлял записки в тайниках.</p>}
+        <div className="diary">{pages.map((n) => <details key={n.id}><summary>{n.title}</summary><p>{n.text}</p></details>)}</div>
         <h3>Разговоры у костра: {told.length}</h3>
         {told.length === 0 && <p className="muted">Перед каждым островом трамвай стоит в лагере. Подсядь к Вере или к тому, кто греется у огня.</p>}
         <div className="diary">

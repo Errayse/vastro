@@ -64,6 +64,8 @@ export interface Profile {
   /** Lines of the story already heard and letters already found. */
   heard: string[];
   letters: string[];
+  /** Pages found in the abyss. */
+  notes: string[];
   /** Conversations finished in the camps. */
   talks: string[];
   /** Dawns of the plot: one for every victory, 7 is the finale, 8 is any after it. */
@@ -92,7 +94,7 @@ export const defaultProfile = (): Profile => ({
   kits: {}, mastery: {}, maxDifficulty: 1,
   stats: { runs: 0, wins: 0, kills: 0, bosses: 0, bestTime: 0 },
   settings: { sensitivity: 1, fov: 95, master: 0.8, music: 0.6, sfx: 0.9, voice: 1, quality: "high", autoQuality: true, shake: 1, invertY: false, keys: {}, aim: "cream", aimSize: 1, numbers: true, hud: 1, intro: false },
-  introSeen: false, heard: [], letters: [], talks: [], dawn: 0, last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
+  introSeen: false, heard: [], letters: [], notes: [], talks: [], dawn: 0, last: null, parts: 0, gear: {}, fits: [], charms: [], worn: [], skins: [], skin: {}, finish: {},
 });
 
 export const levelFromXp = (xp: number) => Math.floor(Math.sqrt(xp / 60)) + 1;

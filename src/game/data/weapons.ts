@@ -11,7 +11,8 @@ export const ELEMENT_COLOR: Record<Element, number> = {
 };
 
 export type WeaponId = "revolver" | "smg" | "shotgun" | "rail" | "launcher" | "tesla" | "bow" | "flame" | "disc" | "needle"
-  | "salute" | "spinner" | "match" | "hopper" | "swift" | "twins" | "cannon" | "mine" | "hammer" | "thread" | "pleiad" | "scythe";
+  | "salute" | "spinner" | "match" | "hopper" | "swift" | "twins" | "cannon" | "mine" | "hammer" | "thread" | "pleiad" | "scythe"
+  | "vein" | "maw" | "pupil";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -44,28 +45,38 @@ export interface WeaponDef {
   spin?: number;
   /** Walls a bullet may leave again. */
   bounce?: number;
+  /** Found only in the abyss, and left there. */
+  deep?: true;
+  /** No magazine: every pull takes this share of all health, and every kill gives it back `bloodBack` times over. */
+  blood?: number;
+  /** Every kill fills the magazine and speeds the weapon up. Left hungry, it bites the hand. */
+  hunger?: true;
+  /** Damage gained from the dark inside the hero, up to this much, and how fast firing lets it in. */
+  gloom?: number;
   model: string;
   length: number;
 }
+/** How many shots a kill pays for. */
+export const BLOOD_BACK = 7;
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   revolver: {
     id: "revolver", name: "Искромёт", tag: "Револьвер",
-    desc: "Тяжёлый и честный. Попадания в маску бьют вдвойне больнее.",
+    desc: "Любит точных. После пяти попаданий подряд шестая пуля бьёт в два с половиной раза сильнее и прошивает четверых.",
     kind: "hitscan", auto: false, dmg: 36, rpm: 340, mag: 8, reload: 1.05, spread: 0.003, pellets: 1,
     range: 120, falloff: 45, crit: 0.08, pierce: 0, aoe: 0, charge: 0, kick: 1, color: 0xffb45c, cost: 120,
     model: "w_revolver", length: 0.42,
   },
   smg: {
     id: "smg", name: "Шмель", tag: "Пистолет-пулемёт",
-    desc: "Латунный улей. Жужжит, пока барабан не опустеет.",
+    desc: "Латунный улей. Каждое четырнадцатое попадание выпускает пчелу, и она сама находит врага.",
     kind: "hitscan", auto: true, dmg: 12, rpm: 880, mag: 44, reload: 1.35, spread: 0.018, pellets: 1,
     range: 80, falloff: 26, crit: 0.05, pierce: 0, aoe: 0, charge: 0, kick: 0.28, color: 0xffd34d, cost: 140,
     model: "w_smg", length: 0.6,
   },
   shotgun: {
     id: "shotgun", name: "Гром-труба", tag: "Дробовик",
-    desc: "Три раструба и один очень громкий аргумент.",
+    desc: "Очень громкий аргумент. Убийство в упор возвращает два патрона, а выстрел в воздухе толкает назад.",
     kind: "hitscan", auto: true, dmg: 11, rpm: 105, mag: 6, reload: 1.5, spread: 0.062, pellets: 11,
     range: 42, falloff: 11, crit: 0.05, pierce: 0, aoe: 0, charge: 0, kick: 2.1, color: 0xff9a5c, cost: 160,
     model: "w_shotgun", length: 0.75,
@@ -79,7 +90,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   launcher: {
     id: "launcher", name: "Топка", tag: "Гранатомёт",
-    desc: "Топка на ремне. Угли рвутся при касании.",
+    desc: "Топка на ремне. Уголь, попавший прямо во врага, рассыпается ещё на три.",
     kind: "grenade", auto: true, dmg: 105, rpm: 115, mag: 5, reload: 1.8, spread: 0.005, pellets: 1,
     range: 120, falloff: 120, crit: 0.05, pierce: 0, aoe: 5.2, charge: 0, kick: 1.7, color: 0xff7a2e, cost: 480,
     model: "w_launcher", length: 0.8,
@@ -136,7 +147,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   match: {
     id: "match", name: "Спичка", tag: "Сабля",
-    desc: "Третий удар подряд чиркает и взрывается огнём.",
+    desc: "Длинная и вспыльчивая. Чиркает, поджигает и падает на врага сверху.",
     kind: "melee", auto: true, dmg: 58, rpm: 150, mag: 1, reload: 0, spread: 0.95, pellets: 1,
     range: 3.6, falloff: 9, crit: 0.08, pierce: 5, aoe: 3.4, charge: 0, kick: 0.5, color: 0xff7a3c, cost: 180,
     model: "w_match", length: 0.95,
@@ -157,7 +168,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   twins: {
     id: "twins", name: "Ножницы", tag: "Парные клинки",
-    desc: "Быстрые и короткие. Удар сразу после рывка вдвое сильнее.",
+    desc: "Быстрые и короткие. Не дают врагу отойти, а тебе упасть.",
     kind: "melee", auto: true, dmg: 31, rpm: 290, mag: 1, reload: 0, spread: 0.75, pellets: 1,
     range: 3.1, falloff: 9, crit: 0.18, pierce: 2, aoe: 0, charge: 0, kick: 0.25, color: 0x5fe3d0, cost: 180,
     model: "w_twins", length: 0.6,
@@ -178,7 +189,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   hammer: {
     id: "hammer", name: "Паровой молот", tag: "Кувалда",
-    desc: "Держи, чтобы набрать пар, и отпусти. Полный удар раскидывает всех вокруг.",
+    desc: "Держи, чтобы набрать пар, и отпусти. Полный удар трясёт землю.",
     kind: "melee", auto: true, dmg: 150, rpm: 95, mag: 1, reload: 0, spread: 1.15, pellets: 1,
     range: 4, falloff: 9, crit: 0.05, pierce: 8, aoe: 4.6, charge: 0.6, kick: 1.6, color: 0xffc860, cost: 200,
     model: "w_hammer", length: 1.1,
@@ -199,13 +210,37 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   scythe: {
     id: "scythe", name: "Месяц", tag: "Коса",
-    desc: "Широкий взмах. Каждый задетый враг приближает заклинания на четверть секунды.",
+    desc: "Сначала собирает, потом жнёт. Каждый задетый враг приближает заклинания на четверть секунды.",
     kind: "melee", auto: true, dmg: 72, rpm: 112, mag: 1, reload: 0, spread: 1.4, pellets: 1,
     range: 4.4, falloff: 9, crit: 0.06, pierce: 10, aoe: 0, charge: 0, kick: 0.8, color: 0xb98bff, cost: 200,
     model: "w_scythe", length: 1.2,
   },
+  vein: {
+    id: "vein", name: "Кровосток", tag: "Винтовка на крови",
+    desc: "Магазина нет: стреляет твоим здоровьем. Чем меньше его осталось, тем больнее. Убийство возвращает кровь.",
+    kind: "hitscan", auto: true, dmg: 30, rpm: 400, mag: 1, reload: 0, spread: 0.007, pellets: 1, deep: true, blood: 0.011,
+    range: 110, falloff: 45, crit: 0.1, pierce: 1, aoe: 0, charge: 0, kick: 0.6, color: 0xff3a4e, cost: 0,
+    model: "w_vein", length: 0.95,
+  },
+  maw: {
+    id: "maw", name: "Пасть", tag: "Живой дробовик",
+    desc: "Кусает почти вплотную. Каждое убийство набивает её доверху и злит. Не кормить нельзя: укусит тебя.",
+    kind: "hitscan", auto: true, dmg: 17, rpm: 120, mag: 5, reload: 2.3, spread: 0.1, pellets: 10, deep: true, hunger: true,
+    range: 17, falloff: 6, crit: 0.06, pierce: 1, aoe: 0, charge: 0, kick: 1.9, color: 0x4fe6d8, cost: 0,
+    model: "w_maw", length: 0.9,
+  },
+  pupil: {
+    id: "pupil", name: "Зрачок", tag: "Глядящий луч",
+    desc: "Луч прошивает всех на пути. Чем больше в тебе тьмы, тем он сильнее. Пока смотришь, тьма прибывает.",
+    kind: "beam", auto: true, dmg: 8, rpm: 760, mag: 100, reload: 1.7, spread: 0, pellets: 1, deep: true, gloom: 1.8,
+    range: 65, falloff: 65, crit: 0.06, pierce: 99, aoe: 0, charge: 0, kick: 0.05, color: 0xc07aff, cost: 0,
+    model: "w_pupil", length: 1.1,
+  },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+/** Weapons one can own, and those the abyss lends. */
+export const SHELF = WEAPON_IDS.filter((id) => !WEAPONS[id].deep);
+export const DEEP_ARMS = WEAPON_IDS.filter((id) => WEAPONS[id].deep);
 
 /** Shots that fly on their own: the drawing and the hits live in `Shots`. */
 export const FLYING = ["arrow", "disc", "needle", "star", "ball", "mine", "swift"] as const;

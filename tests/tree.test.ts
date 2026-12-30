@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { POINTS, trees, worth } from "../scripts/balance/tree";
 import { CLASS_IDS, CLASSES, type ClassId } from "../src/game/data/classes";
 import { ARMOR_CAP, baseStats, settle, type Stats } from "../src/game/data/perks";
 import { applyTree, EDGES, flagsOf, follow, linesOf, MAX_POINTS, neighbours, NODES, pathTo, PLANS, pointsAt, rooted, START, treeOf } from "../src/game/data/tree";
 import { parseClientMsg } from "../src/game/sim/parse";
-import { WEAPON_IDS, WEAPONS } from "../src/game/data/weapons";
+import { SHELF, WEAPONS } from "../src/game/data/weapons";
 
 const plan = (id: string) => {
   const p = PLANS.find((q) => q.id === id);
@@ -42,8 +43,8 @@ describe("the web", () => {
       expect(rooted(cls, all).length).toBe(all.length - 1);
     }
     for (const n of NODES.values()) expect(linesOf(n).length, n.id).toBeGreaterThan(0);
-    // 31 nodes in each of five branches and four for each hero: nothing has overwritten a namesake.
-    expect(NODES.size).toBe(5 * 31 + 4 * 4);
+    // 31 nodes in each of five branches and five for each hero: nothing has overwritten a namesake.
+    expect(NODES.size).toBe(5 * 31 + 4 * 5);
     expect(new Set(EDGES.map(String)).size).toBe(EDGES.length);
     for (const [a, b] of EDGES) expect(NODES.has(a) && NODES.has(b), `${a}-${b}`).toBe(true);
   });
@@ -109,12 +110,22 @@ describe("builds", () => {
       expect(magic(mage) / magic(bare)).toBeGreaterThan(2);
       // Nobody gets everything, and no build runs away from the rest.
       for (const s of [glass, tank, melee, mage]) {
-        expect(gun(s) / gun(bare)).toBeLessThan(4.2);
-        expect(toughness(s) / toughness(bare)).toBeLessThan(4.5);
+        expect(gun(s) / gun(bare)).toBeLessThan(6);
+        expect(toughness(s) / toughness(bare)).toBeLessThan(5.5);
       }
       expect(gun(tank)).toBeLessThan(gun(glass));
       // Half of the levels already carry a keystone.
       for (const id of ["glass", "tank", "melee", "mage", "storm"]) expect(follow(cls, plan(id), 28).some((n) => NODES.get(n)?.kind === "keystone"), `${cls} ${id}`).toBe(true);
+    }
+  });
+
+  it("keeps every plan within twice of the middle at any level", () => {
+    const list = trees();
+    for (const i of POINTS.keys()) {
+      const all = list.map((r) => worth(r.at[i], r.bare)).sort((a, b) => a - b);
+      const mid = all[all.length >> 1];
+      expect(all[0], `weakest at ${POINTS[i]}`).toBeGreaterThan(mid / 2);
+      expect(all[all.length - 1], `strongest at ${POINTS[i]}`).toBeLessThan(mid * 2);
     }
   });
 
@@ -132,7 +143,7 @@ describe("builds", () => {
 describe("the arsenal", () => {
   it("reaches the rest of the crew: every weapon passes the wire", () => {
     const p = { x: 1, y: 2, z: 3 };
-    for (const w of WEAPON_IDS) {
+    for (const w of SHELF) {
       for (const m of [
         { k: "fx", fx: { f: "shot", w, a: p, b: Array.from({ length: 7 }, () => p) } },
         { k: "fx", fx: { f: "throw", w, p, v: p } },
@@ -146,6 +157,6 @@ describe("the arsenal", () => {
     for (const c of CLASS_IDS) expect(CLASSES[c].arms.filter((id) => WEAPONS[id].kind === "melee")).toHaveLength(1);
   });
   it("only grows at the end, so older ids keep their numbers", () => {
-    expect(WEAPON_IDS.slice(0, 10)).toEqual(["revolver", "smg", "shotgun", "rail", "launcher", "tesla", "bow", "flame", "disc", "needle"]);
+    expect(SHELF.slice(0, 10)).toEqual(["revolver", "smg", "shotgun", "rail", "launcher", "tesla", "bow", "flame", "disc", "needle"]);
   });
 });

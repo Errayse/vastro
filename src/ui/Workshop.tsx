@@ -2,8 +2,9 @@ import { useState } from "react";
 import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { isNative, kitOf, masteryLevel, ownsSpell, ownsWeapon, PLAYER_COLORS } from "@/game/data/meta";
+import { movesOf } from "@/game/data/moves";
 import { SPELL_IDS, SPELLS, type SpellId } from "@/game/data/spells";
-import { ELEMENT_COLOR, WEAPON_IDS, WEAPONS, type WeaponId } from "@/game/data/weapons";
+import { ELEMENT_COLOR, SHELF, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import { Art, Face, Gun, Lamps, hex, tone } from "./art";
 import { Ember } from "./icons";
@@ -82,8 +83,8 @@ function Gear({ game }: { game: Game }) {
 
   const guns = slot.kind === "w";
   const shown = seen && (guns ? seen in WEAPONS : seen in SPELLS) ? seen : guns ? kit.w[slot.i] : kit.s[slot.i];
-  const own = WEAPON_IDS.filter((id) => isNative(p.cls, id));
-  const rest = WEAPON_IDS.filter((id) => !isNative(p.cls, id)).sort((a, b) => Number(ownsWeapon(p, b)) - Number(ownsWeapon(p, a)));
+  const own = SHELF.filter((id) => isNative(p.cls, id));
+  const rest = SHELF.filter((id) => !isNative(p.cls, id)).sort((a, b) => Number(ownsWeapon(p, b)) - Number(ownsWeapon(p, a)));
   const tile = (id: WeaponId) => (
     <button key={id} className={`ware-tile ${kit.w.includes(id) ? "on" : ""} ${ownsWeapon(p, id) ? "" : "shut"}`} aria-pressed={kit.w.includes(id)} style={tone(WEAPONS[id].color)} onClick={() => weapon(id)}>
       <Gun id={id} /><b>{WEAPONS[id].name}</b>
@@ -142,7 +143,7 @@ function WeaponNote({ game, id, buy }: { game: Game; id: WeaponId; buy: Buy }) {
   const m = masteryLevel(p.mastery[id] ?? 0);
   return (
     <div className="plate note" style={tone(w.color)} key={id}>
-      <div><b>{w.name}</b><span>{w.desc}</span>{m > 0 && <small>Мастерство {m}: +{m * 2}% урона</small>}</div>
+      <div><b>{w.name}</b><span>{w.desc}</span>{movesOf(w.id).map((t) => <small key={t}>{t}</small>)}{m > 0 && <small>Мастерство {m}: +{m * 2}% урона</small>}</div>
       <dl className="gauges">
         <div><dt>Урон</dt><dd><Lamps n={lamps(dps(id), 80, 330)} max={5} label="Урон" /></dd></div>
         <div><dt>Дальность</dt><dd><Lamps n={lamps(Math.min(w.range, 120), 10, 120)} max={5} label="Дальность" /></dd></div>

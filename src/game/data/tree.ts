@@ -41,7 +41,7 @@ export const BRANCH_IDS = Object.keys(BRANCHES) as Branch[];
 /** Rules that numbers cannot express; `Skills` and `Combat` ask for them by name. */
 export type Flag =
   | "opener" | "rage" | "thrift" | "gust" | "dodge" | "airborne" | "resonance" | "second" | "thaw" | "riposte" | "wall" | "chase"
-  | "storm" | "frenzy" | `${ClassId}_${"a" | "b"}`;
+  | "storm" | "frenzy" | `${ClassId}_${"a" | "b" | "c"}`;
 
 export interface NodeDef {
   id: string;
@@ -111,10 +111,10 @@ const WEB: Record<Branch, Sector> = {
     rim: [["Белый жар", "g_heat", { dmg: 0.05 }], ["Белый жар", "g_heat", { dmg: 0.05 }]],
     ks: [
       ["ks_verdict", "Приговор", "mask", { crit: 0.12, critMul: 0.6, noncrit: -0.4 }],
-      ["ks_glass", "Стеклянная душа", "glass", { more: 0.35, hpPct: -0.5, shieldMul: -1 }],
+      ["ks_glass", "Стеклянная душа", "glass", { more: 0.4, hpPct: -0.45, shieldMul: -1 }],
     ],
     crown: ["fire_white", "Добела", "g_chain", { gun: 0.08, critMul: 0.15 }],
-    bridge: ["Стрельба на бегу", "step", { gun: 0.04, speed: 0.015 }],
+    bridge: ["Стрельба на бегу", "step", { gun: 0.06, speed: 0.02 }],
     gate: ["gate_fire", "С разбега", "step", { rate: 0.06, speed: 0.04 }],
   },
   wind: {
@@ -122,7 +122,7 @@ const WEB: Record<Branch, Sector> = {
     l: {
       road: ["Пружина в пятке", "step", { speed: 0.025 }],
       loop: ["На бегу", "recoil", { gun: 0.05 }],
-      n: ["wind_run", "Беглый огонь", "skater", { speed: 0.05, dmg: 0.1 }],
+      n: ["wind_run", "Беглый огонь", "skater", { speed: 0.05, dmg: 0.15 }],
       far: ["Второй вдох", "breath", { rate: 0.03, speed: 0.015 }],
       n2: ["wind_gust", "Порыв", "breath", { dashCd: 0.08 }, "После рывка +30% к темпу на 2 с", "gust"],
     },
@@ -133,14 +133,14 @@ const WEB: Record<Branch, Sector> = {
     },
     r: {
       road: ["Крыло", "wing", { jump: 0.04 }],
-      loop: ["Смазанный трос", "hook", { hookCd: 0.1 }],
+      loop: ["Ловкость рук", "hands", { trickCd: 0.05 }],
       n: ["wind_heels", "Пружинные пятки", "wing", { jumps: 1, jump: 0.05 }],
       far: ["Сквозняк", "glide", { speed: 0.02, dmg: 0.03 }],
-      n2: ["wind_air", "Невесомость", "falling", { hookCd: 0.1 }, "+25% к урону в воздухе", "airborne"],
+      n2: ["wind_air", "Невесомость", "falling", { trickCd: 0.1 }, "+30% к урону в воздухе", "airborne"],
     },
-    rim: [["Попутный ветер", "pass_runner", { speed: 0.02, dmg: 0.03 }], ["Попутный ветер", "pass_runner", { speed: 0.02, dmg: 0.03 }]],
+    rim: [["Попутный ветер", "pass_runner", { speed: 0.02, dmg: 0.04 }], ["Попутный ветер", "pass_runner", { speed: 0.02, dmg: 0.04 }]],
     ks: [
-      ["ks_storm", "Вечное движение", "trail", {}, "До +50% к урону на полной скорости, но −30%, пока стоишь", "storm"],
+      ["ks_storm", "Вечное движение", "trail", {}, "До +60% к урону на полной скорости, но −30%, пока стоишь", "storm"],
       ["ks_feather", "Без якоря", "glide", { dashes: 1, jumps: 1, speed: 0.12, taken: 0.25 }],
     ],
     crown: ["wind_spring", "Полный завод", "dash", { dashCd: 0.12, reload: 0.12 }],
@@ -159,19 +159,19 @@ const WEB: Record<Branch, Sector> = {
     m: {
       road: ["Яркий фитиль", "wick", { spell: 0.07 }],
       loop: ["Долгое эхо", "echo", { spell: 0.07 }],
-      n: ["star_clear", "Ясный свет", "shard", { spell: 0.25 }],
+      n: ["star_clear", "Ясный свет", "shard", { spell: 0.35 }],
     },
     r: {
-      road: ["Ровный пульс", "spring", { spellCd: 0.03 }],
+      road: ["Ровный пульс", "spring", { spellCd: 0.04 }],
       loop: ["Размах", "blast", { aoe: 0.05 }],
-      n: ["star_breath", "Ровное дыхание", "spring", { spellCd: 0.13 }],
+      n: ["star_breath", "Ровное дыхание", "spring", { spellCd: 0.18 }],
       far: ["Глубокая линза", "blast", { aoe: 0.04, spell: 0.04 }],
       n2: ["star_wide", "Широкий жест", "blast", { aoe: 0.15, skill: 0.15, skillCd: 0.1 }],
     },
     rim: [["Звёздная карта", "orbit", { spell: 0.06, skill: 0.04 }], ["Звёздная карта", "orbit", { spell: 0.06, skill: 0.04 }]],
     ks: [
       ["ks_steel", "Звёздная сталь", "seal_light", { attune: 0.6, spellCd: -0.35 }],
-      ["ks_mind", "Чистый разум", "s_charge", { spellCd: 0.4, moreSpell: 0.2, moreDmg: -0.4 }],
+      ["ks_mind", "Чистый разум", "s_charge", { spellCd: 0.4, moreSpell: 0.5, moreDmg: -0.35 }],
     ],
     crown: ["star_full", "Полная луна", "s_nova", { spell: 0.1, spellCd: 0.05 }],
     bridge: ["Световая плёнка", "shell", { shield: 6, spell: 0.03 }],
@@ -189,61 +189,61 @@ const WEB: Record<Branch, Sector> = {
     m: {
       road: ["Толстые стенки", "porcelain", { hp: 10 }],
       loop: ["Плотная глина", "porcelain", { hp: 8, regen: 0.3 }],
-      n: ["body_kiln", "Двойной обжиг", "porcelain", { hp: 15, hpPct: 0.1 }],
+      n: ["body_kiln", "Двойной обжиг", "porcelain", { hp: 12, hpPct: 0.08 }],
     },
     r: {
-      road: ["Тёплый контур", "ember", { regen: 0.5 }],
+      road: ["Тёплый контур", "ember", { regen: 0.4 }],
       loop: ["Накладка", "t_iron", { armor: 0.02 }],
-      n: ["body_plates", "Латунные накладки", "t_iron", { armor: 0.06, hp: 8 }],
+      n: ["body_plates", "Латунные накладки", "t_iron", { armor: 0.05, hp: 8 }],
       far: ["Заклёпки", "t_iron", { armor: 0.015, hp: 6 }],
       n2: ["body_thaw", "Чужое тепло", "ember", { regen: 0.5 }, "Убийство лечит на 3% здоровья", "thaw"],
     },
-    rim: [["Прочная форма", "bastion", { hp: 8, armor: 0.01 }], ["Прочная форма", "bastion", { hp: 8, armor: 0.01 }]],
+    rim: [["Прочная форма", "bastion", { hp: 6, armor: 0.01 }], ["Прочная форма", "bastion", { hp: 6, armor: 0.01 }]],
     ks: [
-      ["ks_weight", "Вес фарфора", "t_quake", { weight: 0.045, rate: -0.15 }],
-      ["ks_iron", "Чугунная статуя", "bastion", { taken: -0.25, speed: -0.12, dashes: -1 }],
+      ["ks_weight", "Вес фарфора", "t_quake", { weight: 0.03, rate: -0.15 }],
+      ["ks_iron", "Чугунная статуя", "bastion", { taken: -0.18, speed: -0.12, dashes: -1 }],
     ],
     crown: ["body_glaze", "Вторая глазурь", "bastion", { hp: 16, regen: 0.6 }],
     bridge: ["Стойка", "t_ram", { hp: 8, melee: 0.05 }],
-    gate: ["gate_body", "Живая крепость", "t_ram", { hp: 12, melee: 0.1 }],
+    gate: ["gate_body", "Живая крепость", "t_ram", { hp: 10, melee: 0.08 }],
   },
   fist: {
-    ring: ["Крепкая хватка", "hands", { melee: 0.05, hp: 3 }],
+    ring: ["Крепкая хватка", "hands", { melee: 0.04, hp: 3 }],
     l: {
-      road: ["Глухая защита", "thorns", { guard: 0.15 }],
+      road: ["Глухая защита", "thorns", { guard: 0.12 }],
       loop: ["Опора", "t_ram", { guard: 0.1, armor: 0.015 }],
-      n: ["fist_riposte", "Ответный удар", "duel", { guard: 0.25 }, "Получил урон: следующий ближний удар вдвое сильнее", "riposte"],
+      n: ["fist_riposte", "Ответный удар", "duel", { guard: 0.18 }, "Получил урон: следующий ближний удар вдвое сильнее", "riposte"],
       far: ["Плечом вперёд", "t_ram", { hp: 7, melee: 0.05 }],
       n2: ["fist_wall", "Лицом к лицу", "close", { hp: 10 }, "Урон по тебе −15%, пока враг ближе 6 метров", "wall"],
     },
     m: {
-      road: ["Замах", "hands", { melee: 0.09 }],
-      loop: ["Длинный шаг", "step", { reach: 0.06, melee: 0.04 }],
-      n: ["fist_heavy", "Тяжёлая рука", "t_quake", { melee: 0.25, reach: 0.08 }],
+      road: ["Замах", "hands", { melee: 0.07 }],
+      loop: ["Длинный шаг", "step", { reach: 0.06, melee: 0.03 }],
+      n: ["fist_heavy", "Тяжёлая рука", "t_quake", { melee: 0.18, reach: 0.08 }],
     },
     r: {
       road: ["Быстрая кисть", "swap", { swing: 0.05 }],
-      loop: ["Заточка", "ghost", { melee: 0.05, crit: 0.02 }],
-      n: ["fist_leech", "Жадный клинок", "blood", { leech: 0.008, swing: 0.05 }],
+      loop: ["Заточка", "ghost", { melee: 0.03, crit: 0.02 }],
+      n: ["fist_leech", "Жадный клинок", "blood", { leech: 0.004, swing: 0.05 }],
       far: ["Не останавливаться", "swap", { swing: 0.04, speed: 0.015 }],
       n2: ["fist_chase", "Без передышки", "r_reset", { melee: 0.08 }, "Убийство вблизи возвращает рывок и на 2,5 с даёт +25% к темпу ударов", "chase"],
     },
-    rim: [["Злость", "berserk", { melee: 0.08 }], ["Злость", "berserk", { melee: 0.08 }]],
+    rim: [["Злость", "berserk", { melee: 0.06 }], ["Злость", "berserk", { melee: 0.06 }]],
     ks: [
-      ["ks_fists", "Честная драка", "duel", { moreMelee: 0.4, guard: 0.3, moreGun: -0.5 }],
-      ["ks_frenzy", "Багровый след", "blood", { leech: 0.006, regenMul: -1 }, "Каждый ближний удар по врагу даёт +5% к ближнему урону на 3 с, до +50%", "frenzy"],
+      ["ks_fists", "Честная драка", "duel", { moreMelee: 0.25, guard: 0.15, moreGun: -0.5 }],
+      ["ks_frenzy", "Багровый след", "blood", { leech: 0.003, regenMul: -1 }, "Каждый ближний удар по врагу даёт +3% к ближнему урону на 3 с, до +30%", "frenzy"],
     ],
     crown: ["fist_round", "Круговой замах", "ghost", { reach: 0.1, swing: 0.05 }],
     bridge: ["В упор", "close", { melee: 0.04, gun: 0.04 }],
-    gate: ["gate_fist", "Рука и порох", "close", { melee: 0.08, gun: 0.08 }],
+    gate: ["gate_fist", "Рука и порох", "close", { melee: 0.07, gun: 0.08 }],
   },
 };
 
-const CRAFT: Record<ClassId, { a: readonly [string, string, Mods]; b: readonly [string, string] }> = {
-  gunner: { a: ["Быстрый розжиг", "Жар копится вдвое быстрее", {}], b: ["Последний залп", "Конец шквала выбрасывает кольцо огня"] },
-  runner: { a: ["Лишний вдох", "", { dashes: 1 }], b: ["Громоотвод", "В конце разряда молнии бьют пять врагов рядом"] },
-  stoker: { a: ["Толстый котёл", "", { shield: 30 }], b: ["Жар котла", "Обвал поджигает и задевает на четверть дальше"] },
-  stargazer: { a: ["Звёздная пыль", "Каждая звезда созвездия лечит на 4", {}], b: ["Двойная звезда", "Каждая вторая звезда падает дважды"] },
+const CRAFT: Record<ClassId, { a: readonly [string, string, Mods]; b: readonly [string, string]; c: readonly [string, string] }> = {
+  gunner: { a: ["Быстрый розжиг", "Жар копится вдвое быстрее", {}], b: ["Последний залп", "Конец шквала выбрасывает кольцо огня"], c: ["Вторая труба", "Выхлоп оставляет половину жара"] },
+  runner: { a: ["Лишний вдох", "", { dashes: 1 }], b: ["Громоотвод", "В конце разряда молнии бьют пять врагов рядом"], c: ["Птичья охота", "Враг, убитый сразу после прыжка к перу, возвращает перо"] },
+  stoker: { a: ["Толстый котёл", "", { shield: 30 }], b: ["Жар котла", "Обвал поджигает и задевает на четверть дальше"], c: ["Литая заслонка", "Половина урона, принятого заслонкой, становится щитом"] },
+  stargazer: { a: ["Звёздная пыль", "Каждая звезда созвездия лечит на 4", {}], b: ["Двойная звезда", "Каждая вторая звезда падает дважды"], c: ["Своя орбита", "В 8 метрах от двойника заклинания готовятся на 40% быстрее"] },
 };
 const CRAFT_ART: Record<ClassId, readonly [string, string]> = {
   gunner: ["g_long", "g_chain"], runner: ["breath", "r_static"], stoker: ["pass_stoker", "t_quake"], stargazer: ["s_more", "s_nova"],
@@ -300,7 +300,7 @@ function weave() {
   }
   for (const cls of CLASS_IDS) {
     const { skill } = CLASSES[cls];
-    const { a, b } = CRAFT[cls];
+    const { a, b, c } = CRAFT[cls];
     const start = nodes.get(START[cls]);
     if (!start) throw new Error(`No start for ${cls}`);
     const deg = (Math.atan2(start.y, start.x) * 180) / Math.PI;
@@ -313,7 +313,8 @@ function weave() {
     const cd = craft("cd", 90, "Набитая рука", "spring", { skillCd: 0.2 }, `«${skill.name}» готова раньше`);
     const one = craft("a", -90, a[0], CRAFT_ART[cls][0], a[2], a[1], a[1] ? `${cls}_a` : undefined);
     const two = craft("b", 180, b[0], CRAFT_ART[cls][1], {}, b[1], `${cls}_b`);
-    link(start.id, pow, cd, two, one, pow);
+    const three = craft("c", 135, c[0], CLASSES[cls].trick.art, {}, `${c[1]}`, `${cls}_c`);
+    link(start.id, pow, cd, three, two, one, pow);
   }
   for (const n of nodes.values()) n.x *= WIDE;
   return { nodes, edges };
@@ -387,11 +388,11 @@ export interface Plan {
 }
 /** Ready builds. Each works for every hero: only the road to it differs. */
 export const PLANS: readonly Plan[] = [
-  { id: "glass", name: "Стеклопушка", desc: "Огромный урон, здоровья вдвое меньше", art: "glass", goals: ["fire_rage", "ks_glass", "fire_hand", "ks_verdict", "fire_opener", "fire_thrift", "fire_twin", "wind_run", "wind_gust"] },
-  { id: "tank", name: "Танк", desc: "Держит удар, а здоровье превращает в урон", art: "bastion", goals: ["body_kiln", "ks_weight", "body_plates", "ks_iron", "body_shell", "body_thaw", "body_second", "fist_wall", "fist_riposte"] },
-  { id: "melee", name: "Ближний бой", desc: "Клинок, щит от ударов и лечение от чужого света", art: "duel", goals: ["fist_heavy", "fist_leech", "ks_fists", "fist_chase", "fist_riposte", "fist_wall", "ks_frenzy", "body_plates", "body_kiln"] },
-  { id: "mage", name: "Чародей", desc: "Заклинания почти без перерыва", art: "shard", goals: ["star_clear", "star_breath", "ks_mind", "star_wide", "star_resonance", "star_tide", "wind_dodge", "body_shell"] },
-  { id: "storm", name: "Вихрь", desc: "Сила в скорости: никогда не стой на месте", art: "trail", goals: ["wind_run", "wind_dodge", "ks_storm", "wind_gust", "wind_heels", "wind_air", "ks_feather", "fire_rage", "fire_hand"] },
+  { id: "glass", name: "Стеклопушка", desc: "Огромный урон, здоровья вдвое меньше", art: "glass", goals: ["fire_rage", "ks_glass", "fire_hand", "ks_verdict", "fire_opener", "fire_thrift", "fire_twin", "wind_run", "wind_gust", "fire_white", "gate_fire", "wind_dodge", "star_tide", "wind_spring", "wind_air", "fire_m1"] },
+  { id: "tank", name: "Танк", desc: "Держит удар, а здоровье превращает в урон", art: "bastion", goals: ["body_kiln", "ks_weight", "body_plates", "ks_iron", "body_shell", "body_thaw", "body_second", "fist_wall", "fist_riposte", "body_glaze", "gate_body", "gate_star", "fist_heavy", "star_clear", "fist_leech"] },
+  { id: "melee", name: "Ближний бой", desc: "Клинок, щит от ударов и лечение от чужого света", art: "duel", goals: ["fist_heavy", "fist_leech", "ks_fists", "fist_chase", "fist_riposte", "fist_wall", "ks_frenzy", "body_plates", "body_kiln", "fist_round", "gate_body", "gate_fist", "fire_hand", "body_shell", "wind_dodge"] },
+  { id: "mage", name: "Чародей", desc: "Заклинания почти без перерыва", art: "shard", goals: ["star_clear", "star_breath", "ks_mind", "star_wide", "star_resonance", "star_tide", "wind_dodge", "body_shell", "star_full", "gate_star", "gate_wind", "wind_spring", "body_second", "body_kiln", "wind_gust"] },
+  { id: "storm", name: "Вихрь", desc: "Сила в скорости: никогда не стой на месте", art: "trail", goals: ["wind_run", "wind_dodge", "ks_storm", "wind_gust", "wind_heels", "fire_rage", "fire_hand", "wind_air", "ks_feather", "wind_spring", "gate_fire", "fire_white", "fire_thrift", "gate_wind", "fire_twin", "fire_opener", "star_tide"] },
 ];
 export function follow(cls: ClassId, plan: Plan, points: number): string[] {
   const out: string[] = [];

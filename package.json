@@ -1,6 +1,6 @@
 {
   "name": "vastro",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "level": "node scripts/level.mjs",
+    "balance": "node scripts/balance.mjs",
     "pc:client": "vite build --config desktop/vite.config.ts",
     "pc": "electron desktop/main.mjs",
     "pc:dist": "npm run pc:client && electron-builder --win --x64 --config desktop/builder.yml --publish never"
