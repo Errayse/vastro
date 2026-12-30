@@ -8,6 +8,7 @@ import { guestOf, talkOf, type Memory, type Talk } from "../data/talks";
 import { SHELF, WEAPONS, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { lanterns, makeKeeper, makeRig, play, weaponMesh, type Keeper, type Lamps, type Rig } from "../render/actors";
+import { Bot } from "../render/bot";
 import { disposeGun } from "../render/dress";
 import { SHAPE } from "../render/fx";
 import type { Marker } from "../render/overlay";
@@ -18,6 +19,8 @@ const REACH = 3.2;
 const BULBS = 6;
 /** Bulbs that burn before the first conversation. */
 const LIT = 9;
+/** Кроха follows the tram from this chapter on. */
+const BOT_DAWN = 4;
 const RAILS = [0.42, 0.82, 1.24];
 
 export interface Use {
@@ -38,6 +41,7 @@ export class CampView {
   private vera: Rig | null = null;
   private guest: Keeper | null = null;
   private figure: Keeper | null = null;
+  private bot: { body: Bot; at: V3; yaw: number } | null = null;
   /** The new story of each resident, offered once per visit. */
   private readonly told = new Set<string>();
   /** Lights of the mirror. They hang there dark from the start: a light more would mean new shaders for everything. */
@@ -132,6 +136,9 @@ export class CampView {
     this.fire.position.set(fire.x, fire.y + 1.2, fire.z);
     this.root.add(this.fire);
 
+    // Down in the abyss he already walks beside the crew.
+    if (this.g.world.camp && profile.dawn >= BOT_DAWN) this.warm(fire);
+
     if (this.has("vera")) {
       const vera = this.spot("vera");
       put("table", vera, -1.55, 0.2, 0.62);
@@ -150,6 +157,26 @@ export class CampView {
       this.guest.play("idle");
       this.root.add(this.guest.root, this.guest.gun, ...this.guest.lamps);
     }
+  }
+
+  /** Кроха by the fire, on the side where there is most room between the people. */
+  private warm(fire: Spot) {
+    const taken = [...(this.camp?.spots.filter((s) => s.kind !== "fire") ?? []), ...(this.camp?.seats ?? [])];
+    const room = (a: number) => Math.min(...taken.map((s) => Math.hypot(fire.x + Math.sin(a) * 1.9 - s.x, fire.z + Math.cos(a) * 1.9 - s.z)));
+    const a = Array.from({ length: 16 }, (_, i) => (i / 16) * Math.PI * 2).reduce((x, y) => (room(y) > room(x) ? y : x));
+    const [x, z] = [fire.x + Math.sin(a) * 1.9, fire.z + Math.cos(a) * 1.9];
+    const body = new Bot();
+    this.bot = { body, at: { x, y: this.g.world.height(x, z), z }, yaw: a + Math.PI };
+    this.nod(0);
+    this.root.add(body.root);
+  }
+  /** He watches the fire, and whoever comes close. */
+  private nod(dt: number) {
+    if (!this.bot) return;
+    const { body, at, yaw } = this.bot;
+    const { p } = this.g.body;
+    const near = Math.hypot(p.x - at.x, p.z - at.z) < 5;
+    body.update(dt, { ...at, yaw: near ? Math.atan2(p.x - at.x, p.z - at.z) : yaw, speed: 0, light: 2.2, fuel: 0.5, drill: false, t: this.t });
   }
 
   private add(...list: THREE.Mesh[]) {
@@ -240,6 +267,8 @@ export class CampView {
       this.vera.mixer.stopAllAction();
       this.vera.root.traverse((o) => { if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose(); });
     }
+    this.bot?.body.dispose();
+    this.bot = null;
     this.guest?.dispose();
     this.figure?.dispose();
     this.vera = this.guest = this.figure = null;
@@ -303,6 +332,7 @@ export class CampView {
       this.face(this.guest.root, this.spot("guest"), dt);
       this.guest.update(dt);
     }
+    this.nod(dt);
     this.figure?.update(dt);
   }
   /** People turn to whoever comes close, and back to the fire afterwards. */
