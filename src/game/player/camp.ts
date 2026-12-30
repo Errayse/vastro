@@ -165,7 +165,7 @@ export class CampView {
     const room = (a: number) => Math.min(...taken.map((s) => Math.hypot(fire.x + Math.sin(a) * 1.9 - s.x, fire.z + Math.cos(a) * 1.9 - s.z)));
     const a = Array.from({ length: 16 }, (_, i) => (i / 16) * Math.PI * 2).reduce((x, y) => (room(y) > room(x) ? y : x));
     const [x, z] = [fire.x + Math.sin(a) * 1.9, fire.z + Math.cos(a) * 1.9];
-    const body = new Bot();
+    const body = new Bot(0);
     this.bot = { body, at: { x, y: this.g.world.height(x, z), z }, yaw: a + Math.PI };
     this.nod(0);
     this.root.add(body.root);
@@ -176,7 +176,7 @@ export class CampView {
     const { body, at, yaw } = this.bot;
     const { p } = this.g.body;
     const near = Math.hypot(p.x - at.x, p.z - at.z) < 5;
-    body.update(dt, { ...at, yaw: near ? Math.atan2(p.x - at.x, p.z - at.z) : yaw, speed: 0, light: 2.2, fuel: 0.5, drill: false, t: this.t });
+    body.update(dt, { ...at, yaw: near ? Math.atan2(p.x - at.x, p.z - at.z) : yaw, speed: 0, light: 2.2, fuel: 0.5, melting: false, fear: 0, hushed: false });
   }
 
   private add(...list: THREE.Mesh[]) {

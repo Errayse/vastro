@@ -27,7 +27,7 @@ const FLARES = 3;
 const GATHER = 1;
 const RELIEF = 4;
 /** Seconds in which the blow must have been confirmed. */
-const BLOW = 0.7;
+const BLOW = 1.1;
 /** What a finished foe gives back, and how much more a strong one. */
 const BLOOD = 0.13;
 const BLOOD_ELITE = 0.3;
@@ -478,7 +478,10 @@ export class AbyssView {
   fell(id: number, mine: boolean, elite: boolean, p: V3, boss: boolean) {
     if (!this.here) return;
     const { g } = this;
-    if (boss) this.trophy();
+    if (boss) {
+      this.trophy();
+      this.lull = null;
+    }
     if (!mine) return;
     if (g.build.e_hound && !this.lit) {
       g.heal(g.stats.maxHp * 0.06, true);
