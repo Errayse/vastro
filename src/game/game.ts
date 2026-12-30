@@ -11,19 +11,20 @@ import { Stalls } from "./core/stalls";
 import { assertNever, clamp, clamp01, damp, dampAngle, lerp, makeRng, randomSeed, wrapAngle, type V3 } from "./core/util";
 import { deepPoints, FLARES, giftAt, lightFor, WAYS, type BotPart, type Way } from "./data/abyss";
 import { BIOMES } from "./data/biomes";
-import { foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./data/boons";
+import { FRESH, foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./data/boons";
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
 import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
-import { DAWNS, QUEST_INFO, type Letter } from "./data/story";
+import { beltOf, TRIAL } from "./data/belts";
+import { DAWNS, LETTERS, QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
 import { keyOf, label, walkKeys, type Bind } from "./data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
 import { applyTree, flagsOf, UPGRADES, type Flag } from "./data/tree";
-import { ELEMENT_COLOR, ELEMENTS, isFlying, WEAPONS, type Element, type WeaponId } from "./data/weapons";
+import { DEEP_ARMS, ELEMENT_COLOR, ELEMENTS, isFlying, SHELF, WEAPONS, type Element, type WeaponId } from "./data/weapons";
 import { AbyssView } from "./player/abyss";
 import { Body } from "./player/body";
 import { CampView, type Use } from "./player/camp";
@@ -81,6 +82,8 @@ const CLOSE = 7;
 const STASH = 8;
 const HALL = 25;
 /** Under the ground water drips and the rock breathes. */
+/** The layers of music that belong to the abyss. */
+const DEEP_MUSIC = 3;
 const DEEP_CALLS = ["isle_drip", "isle_drip", "waste_sigh"] as const;
 /** Share of the health the fire of an underground camp gives back in a second. */
 const WARMTH = 0.09;
@@ -171,7 +174,7 @@ export class Game {
   private readonly snapClock = new SnapClock();
   private clock = 0;
   private playing = false;
-  private hp = 100;
+  hp = 100;
   private shield = 0;
   /** Ceiling of a temporary shield above the ordinary one. */
   private overCap = 0;
@@ -195,6 +198,10 @@ export class Game {
   /** Embers and light the abyss has given in this run, and whether the font here has already sanctified something. */
   private delved = { embers: 0, light: 0, points: 0 };
   private blessedHere = false;
+  private washedHere = false;
+  /** Foes fallen under the ground in this run, and what the count was when each foul gift was taken. */
+  private slain = 0;
+  private readonly fouled = new Map<string, number>();
   private flareT = 0;
   private startLevel = 1;
   private readonly gifts: Record<(typeof GIFTS)[number], number> = { purse: 0, reroll: 0, spare: 0, kit: 0 };
@@ -210,9 +217,9 @@ export class Game {
   private dip = 0;
   private tilt = 0;
   private fov = 95;
-  private hurtFx = 0;
+  hurtFx = 0;
   private flashFx = 0;
-  private slowmo = 0;
+  slowmo = 0;
   private rush = 0;
   private warm = 0;
   private timers: { t: number; f: () => void }[] = [];
@@ -828,6 +835,8 @@ export class Game {
       this.voice.reset();
       this.quests = 0;
       this.build = {};
+      this.slain = this.abyss.trophies = 0;
+      this.fouled.clear();
       this.picks = [];
       this.sparks = 0;
       this.rerolls = this.spares = 1;
@@ -875,7 +884,7 @@ export class Game {
     this.downed = this.dead = false;
     if (!passage) this.phoenix = true;
     this.shop = null;
-    this.blessedHere = false;
+    this.blessedHere = this.washedHere = false;
     if (!passage || fell) this.hp = Math.max(this.hp, this.stats.maxHp * (m.camp ? 1 : passage ? 0.3 : 0.7));
     this.hands = m.camp && this.combat ? [{ ...this.combat.slots[0] }, { ...this.combat.slots[1] }] : null;
     this.stepOff(m.at);
@@ -884,10 +893,15 @@ export class Game {
     if (!passage || m.delve || deep) this.banner(b.name, b.lore, "stage", passage ? 4 : 6.5);
     this.audio.stopLoops();
     this.audio.play(passage ? "altar" : "tram_arrive");
-    this.audio.setMusic("run", deep ? 2 : m.stage);
+    if (deep) this.deepMusic(m.isle.depth ?? 1);
+    else this.audio.setMusic("run", m.stage);
     this.sendXp();
     if (deep) {
-      if ((m.isle.depth ?? 0) <= 2) this.later(6.5, () => this.toast("Не выходите из света", "bad", `Тьма жжёт сильнее с каждой секундой. ${label(this.profile.settings.keys, "flare")}: бросить факел`));
+      this.later(4.6, () => {
+        const trial = this.abyss.now?.trial;
+        if (trial && this.abyss.now?.depth === m.isle.depth) this.toast(TRIAL[trial].call, trial === "chase" ? "bad" : "info", TRIAL[trial].hint);
+      });
+      if ((m.isle.depth ?? 0) === 1) this.later(12, () => this.toast("Не выходите из света", "bad", `Тьма жжёт сильнее с каждой секундой. ${label(this.profile.settings.keys, "flare")}: бросить факел`));
       return;
     }
     if (m.camp) {
@@ -1211,6 +1225,9 @@ export class Game {
       case "phase":
         this.onPhase(m);
         break;
+      case "lull":
+        this.abyss.sing(m);
+        break;
       case "revive":
         if (m.slot === this.slot && this.downed && !this.dead) {
           this.stand(0.45);
@@ -1241,7 +1258,7 @@ export class Game {
   /** A floor of the abyss is behind: its light is saved at once, so not even death takes it back. */
   private onFloor(depth: number, way: Way) {
     const p = this.profile;
-    const light = lightFor(depth, way);
+    const light = lightFor(depth, way, foulIn(this.build).length);
     const before = deepPoints(p.deep);
     p.deep += light;
     p.deepest = Math.max(p.deepest, depth);
@@ -1252,8 +1269,11 @@ export class Game {
     this.settle(this.stage * 3 + this.lit, this.stage, false);
     this.sparks += 20 + depth * 4;
     const kind = giftAt(depth);
-    for (const tier of [kind, WAYS[way].gift]) if (tier) this.picks.push({ floor: "epic", title: TIER[tier].name, list: null, boons: tier });
-    this.audio.setMusic("run", 2);
+    // A weapon of the abyss has to be held to be understood, so the first ones come early.
+    const arms = kind === "arms" ? this.rollDeepArms() : [];
+    if (arms.length) this.picks.push({ floor: "epic", title: "Оружие бездны", list: null, arms });
+    for (const tier of [kind === "arms" ? (arms.length ? undefined : "deep") : kind, WAYS[way].gift] as const) if (tier) this.picks.push({ floor: "epic", title: TIER[tier].name, list: null, boons: tier });
+    this.deepMusic(depth);
     this.audio.play("beacon_done");
     this.flashFx = Math.max(this.flashFx, 0.5);
     this.hazards.clear();
@@ -1263,6 +1283,36 @@ export class Game {
       if (this.store.state.modal === "none" && !this.downed) this.openPicks();
     });
   }
+  private deepMusic(depth: number) {
+    this.audio.setMusic("run", DEEP_MUSIC, beltOf(depth).hum);
+  }
+  /** What the abyss lends: all of its weapons the hero does not hold. */
+  private rollDeepArms(): Trophy[] {
+    const held = this.combat?.slots.map((q) => q.id) ?? [];
+    const seals = [...SEALS];
+    return DEEP_ARMS.filter((id) => !held.includes(id)).map((id) => ({ id, seal: seals.splice(Math.floor(this.rng() * seals.length), 1)[0] }));
+  }
+  /** Whoever walked behind them has dropped what he carried. */
+  prize() {
+    this.addSparks(60);
+    const arms = this.rollDeepArms();
+    this.picks.push({ floor: "epic", title: TIER.deep.name, list: null, boons: "deep" });
+    if (arms.length === DEEP_ARMS.length) this.picks.push({ floor: "epic", title: "Оружие бездны", list: null, arms });
+  }
+  addSparks(n: number) {
+    this.sparks += n;
+  }
+  /** The first store of a belt keeps a page left by somebody who went down before. */
+  private onNote(mine: boolean) {
+    const { note } = beltOf(this.world.level.depth ?? 1);
+    if (this.profile.notes.includes(note.id)) return;
+    this.profile.notes.push(note.id);
+    saveProfile(this.profile);
+    this.audio.play("letter");
+    if (mine && this.store.state.modal === "none" && !this.downed && !this.abyss.busy) this.openLetter({ ...note, island: 2 });
+    else this.toast(note.title, "gold", "Листок лежит в разделе «История»");
+  }
+
   /** Beacons lit on this island. */
   private get lit() {
     return this.hud.beacons.filter((b) => b >= 1).length;
@@ -1317,7 +1367,7 @@ export class Game {
   /** Three weapons the player does not hold, each with an element of its own. */
   private rollArms(): Trophy[] {
     const held = this.combat?.slots.map((s) => s.id) ?? [];
-    const ids = (Object.keys(WEAPONS) as WeaponId[]).filter((id) => !held.includes(id));
+    const ids = SHELF.filter((id) => !held.includes(id));
     const seals = [...SEALS];
     const take = <T>(list: T[]) => list.splice(Math.floor(this.rng() * list.length), 1)[0];
     return Array.from({ length: Math.min(3, ids.length) }, () => ({ id: take(ids), seal: take(seals) }));
@@ -1343,7 +1393,8 @@ export class Game {
     this.store.set({ letter });
     this.setModal("letter");
     this.input.unlock();
-    this.voice.read(letter, true);
+    // Pages from the abyss have nobody left to read them aloud.
+    if (LETTERS.includes(letter)) this.voice.read(letter, true);
   }
 
   private onDeath(m: Extract<HostMsg, { k: "die" }>) {
@@ -1352,6 +1403,8 @@ export class Game {
     this.enemies.remove(m.id);
     fx.death(m.p, def.color, def.boss ? 6 : m.elite ? 2.2 : m.t === "brute" ? 2.4 : 1);
     const mine = m.by === this.slot;
+    if (this.world.roof && m.by >= 0) this.slain++;
+    this.abyss.fell(m.id, mine, m.elite, m.p, def.boss);
     audio.play(def.boss ? "boss_death" : m.t === "brute" || m.elite ? "enemy_death_big" : "enemy_death_small", { at: m.p, reach: def.boss ? 300 : 60, vary: 0.12 });
     if (m.by >= 0 || def.boss) {
       this.sparks += m.sp;
@@ -1372,10 +1425,12 @@ export class Game {
     }
     if (!mine || !this.combat) return;
     this.skills.kill(m.id);
+    this.combat.killed();
     this.overlay.kill();
     audio.play("kill", { vol: 0.75, vary: 0.08 });
     // Under the ground courage feeds: who fights at arm's length goes on.
-    if (this.world.roof && Math.hypot(m.p.x - this.body.p.x, m.p.y - this.body.p.y, m.p.z - this.body.p.z) < CLOSE) {
+    // In the abyss a death gives nothing by itself: there one has to finish it by hand.
+    if (this.world.roof && !this.abyss.here && Math.hypot(m.p.x - this.body.p.x, m.p.y - this.body.p.y, m.p.z - this.body.p.z) < CLOSE) {
       this.heal(this.stats.maxHp * (m.elite ? 0.12 : 0.045));
       fx.burst(m.p, { n: 6, color: 0xd8ffe8, color2: 0x54e8a0, speed: 5, up: 3, size: 0.28, life: 0.5, streak: 1 });
     }
@@ -1596,6 +1651,7 @@ export class Game {
         this.audio.play("chest_open", { at: p });
         this.fx.explosion(p, 2, 0xffb45c);
         if (mine) this.toast("Тайник старателя", "gold", "Уголь, факел и две латуни для Крохи");
+        this.onNote(mine);
         this.sparks += 15;
         break;
       case "quest":
@@ -1730,6 +1786,7 @@ export class Game {
     for (const id of this.profile.worn) CHARM_BY_ID.get(id)?.apply(s);
     for (const [id, n] of Object.entries(this.build)) PERK_BY_ID.get(id)?.apply?.(s, n);
     settle(s);
+    if (this.build.e_heart) s.maxHp += 8 * this.abyss.trophies;
     const grew = s.maxHp - this.stats.maxHp;
     this.stats = s;
     if (grew > 0 && this.playing) this.hp += grew;
@@ -1789,7 +1846,7 @@ export class Game {
   /** Small repeated harm: it neither pushes nor gives a moment of safety. */
   chip(dmg: number) {
     if (this.downed || this.dead || dmg <= 0 || this.shielded) return;
-    dmg *= (1 - this.stats.armor) * this.stats.taken * this.skills.taken();
+    dmg *= (1 - this.stats.armor) * this.stats.taken * this.skills.taken() * this.abyss.taken();
     this.lastHurt = 0;
     const absorbed = Math.min(this.shield, dmg);
     this.shield -= absorbed;
@@ -1814,7 +1871,7 @@ export class Game {
     const { body, stats, build } = this;
     if (body.invuln > 0 || this.downed || this.dead || dmg <= 0) return;
     if (this.shielded) return;
-    dmg *= (1 - stats.armor) * stats.taken * this.skills.taken();
+    dmg *= (1 - stats.armor) * stats.taken * this.skills.taken() * this.abyss.taken();
     if (this.inDome) dmg *= 0.7;
     this.lastHurt = 0;
     const absorbed = Math.min(this.shield, dmg);
@@ -1852,6 +1909,16 @@ export class Game {
       this.boom({ ...this.body.p, y: this.body.p.y + 1 }, 9, 300 * spellScale(this.stage), "fire", 16);
       this.flashFx = 0.9;
       this.toast("Феникс вернул тебя", "gold");
+      this.audio.play("revived");
+      return;
+    }
+    if (this.abyss.survive()) {
+      this.hp = this.stats.maxHp * 0.25;
+      this.body.invuln = 1.6;
+      this.boom({ ...this.body.p, y: this.body.p.y + 1 }, 9, 160 * this.stats.dmg * spellScale(this.stage), "void", 24);
+      this.flashFx = 0.7;
+      this.slowmo = 0.5;
+      this.toast("Ещё не конец", "gold", "До следующего яруса второго раза не будет");
       this.audio.play("revived");
       return;
     }
@@ -1987,7 +2054,7 @@ export class Game {
     for (const v of this.enemies.views.values()) if (Math.hypot(v.x - body.p.x, v.z - body.p.z) < 34) near += ENEMIES[v.type].cost;
     // Under the ground the drums fall silent only by the fire.
     const fire = this.world.haven?.line;
-    const drums = (this.hud.phase !== "delve" && this.hud.phase !== "abyss") || this.abyss.calm || (fire && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < HAVEN_R) ? 0 : this.hud.lock ? 1 : 0.7;
+    const drums = this.abyss.here ? this.abyss.drums : this.hud.phase !== "delve" || (fire && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < HAVEN_R) ? 0 : this.hud.lock ? 1 : 0.7;
     audio.setHeat(clamp01(near / 7 + (this.hud.active >= 0 ? 0.6 : 0) + drums), clamp01((near - 9) / 9 + (this.hud.lock ? 0.6 : 0) + (this.skills.barrage > 0 ? 0.6 : 0) + this.wounds * 0.3), real);
     audio.mood(this.downed ? 1 : clamp01((0.3 - this.hp / stats.maxHp) * 2.6), this.slowmo > 0.1 && this.session?.solo ? 1 : 0);
     audio.loop("low_health_loop", !this.downed && !this.dead && this.hp / stats.maxHp < 0.3 ? 0.8 : 0);
@@ -2094,6 +2161,7 @@ export class Game {
         case "dash":
           audio.play("dash");
           this.skills.dash();
+          this.abyss.dashed();
           this.punch.vy -= 0.4;
           this.send({ k: "fx", fx: { f: "dash", p: { ...body.p } } });
           if (this.combat) this.combat.breathT = build.breath ? 2.5 : 0;
@@ -2150,8 +2218,9 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    const rest = this.lastHurt > 5 && !this.build.berserk && !s.drain ? 5 : 0;
-    this.hp = Math.min(s.maxHp, this.hp + (s.regen + rest) * s.regenMul * s.heal * dt);
+    // Down in the abyss wounds do not close by themselves: only by the fire, or with the blood of others.
+    const rest = this.lastHurt > 5 && !this.build.berserk && !s.drain && (!this.abyss.here || this.abyss.calm) ? 5 : 0;
+    this.hp = Math.min(s.maxHp, this.hp + (s.regen * (this.abyss.here && !this.abyss.calm ? 0.35 : 1) + rest) * s.regenMul * s.heal * dt);
     if (s.drain && !this.world.camp && this.hp > s.maxHp * 0.25) this.hp -= s.drain * s.maxHp * dt;
     if (this.shield > s.shield) this.shield = Math.max(s.shield, this.shield - (this.lastHurt > 3 ? 12 : 4) * dt);
     else if (this.lastHurt > 4) this.shield = Math.min(s.shield, this.shield + (s.shield / 2.5) * s.shieldRate * dt);
@@ -2237,8 +2306,8 @@ export class Game {
   private listen(dt: number) {
     this.hush -= dt;
     if (this.hush > 0) return;
-    this.hush = 5 + Math.random() * 9;
-    const calls = this.world.roof ? DEEP_CALLS : this.world.biome.calls;
+    this.hush = this.abyss.here ? 6 + Math.random() * 12 : 5 + Math.random() * 9;
+    const calls = this.abyss.here ? beltOf(this.world.level.depth ?? 1).calls : this.world.roof ? DEEP_CALLS : this.world.biome.calls;
     const a = Math.random() * Math.PI * 2;
     const d = 9 + Math.random() * 16;
     const { p } = this.body;
@@ -2356,6 +2425,8 @@ export class Game {
     const pace = Math.hypot(this.body.v.x, this.body.v.y * 0.7, this.body.v.z);
     this.rush = damp(this.rush, this.isPaused() ? 0 : clamp01((pace - 12) / 17), pace > 30 ? 20 : 7, dt);
     this.warm = damp(this.warm, this.skills.barrage > 0 ? 1 : 0, 5, dt);
+    g.put("uDread", this.abyss.fright);
+    g.put("uDeep", this.abyss.here ? 1 : 0);
     g.put("uSpeed", this.rush);
     g.put("uWarm", this.warm);
     g.put("uSlow", clamp01(this.slowmo * 1.5));
@@ -2641,7 +2712,7 @@ export class Game {
     if (!t || !this.combat) return;
     this.combat.equip(t.id, t.seal);
     this.audio.play("trophy");
-    this.toast(WEAPONS[t.id].name, "gold", "Печать мастера: урон выше на четверть");
+    this.toast(WEAPONS[t.id].name, "gold", WEAPONS[t.id].deep ? "Бездна одолжила его до конца рейса" : "Печать мастера: урон выше на четверть");
     this.picks.shift();
     this.pickOpen = 0;
     this.showPick();
@@ -2668,19 +2739,26 @@ export class Game {
     this.audio.play("heal", { vol: 0.7 });
     this.input.unlock();
   }
+  /** Foes that must still fall before this gift lets go. */
+  private freshness(id: string) {
+    return Math.max(0, FRESH - (this.slain - (this.fouled.get(id) ?? 0)));
+  }
   private showFont() {
-    this.store.set({ font: { list: foulIn(this.build), price: holyPrice(this.build, this.stage), sparks: this.sparks, spent: this.blessedHere }, build: this.buildList() });
+    this.store.set({ font: { list: foulIn(this.build), fresh: Object.fromEntries(foulIn(this.build).map((b) => [b.id, this.freshness(b.id)])), price: holyPrice(this.build, this.stage), sparks: this.sparks, spent: this.blessedHere, washed: this.washedHere }, build: this.buildList() });
   }
   /** Washes a corrupted gift off with everything it gave. */
   wash(id: string) {
-    if (this.store.state.modal !== "font" || !foulIn(this.build).some((b) => b.id === id)) return;
+    if (this.store.state.modal !== "font" || this.freshness(id) || !foulIn(this.build).some((b) => b.id === id)) return;
+    // One font takes one gift.
+    if (this.washedHere) return;
+    this.washedHere = true;
     delete this.build[id];
     this.changed("heal");
   }
   /** Keeps the strength of a corrupted gift and takes the price off it. */
   sanctify(id: string) {
     const price = holyPrice(this.build, this.stage);
-    if (this.store.state.modal !== "font" || this.blessedHere || this.sparks < price || !foulIn(this.build).some((b) => b.id === id)) {
+    if (this.store.state.modal !== "font" || this.blessedHere || this.freshness(id) || this.sparks < price || !foulIn(this.build).some((b) => b.id === id)) {
       this.audio.play("denied");
       return;
     }
@@ -2722,6 +2800,7 @@ export class Game {
   }
   private gain(perk: PerkDef) {
     this.build[perk.id] = (this.build[perk.id] ?? 0) + 1;
+    if (foulIn(this.build).some((b) => b.id === perk.id)) this.fouled.set(perk.id, this.slain);
     this.recalc();
     this.sendXp();
     this.toast(perk.name, perk.rarity === "legendary" || perk.rarity === "epic" ? "gold" : "good", perk.desc);
@@ -2785,7 +2864,7 @@ export class Game {
     this.store.set({ toasts: [...this.store.state.toasts.slice(-3), { id, text, sub, tone }] });
     setTimeout(() => this.store.set({ toasts: this.store.state.toasts.filter((t) => t.id !== id) }), 3600);
   }
-  private banner(title: string, sub: string, tone: "stage" | "boss" | "good", time: number) {
+  banner(title: string, sub: string, tone: "stage" | "boss" | "good", time: number) {
     const id = ++this.toastId;
     this.store.set({ banner: { id, title, sub, tone } });
     setTimeout(() => {
@@ -3012,7 +3091,7 @@ export class Game {
     const slot = combat.slots[combat.cur];
     this.store.set({
       hud: {
-        hp: this.hp, maxHp: stats.maxHp, shield: this.shield, maxShield: stats.shield, ammo: slot.ammo, mag: combat.weapon.kind === "melee" ? 0 : combat.magOf(slot.id),
+        hp: this.hp, maxHp: stats.maxHp, shield: this.shield, maxShield: stats.shield, ammo: slot.ammo, mag: combat.weapon.kind === "melee" || combat.weapon.blood ? 0 : combat.magOf(slot.id),
         reloading: combat.reloadT > 0 ? 1 - combat.reloadT / combat.reloadDur : 0, weapon: slot.id, other: combat.slots[1 - combat.cur].id, charge: combat.charge,
         spells: combat.spells.map((s) => ({ id: s.id, cd: Math.max(0, s.cd), max: s.max })), dashes: body.dashes, maxDashes: stats.dashes, dashFill: body.dashFill,
         hook: body.hook ? 0 : clamp01(1 - body.hookCd / (3.6 * stats.hookCd)), sparks: this.sparks, level: this.hud.level, xp: this.hud.xp, time: this.hud.time,

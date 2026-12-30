@@ -20,7 +20,7 @@ function sees(sim: HostSim, e: Enemy, h: number, t: PlayerState) {
 }
 
 /** A strip of danger along the ground, its height taken from the terrain. */
-function strip(sim: HostSim, from: V3, yaw: number, back: number, len: number, w: number, delay: number, run: number, dmg: number, color: number) {
+export function strip(sim: HostSim, from: V3, yaw: number, back: number, len: number, w: number, delay: number, run: number, dmg: number, color: number) {
   const a = { x: from.x - Math.sin(yaw) * back, y: 0, z: from.z - Math.cos(yaw) * back };
   const b = { x: from.x + Math.sin(yaw) * len, y: 0, z: from.z + Math.cos(yaw) * len };
   a.y = sim.world.height(a.x, a.z);

@@ -1,5 +1,6 @@
 import { clamp, type V3 } from "../core/util";
 import type { BotPart, Way } from "../data/abyss";
+import type { Trial } from "../data/belts";
 import type { ClassId } from "../data/classes";
 import { ENEMY_IDS, type EnemyId } from "../data/enemies";
 import type { ReactionId, SpellId } from "../data/spells";
@@ -91,13 +92,21 @@ export interface HudState {
 export interface AbyssState {
   depth: number;
   way: Way;
-  /** The robot walks, is ambushed, drills, waits for its master to fall, or rests. */
-  st: "walk" | "trap" | "drill" | "lair" | "rest";
+  /** What the floor asks of the crew; empty where its master lives. */
+  trial: Trial | "";
+  /** The robot walks, is ambushed, waits for a heart to be broken, melts the floor, waits for its master to fall, or rests. */
+  st: "walk" | "trap" | "hold" | "drill" | "lair" | "rest";
   t: number;
   /** Metres the robot has walked along its rail. */
   s: number;
   fuel: number;
   light: number;
+  /** Metres of the way already swallowed by the dark that follows, or -1. */
+  wall: number;
+  /** Seconds the light will stay out: the robot has been silenced. */
+  hush: number;
+  /** Hearts of the dark that still beat. */
+  left: number;
   /** Levels in the order of `BOT_IDS`. */
   bot: number[];
   brass: number;
@@ -137,7 +146,9 @@ export type ProjKind = "orb" | "spit" | "queen" | "eclipse" | "spark" | "rock" |
 export type ZoneKind = "fire" | "shock" | "void";
 /** Short events that only need a sound and a puff on every screen. */
 export type Cue = "charge" | "rev" | "bounce" | "crash" | "scream" | "crack" | "thread" | "throw" | "unward" | "elite" | "pearl" | "valve" | "forge" | "bow" | "bell" | "wrong" | "lantern" | "track"
-  | "ambush" | "clear" | "drill" | "hush" | "coal" | "feed" | "tune" | "flare" | "zap";
+  | DeepCue;
+/** What happens in the abyss. */
+export type DeepCue = "ambush" | "clear" | "drill" | "hush" | "coal" | "feed" | "tune" | "flare" | "zap" | "sniff" | "slap" | "slip" | "lunge" | "snuff" | "sigh" | "heart" | "hold" | "rise" | "finish" | "wall" | "hunter" | "prize";
 
 export type HostMsg =
   | { k: "welcome"; slot: number }
@@ -159,6 +170,8 @@ export type HostMsg =
   | { k: "cue"; c: Cue; p: V3 }
   | { k: "quest"; q: Quest; state: "start" | "done" | "fail"; id: number }
   | { k: "beams"; id: number; n: number; a0: number; w: number; wind: number; dur: number; len: number; dmg: number }
+  /** A lullaby: after `warn` seconds whoever moves is struck, for `dur` seconds. */
+  | { k: "lull"; warn: number; dur: number; dmg: number }
   | { k: "pull"; id: number; dur: number; force: number }
   | { k: "boom"; p: V3; r: number; el: Element; by: number }
   | { k: "cast"; s: SpellId; p: V3; d: V3; by: number; r: number; dur: number }
@@ -205,6 +218,8 @@ export type ClientMsg =
   | { k: "feed" }
   | { k: "tune"; id: BotPart }
   | { k: "flare"; p: V3 }
+  /** Finishes a reeling foe by hand. */
+  | { k: "finish"; id: number }
   /** The island here came out different from the host's: send it whole. */
   | { k: "chart" }
   | { k: "xp"; mul: number }

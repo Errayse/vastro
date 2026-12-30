@@ -5,7 +5,7 @@ import { CHARMS, FIT_SLOTS, slotsOf, FITS, gunDef, ownsSkin, skinFor, SKINS, TEM
 import { defaultProfile } from "../src/game/data/meta";
 import { baseStats } from "../src/game/data/perks";
 import { guestOf, TALKS, talkOf, type Memory } from "../src/game/data/talks";
-import { WEAPON_IDS, WEAPONS } from "../src/game/data/weapons";
+import { SHELF, WEAPONS } from "../src/game/data/weapons";
 import { Meter } from "../src/game/player/meter";
 import { HostSim } from "../src/game/sim/host";
 import { parseHostMsg } from "../src/game/sim/parse";
@@ -79,7 +79,7 @@ describe("the run with camps", () => {
 
 describe("gear", () => {
   it("changes every weapon by every attachment and keeps the numbers sane", () => {
-    for (const id of WEAPON_IDS) {
+    for (const id of SHELF) {
       expect(gunDef(id)).toMatchObject(WEAPONS[id]);
       for (const f of FITS.filter((q) => slotsOf(id).includes(q.slot))) {
         const d = gunDef(id, { lvl: 0, fit: { [f.slot]: f.id } });

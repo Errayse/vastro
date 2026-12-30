@@ -94,7 +94,7 @@ export interface UiState {
   trophy: { list: Trophy[]; left: number } | null;
   letter: Letter | null;
   /** What the font can clean; it sanctifies only one gift. */
-  font: { list: BoonDef[]; price: number; sparks: number; spent: boolean } | null;
+  font: { list: BoonDef[]; fresh: Record<string, number>; price: number; sparks: number; spent: boolean; washed: boolean } | null;
   camp: CampTab;
   /** What is being said right now. */
   line: Spoken | null;

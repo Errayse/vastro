@@ -1,5 +1,6 @@
 import type { V3 } from "../core/util";
 import { BOT_IDS, WAY_IDS } from "../data/abyss";
+import { TRIALS } from "../data/belts";
 import { BIOMES } from "../data/biomes";
 import { isClass } from "../data/classes";
 import { ENEMY_IDS } from "../data/enemies";
@@ -20,7 +21,7 @@ const PHASES: readonly Phase[] = ["camp", "beacons", "gate", "boss", "depart", "
 const PROJ_KINDS: readonly ProjKind[] = ["orb", "spit", "queen", "eclipse", "spark", "rock", "blade"];
 const ZONES: readonly ZoneKind[] = ["fire", "shock", "void"];
 const CUES: readonly Cue[] = ["charge", "rev", "bounce", "crash", "scream", "crack", "thread", "throw", "unward", "elite", "pearl", "valve", "forge", "bow", "bell", "wrong", "lantern", "track",
-  "ambush", "clear", "drill", "hush", "coal", "feed", "tune", "flare", "zap"];
+  "ambush", "clear", "drill", "hush", "coal", "feed", "tune", "flare", "zap", "sniff", "slap", "slip", "lunge", "snuff", "sigh", "heart", "hold", "rise", "finish", "wall", "hunter", "prize"];
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const within = (v: unknown, lo: number, hi: number) => num(v) && v >= lo && v <= hi;
@@ -69,6 +70,7 @@ const CLIENT: Checks<ClientMsg["k"]> = {
   feed: () => true,
   tune: (m) => oneOf(BOT_IDS, m.id),
   flare: (m) => vec(m.p),
+  finish: (m) => id(m.id),
   chart: () => true,
   xp: (m) => num(m.mul) && m.mul >= 1 && m.mul < 4,
   fx: (m) => obj(m.fx) && known(FX, m.fx.f, m.fx),
@@ -78,7 +80,7 @@ const quest: Check = (v) => v === null || (obj(v) && oneOf(QUESTS, v.q) && id(v.
   && list(v.pts, 12, (p) => Array.isArray(p) && p.length === 4 && p.every((x) => within(x, -1000, 1000))));
 
 const nums = (v: unknown, n: number, lo: number, hi: number) => Array.isArray(v) && v.length === n && v.every((x) => within(x, lo, hi));
-const abyss: Check = (v) => v === null || (obj(v) && int(v.depth, 1, MAX_DEPTH) && oneOf(WAY_IDS, v.way) && oneOf(["walk", "trap", "drill", "lair", "rest"], v.st) && within(v.t, 0, 1000)
+const abyss: Check = (v) => v === null || (obj(v) && int(v.depth, 1, MAX_DEPTH) && oneOf(WAY_IDS, v.way) && oneOf(["walk", "trap", "hold", "drill", "lair", "rest"], v.st) && within(v.t, 0, 1000) && oneOf(["", ...TRIALS], v.trial) && within(v.wall, -1, 5000) && within(v.hush, 0, 60) && int(v.left, 0, 9)
   && within(v.s, 0, 5000) && within(v.fuel, 0, 1000) && within(v.light, 0, 100) && nums(v.bot, BOT_IDS.length, 0, 9) && int(v.brass, 0, 1e6)
   && nums(v.coal, MAX_PLAYERS, 0, 99) && nums(v.flares, MAX_PLAYERS, 0, 99) && Array.isArray(v.ways) && v.ways.length === 2 && v.ways.every((w) => oneOf(WAY_IDS, w))
   && list(v.items, 64, (p) => nums(p, 4, -1000, 2 ** 31)) && list(v.lights, 32, (p) => nums(p, 4, -1000, 1000)));
@@ -108,6 +110,7 @@ const HOST: Checks<HostMsg["k"]> = {
   cue: (m) => oneOf(CUES, m.c) && vec(m.p),
   quest: (m) => oneOf(QUESTS, m.q) && oneOf(["start", "done", "fail"], m.state) && id(m.id),
   beams: (m) => id(m.id) && int(m.n, 1, 32) && num(m.a0) && num(m.w) && within(m.wind, 0, 60) && within(m.dur, 0, 60) && within(m.len, 0, 500) && damage(m.dmg),
+  lull: (m) => within(m.warn, 0, 10) && within(m.dur, 0, 20) && damage(m.dmg),
   pull: (m) => id(m.id) && within(m.dur, 0, 60) && within(m.force, 0, 500),
   boom: (m) => vec(m.p) && within(m.r, 0, 40) && oneOf(ELEMENTS, m.el) && by(m.by),
   cast: (m) => oneOf(SPELL_IDS, m.s) && vec(m.p) && vec(m.d) && by(m.by) && within(m.r, 0, 80) && within(m.dur, 0, 60),

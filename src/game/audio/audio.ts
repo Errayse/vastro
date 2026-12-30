@@ -178,9 +178,11 @@ export class AudioSys {
     this.raw.clear();
     const m = this.mode;
     this.mode = "none";
-    this.setMusic(m);
+    this.setMusic(m, this.stage, this.air);
   }
   private stage = 0;
+  /** The room tone asked for instead of that of the island. */
+  private air = "";
 
   setVolumes(v: { master: number; music: number; sfx: number; voice: number }) {
     this.vol = { master: v.master, music: v.music, sfx: v.sfx, voice: v.voice };
@@ -398,10 +400,11 @@ export class AudioSys {
   }
 
   /** Every island has its own layers and its own air; the last master of the islands has his own theme. */
-  setMusic(mode: MusicMode, stage = this.stage) {
-    if (mode === this.mode && stage === this.stage) return;
+  setMusic(mode: MusicMode, stage = this.stage, air = "") {
+    if (mode === this.mode && stage === this.stage && air === this.air) return;
     this.mode = mode;
     this.stage = stage;
+    this.air = air;
     const ctx = this.ctx;
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -427,8 +430,8 @@ export class AudioSys {
         add(`music_calm${s}`, 1, at);
         add(`music_combat${s}`, 0, at);
         add(`music_peak${s}`, 0, at);
-        add("amb_wind", 0.3);
-        add(BIOMES[stage % BIOMES.length].ambience, 0.7);
+        if (!air) add("amb_wind", 0.3);
+        add(air || BIOMES[stage % BIOMES.length].ambience, air ? 1.25 : 0.7);
         break;
       }
       case "boss": add(stage === 2 && this.buffers.has("music_boss_3") ? "music_boss_3" : "music_boss", 1); break;

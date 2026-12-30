@@ -119,6 +119,8 @@ const STUFF: Record<string, Stuff | undefined> = {
   gear: { ...BRASS, moss: 0.55 }, boiler: BRASS, clock: BRASS, valve: BRASS, vent: BRASS, forge: BRASS, lamp: { ...BRASS, moss: 0 }, mailbox: BRASS, beacon: { ...BRASS, moss: 0 }, anchor: BRASS, jumppad: BRASS, chest: { ...BRASS, moss: 0.1 },
   tram: { ...BRASS, moss: 0, gloss: 0.45 }, boat: { ...WOOD, moss: 0.6 },
   c_gunner: CERAMIC, c_runner: CERAMIC, c_stoker: CERAMIC, c_stargazer: CERAMIC, vera: CERAMIC, keeper: CERAMIC, doll: { ...CERAMIC, gloss: 0.9 }, cog: BRASS, gunner: BRASS, ringer: { ...BRASS, moss: 0 },
+  kroha: { ...BRASS, moss: 0 }, sooter: { gloss: 0.12, relief: 1, grain: 0.9 }, blind: { ...CERAMIC, gloss: 0.75 }, palm: { ...CERAMIC, gloss: 0.8 }, nanny: { ...CERAMIC, gloss: 0.6 },
+  heart: { gloss: 0.7, relief: 0.8, grain: 0.3, through: 0.6 }, cap: { ...BRASS, moss: 0, gloss: 0.3 }, choir: { ...CERAMIC, gloss: 0.8 }, cradle: { ...CERAMIC, gloss: 0.55 }, stalker: { gloss: 0.25, relief: 0.9, grain: 0.7 },
   crab: { gloss: 0.6, metal: 0.8, relief: 0.8, grain: 0.6 }, jelly: { gloss: 0.9, relief: 0.4, through: 0.9 }, moth: { gloss: 0.2, through: 0.7 }, mothqueen: { gloss: 0.25, through: 0.6, relief: 0.8 },
 };
 export const stuffOf = (model: string): Stuff => STUFF[model] ?? (model.startsWith("w_") ? { metal: 1, gloss: 0.6, relief: 0.7, grain: 0.8 } : model.startsWith("camp_") ? WOOD : { relief: 0.7, grain: 0.5, gloss: 0.3, metal: 0.7 });
@@ -137,6 +139,8 @@ export interface StyleOptions {
   legs?: number;
   /** A skin: shadows, middle tones and lights that replace the painted colours. Lamps keep their light. */
   tones?: readonly [number, number, number];
+  /** How much of the paint has faded to ash. Warm brass and rust hold on longer than the rest. */
+  ash?: number;
   /** Non-instanced flash uniform holder. */
   fx?: { uFx: { value: THREE.Vector4 } };
   stuff?: Stuff;
@@ -228,6 +232,12 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         ${LAMP_PARS}
         float inkOf(vec3 c) { return dot(c, vec3(0.35, 0.5, 0.15)); }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
+        ${o.ash ? `{
+          vec3 c = diffuseColor.rgb;
+          float grey = dot(c, vec3(0.3, 0.55, 0.15));
+          float warm = clamp((c.r - max(c.b, c.g * 0.95)) * 3.0, 0.0, 1.0);
+          diffuseColor.rgb = mix(c, vec3(grey) * 0.8, ${o.ash.toFixed(2)} * (1.0 - 0.7 * warm));
+        }` : ""}
         vec3 inked = diffuseColor.rgb;
         ${o.tones ? `{
           vec3 c = diffuseColor.rgb;

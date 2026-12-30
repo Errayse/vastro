@@ -9,12 +9,15 @@ import { disposeSurfaces, drawSurfaces, surfaces } from "./surface";
 
 const GRADE = `
 uniform vec3 uLow, uHigh;
-uniform float uHurt, uFocus, uDead, uFlash, uSpeed, uWarm, uSlow;
+uniform float uHurt, uFocus, uDead, uFlash, uSpeed, uWarm, uSlow, uDread, uDeep;
 float gh(float x) { return fract(sin(x * 127.1) * 43758.5453); }
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec2 c = uv - 0.5;
   float r = dot(c * vec2(1.15, 1.0), c * vec2(1.15, 1.0));
   vec3 col = inputColor.rgb;
+  // Nothing green has ever grown in the abyss: moss down there is the colour of ash.
+  float moss = max(0.0, col.g - max(col.r, col.b)) * uDeep;
+  col += vec3(0.25, -0.8, 0.12) * moss;
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(vec3(lum), col, 1.24 - uDead * 1.1);
   // Shadows lean to the colour of the sky and lights to that of the star.
@@ -38,6 +41,18 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float lick = 0.5 + 0.5 * sin(uv.x * 34.0 + time * 9.0) * sin(uv.x * 13.0 - time * 6.0);
   col += vec3(1.0, 0.42, 0.1) * uWarm * (smoothstep(0.16, 0.5, r) * 0.35 + smoothstep(0.24 + 0.1 * lick, 0.0, uv.y) * 0.4);
   col = mix(col, vec3(lum) * vec3(0.72, 0.9, 1.15), uSlow * 0.45);
+  // The dark of the abyss comes in from the edges in tongues, takes colour away and swallows weak light.
+  if (uDread > 0.001) {
+    float a = atan(c.y, c.x * 1.2);
+    float t = time * 0.35;
+    float edge = r + 0.05 * sin(a * 3.0 + t * 2.0) + 0.04 * sin(a * 7.0 - t * 3.1) + 0.03 * sin(a * 13.0 + t * 5.3 + sin(a * 5.0));
+    float throb = 0.04 * uDread * sin(time * (2.0 + 3.0 * uDread));
+    float ink = smoothstep(0.62 - 0.5 * uDread - throb, 0.8 - 0.36 * uDread, edge);
+    float l2 = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(l2) * vec3(0.8, 0.94, 1.12), uDread * 0.55 * (1.0 - smoothstep(0.25, 0.8, l2)));
+    col *= 1.0 - ink * (0.35 + 0.62 * uDread);
+    col += (fract(sin(dot(uv * 1.7 + fract(time * 1.3), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.035 * uDread;
+  }
   // A grain too fine to see keeps the sky from breaking into bands.
   col += (fract(sin(dot(uv + fract(time), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
   // Up to here opacity stood for mirrors; the page behind must not show through.
@@ -49,7 +64,7 @@ class GradeEffect extends Effect {
     super("Grade", GRADE, {
       blendFunction: BlendFunction.NORMAL,
       uniforms: new Map<string, THREE.Uniform>([
-        ...["uHurt", "uFocus", "uDead", "uFlash", "uSpeed", "uWarm", "uSlow"].map((k): [string, THREE.Uniform] => [k, new THREE.Uniform(0)]),
+        ...["uHurt", "uFocus", "uDead", "uFlash", "uSpeed", "uWarm", "uSlow", "uDread", "uDeep"].map((k): [string, THREE.Uniform] => [k, new THREE.Uniform(0)]),
         ["uLow", new THREE.Uniform(new THREE.Color(0x203050))], ["uHigh", new THREE.Uniform(new THREE.Color(0xffffff))],
       ]),
     });

@@ -63,7 +63,7 @@ interface Pool {
 const POOL_COLOR: Record<ZoneKind, number> = { fire: 0xff7a2e, shock: 0xb98cff, void: 0xff5fd2 };
 /** Longest gap between two jellies that still carries a current. */
 const FENCE = 11;
-const HEAVY: readonly string[] = ["brute", "ringer", "crab", "anchor"];
+const HEAVY: readonly string[] = ["brute", "ringer", "crab", "anchor", "heart", "cap", "cradle"];
 
 /** Enemy attacks resolved on this client, so what you dodge on screen is what you dodge. */
 export class Hazards {
@@ -361,7 +361,7 @@ export class Hazards {
 
   private power(v: EnemyView) {
     const diff = DIFFICULTIES[this.g.difficulty] ?? DIFFICULTIES[0];
-    return Math.round(ENEMIES[v.type].dmg * diff.dmg * (1 + this.g.stage * 0.24 + (this.g.runTime / 60) * 0.013) * (v.status & SF.elite ? 1.35 : 1));
+    return Math.round(ENEMIES[v.type].dmg * diff.dmg * (1 + this.g.stage * 0.24 + (this.g.runTime / 60) * 0.013) * (v.status & SF.elite ? 1.35 : 1) * this.g.abyss.harm);
   }
 
   /** Body contact while an enemy is lunging. */
@@ -377,7 +377,7 @@ export class Hazards {
         const dx = body.p.x - v.x;
         const dz = body.p.z - v.z;
         const d = Math.hypot(dx, dz) || 0.01;
-        const gap = ENEMIES[v.type].r + (v.type === "brute" || v.type === "ringer" ? 0.9 : 0.5) - d;
+        const gap = ENEMIES[v.type].r + (v.type === "brute" || v.type === "ringer" || v.type === "cap" || v.type === "cradle" ? 0.9 : 0.5) - d;
         if (gap > 0) {
           const k = Math.min(gap, 14 * dt) / d;
           body.p.x += dx * k;
@@ -386,7 +386,7 @@ export class Hazards {
       }
       if ((v.state !== ES.leap && v.state !== ES.roll) || this.bitten.has(v.id)) continue;
       const def = ENEMIES[v.type];
-      if (v.type === "brute" || v.type === "ringer" || v.type === "gunner" || v.type === "wick") continue;
+      if (v.type === "brute" || v.type === "ringer" || v.type === "gunner" || v.type === "wick" || v.type === "palm" || v.type === "cap" || v.type === "cradle") continue;
       const cy = def.flying ? v.y : v.y + def.h * 0.5;
       const reach = def.r + 0.75;
       const y = Math.max(body.p.y + 0.2, Math.min(cy, body.p.y + 1.7));

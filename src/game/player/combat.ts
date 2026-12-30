@@ -5,7 +5,8 @@ import { NATIVE } from "../data/classes";
 import { FAR, gunDef, type GunDef } from "../data/gear";
 import { isNative, masteryLevel } from "../data/meta";
 import { SPELLS, type SpellId } from "../data/spells";
-import { ELEMENT_COLOR, ELEMENTS, isFlying, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
+import { DARK_MAX } from "../data/abyss";
+import { BLOOD_BACK, ELEMENT_COLOR, ELEMENTS, isFlying, type Element, type WeaponDef, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { jolt, weakPoint, type EnemyView } from "../render/actors";
 import { steadied } from "../render/aim";
@@ -42,6 +43,8 @@ export class Combat {
   breathT = 0;
   hookT = 0;
   perpetual = 0;
+  /** Seconds a weapon that lives on kills stays satisfied. */
+  private fed = 0;
   private fireT = 0;
   private swapT = 0;
   private novaN = 0;
@@ -124,6 +127,7 @@ export class Combat {
     this.swapT -= dt;
     this.fired -= dt;
     this.breathT -= dt;
+    this.fed -= dt;
     this.hookT -= dt;
     this.bloom = Math.max(0, this.bloom - dt * 0.09);
     for (const s of this.spells) {
@@ -144,6 +148,8 @@ export class Combat {
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
+        // Nobody has fed it: it takes a bite of the hand that holds it.
+        if (def.hunger) this.g.bleed(0.07);
         const empty = 1 - slot.ammo / this.magOf(slot.id);
         slot.ammo = this.magOf(slot.id);
         audio.play("reload_end", { vol: 0.8 });
@@ -216,7 +222,7 @@ export class Combat {
     const { stats, build } = this.g;
     const blade = this.weapon.kind === "melee" ? stats.swing : 1;
     const { spin } = this.weapon;
-    return stats.fireRate * blade * (spin ? lerp(0.28, 1, this.spun) : 1) * this.g.skills.rate() * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
+    return stats.fireRate * blade * (spin ? lerp(0.28, 1, this.spun) : 1) * this.g.skills.rate() * this.g.abyss.rate() * (this.fed > 0 && this.weapon.hunger ? 1.5 : 1) * (this.breathT > 0 ? 1 + 0.45 * (build.breath ?? 0) : 1);
   }
 
   swap() {
@@ -255,6 +261,23 @@ export class Combat {
     return true;
   }
 
+  /** A foe has fallen to this hero. Weapons of the abyss want to know. */
+  killed() {
+    const slot = this.slots[this.cur];
+    const { blood, hunger, color } = this.weapon;
+    const p = this.g.body.p;
+    if (blood) {
+      this.g.heal(this.g.stats.maxHp * blood * BLOOD_BACK, true);
+      this.g.fx.burst({ ...p, y: p.y + 1 }, { n: 8, color: 0xffb0a0, color2: color, speed: 2, up: 2, size: 0.2, life: 0.5, spread: 1.2 });
+    }
+    if (hunger) {
+      slot.ammo = this.magOf(slot.id);
+      this.reloadT = 0;
+      this.fed = 4;
+      this.g.audio.play("deep_sniff", { vol: 0.35, rate: 1.5, gap: 0.3 });
+    }
+  }
+
   /** Loads the weapon in hand at once. */
   refill() {
     const s = this.slots[this.cur];
@@ -282,6 +305,12 @@ export class Combat {
     if (this.hookT > 0) m += 0.3 * (build.hook ?? 0);
     if (build.perpetual) m += Math.min(1.2, this.perpetual * 0.006);
     if (this.g.inDome) m += 0.2;
+    m += this.g.abyss.damage();
+    const { blood, gloom } = this.weapon;
+    // One of them grows with wounds, another with the dark inside.
+    if (blood) m += 1.1 * this.g.wounds;
+    if (gloom) m += (gloom * this.g.abyss.gloom) / DARK_MAX;
+    if (this.fed > 0) m += 0.25;
     return m + this.g.skills.damage();
   }
 
@@ -289,7 +318,12 @@ export class Combat {
     const { body, stats, build, audio, vm, fx, skills } = this.g;
     const blade = def.kind === "melee";
     const last = !blade && slot.ammo === 1 && !!build.last;
-    if (!skills.shot(body.look(), def.kick) && !blade) slot.ammo--;
+    if (!skills.shot(body.look(), def.kick) && !blade && !def.blood) slot.ammo--;
+    if (def.blood) {
+      this.g.hp = Math.max(1, this.g.hp - this.g.stats.maxHp * def.blood);
+      if (this.g.wounds > 0.75) this.g.hurtFx = Math.max(this.g.hurtFx, 0.12);
+    }
+    if (def.gloom) this.g.abyss.soak(0.055);
     if (follows) this.burst--;
     else {
       this.fireT = 60 / (def.rpm * this.rate());
@@ -319,7 +353,7 @@ export class Combat {
     if (def.kind === "cone") {
       if (this.burning <= 0) audio.play("shot_flame", { vol: 0.8 });
       this.burning = 0.16;
-    } else if (def.kind === "beam") audio.play("shot_thread", { vol: 0.5, rate: 0.9 + 0.7 * this.beamHeat, gap: 0.11 });
+    } else if (def.kind === "beam") audio.play(def.id === "pupil" ? "shot_pupil" : "shot_thread", { vol: 0.5, rate: 0.9 + 0.7 * this.beamHeat, gap: 0.11 });
     else audio.shot(def.id, { vol: def.kick < 0.3 ? 0.7 : 0.95, weight: Math.min(1, def.kick * (last ? 1.6 : 0.8)) });
     // The magazine is heard running out: the last rounds ring higher and higher.
     if (mag > 3 && slot.ammo > 0 && slot.ammo <= Math.max(2, mag * 0.25)) audio.play("ammo_low", { vol: 0.5, rate: 1.35 - (0.35 * slot.ammo) / (mag * 0.25), vary: 0, gap: 0.05 });
@@ -468,7 +502,20 @@ export class Combat {
   private beam(def: GunDef, mul: number, muzzle: V3, eye: V3, look: V3, ends: V3[]) {
     const { world, fx } = this.g;
     const max = world.raycast(eye, look, def.range)?.t ?? def.range;
-    const hit = this.targets(eye, look, max, 0.32)[0];
+    const all = this.targets(eye, look, max, 0.32);
+    if (def.pierce) {
+      // It does not stop at the first: whoever stands in line is seen through.
+      const end = { x: eye.x + look.x * max, y: eye.y + look.y * max, z: eye.z + look.z * max };
+      const wide = 0.08 + 0.16 * (this.g.abyss.gloom / DARK_MAX);
+      this.beamHeat = Math.min(1, this.beamHeat + (all.length ? 0.03 : -0.01));
+      for (const h of all) this.strike(h.v, def, mul * lerp(1, 1.5, this.beamHeat) * this.situational(h.t), h.weak, { x: eye.x + look.x * h.t, y: eye.y + look.y * h.t, z: eye.z + look.z * h.t });
+      fx.beam(muzzle, end, def.color, wide, 0.1);
+      fx.beam(muzzle, end, 0x120020, wide * 0.5, 0.1);
+      if (Math.random() < 0.5) fx.impact(end, { x: -look.x, y: -look.y, z: -look.z }, def.color, all.length > 0);
+      ends.push(end);
+      return;
+    }
+    const hit = all[0];
     const t = hit?.t ?? max;
     const end = { x: eye.x + look.x * t, y: eye.y + look.y * t, z: eye.z + look.z * t };
     if (hit) {

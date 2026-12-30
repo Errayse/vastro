@@ -1,103 +1,143 @@
 import * as THREE from "three";
-import { damp } from "../core/util";
+import { clamp01, damp } from "../core/util";
+import { makeRig, play, type Rig } from "./actors";
+import { shared } from "./materials";
 
-/** The little robot of the abyss: a brass belly on six legs, a lamp for a head. Built from simple shapes, so it needs no file. */
+/** Metres from the soles to the crown. */
+const TALL = 1.5;
+
+export interface BotMood {
+  x: number; y: number; z: number; yaw: number;
+  speed: number;
+  /** Radius that keeps the dark away. */
+  light: number;
+  /** Fire left, 0 to 1. */
+  fuel: number;
+  melting: boolean;
+  /** Foes are close, 0 to 1: it trembles and looks around. */
+  fear: number;
+  /** The light has been put out for a while. */
+  hushed: boolean;
+}
+
+/** The little robot of the abyss and the only light the crew has. */
 export class Bot {
   readonly root = new THREE.Group();
-  private readonly body = new THREE.Group();
-  private readonly legs: { hip: THREE.Group; phase: number }[] = [];
-  private readonly flame: THREE.Mesh;
-  private readonly glass: THREE.MeshStandardMaterial;
-  private readonly eyes: THREE.MeshBasicMaterial;
-  private readonly lamp: THREE.PointLight;
-  private readonly head = new THREE.Group();
-  private readonly drillBit: THREE.Mesh;
-  private readonly trash: { dispose(): void }[] = [];
-  private walk = 0;
+  private readonly rig: Rig;
+  private readonly inner: THREE.Object3D;
+  readonly lamp: THREE.PointLight;
+  /** The pool of melted floor under its feet. */
+  private readonly pool: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
+  private readonly halo: THREE.Sprite;
   private radius = 0;
-  private blink = 3;
+  private heat = 0;
+  private joy = 0;
+  private glow = 1;
+  private frame = 0;
 
-  constructor() {
-    const keep = <T extends { dispose(): void }>(d: T) => { this.trash.push(d); return d; };
-    const brass = keep(new THREE.MeshStandardMaterial({ color: 0xc8924a, metalness: 0.55, roughness: 0.42, emissive: 0x2a1605 }));
-    const dark = keep(new THREE.MeshStandardMaterial({ color: 0x4a3524, metalness: 0.5, roughness: 0.6 }));
-    this.glass = keep(new THREE.MeshStandardMaterial({ color: 0xffe2b0, emissive: 0xffa640, emissiveIntensity: 1.6, transparent: true, opacity: 0.55, roughness: 0.15 }));
-    this.eyes = keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c8).multiplyScalar(1.8) }));
-    const add = (to: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
-      const mesh = new THREE.Mesh(keep(g), m);
-      mesh.position.set(x, y, z);
-      to.add(mesh);
-      return mesh;
-    };
-    this.root.scale.setScalar(0.8);
-    this.root.add(this.body);
-    this.body.position.y = 0.62;
-    add(this.body, new THREE.SphereGeometry(0.42, 20, 14).scale(1, 0.78, 1.12), brass);
-    add(this.body, new THREE.TorusGeometry(0.42, 0.045, 8, 28).rotateX(Math.PI / 2).scale(1.02, 1, 1.14), dark);
-    // The door that is fed with coal.
-    add(this.body, new THREE.CylinderGeometry(0.15, 0.15, 0.07, 16).rotateX(Math.PI / 2), dark, 0, -0.02, -0.46);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.3;
-      add(this.body, new THREE.SphereGeometry(0.035, 6, 5), dark, Math.cos(a) * 0.36, 0.17, Math.sin(a) * 0.41);
+  constructor(private readonly shadow: number) {
+    this.rig = makeRig("kroha", 1.7, TALL, false);
+    this.inner = this.rig.root.children[0];
+    // In its file it looks along +x and stands around the middle.
+    this.inner.rotation.y = -Math.PI / 2;
+    this.inner.position.y = TALL / 2;
+    this.root.add(this.rig.root);
+    this.lamp = new THREE.PointLight(0xffb468, 0, 30, 1.15);
+    if (shadow) {
+      // Long shadows that walk along the walls: they are half of the fear.
+      this.lamp.castShadow = true;
+      this.lamp.shadow.mapSize.set(shadow, shadow);
+      this.lamp.shadow.camera.near = 0.5;
+      this.lamp.shadow.bias = -0.004;
+      this.lamp.shadow.normalBias = 0.06;
+      this.lamp.shadow.radius = 3;
+      this.lamp.shadow.autoUpdate = false;
     }
-    this.body.add(this.head);
-    this.head.position.set(0, 0.36, 0.06);
-    add(this.head, new THREE.CylinderGeometry(0.2, 0.24, 0.08, 16), brass);
-    add(this.head, new THREE.SphereGeometry(0.25, 18, 14).scale(1, 1.15, 1), this.glass, 0, 0.27, 0);
-    this.flame = add(this.head, new THREE.OctahedronGeometry(0.13, 1).scale(0.8, 1.35, 0.8), keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc060).multiplyScalar(1.35) })), 0, 0.27, 0);
-    add(this.head, new THREE.ConeGeometry(0.27, 0.16, 16), brass, 0, 0.61, 0);
-    add(this.head, new THREE.TorusGeometry(0.07, 0.018, 6, 14), brass, 0, 0.74, 0);
-    for (const x of [-0.1, 0.1]) add(this.head, new THREE.SphereGeometry(0.052, 10, 8), this.eyes, x, 0.28, 0.235);
-    for (let i = 0; i < 6; i++) {
-      const side = i < 3 ? -1 : 1;
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.34, -0.08, ((i % 3) - 1) * 0.32);
-      this.body.add(hip);
-      add(hip, new THREE.CylinderGeometry(0.04, 0.035, 0.42, 7).rotateZ(side * 1.05), dark, side * 0.17, 0.08, 0);
-      add(hip, new THREE.CylinderGeometry(0.035, 0.02, 0.62, 7).rotateZ(side * 0.18), brass, side * 0.39, -0.14, 0);
-      this.legs.push({ hip, phase: (i % 2) * Math.PI + (i < 3 ? 0 : Math.PI) });
-    }
-    this.drillBit = add(this.body, new THREE.ConeGeometry(0.17, 0.5, 9).rotateX(Math.PI), dark, 0, -0.42, 0);
-    this.lamp = new THREE.PointLight(0xffbe74, 0, 30, 1.25);
-    this.lamp.position.y = 2.6;
     this.root.add(this.lamp);
+    this.pool = new THREE.Mesh(new THREE.CircleGeometry(3.1, 48).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
+      uniforms: { uTime: shared.uTime, uK: { value: 0 } },
+      vertexShader: "varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `varying vec2 vU; uniform float uTime, uK;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
+        void main(){
+          float r = length(vU); float w = n(vU * 5.0 + uTime * 0.35) * 0.6 + n(vU * 11.0 - uTime * 0.6) * 0.4;
+          float edge = uK * (0.72 + 0.28 * w);
+          float in_ = smoothstep(edge, edge - 0.16, r);
+          float crust = smoothstep(0.42, 0.6, w);
+          vec3 c = mix(vec3(1.0, 0.72, 0.26), vec3(0.9, 0.16, 0.03), smoothstep(0.1, 0.9, r / max(edge, 0.01)));
+          gl_FragColor = vec4(c * in_ * (1.35 - 0.95 * crust) * 1.4, in_);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    this.pool.position.y = 0.16;
+    this.pool.renderOrder = 2;
+    this.root.add(this.pool);
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const g = c.getContext("2d");
+    if (g) {
+      const f = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      for (let i = 0; i <= 16; i++) f.addColorStop(i / 16, `rgba(255,${190 - i * 4},${120 - i * 5},${0.62 * (1 - i / 16) ** 3.2})`);
+      g.fillStyle = f;
+      g.fillRect(0, 0, 128, 128);
+    }
+    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+    this.halo.position.y = TALL * 0.75;
+    this.root.add(this.halo);
   }
 
-  /** `light` is the radius that keeps the dark away, `fuel` from 0 to 1. */
-  update(dt: number, o: { x: number; y: number; z: number; yaw: number; speed: number; light: number; fuel: number; drill: boolean; t: number }) {
-    const { root, body, head } = this;
+  /** Fed: it jumps for joy. */
+  cheer() {
+    this.joy = 0.9;
+  }
+
+  update(dt: number, o: BotMood) {
+    const { root, rig, inner } = this;
+    const t = shared.uTime.value;
     root.position.set(o.x, o.y, o.z);
     const turn = Math.atan2(Math.sin(o.yaw - root.rotation.y), Math.cos(o.yaw - root.rotation.y));
-    root.rotation.y += turn * (1 - Math.exp(-6 * dt));
-    this.walk += dt * o.speed * 4.6;
+    root.rotation.y += turn * (1 - Math.exp(-7 * dt));
     const on = o.fuel > 0;
-    body.position.y = damp(body.position.y, on ? 0.62 : 0.4, 5, dt) + (on ? Math.abs(Math.sin(this.walk)) * 0.012 * o.speed : 0);
-    body.rotation.x = o.drill ? Math.sin(o.t * 46) * 0.03 : 0;
-    body.rotation.z = o.drill ? Math.cos(o.t * 39) * 0.03 : Math.sin(this.walk) * 0.02 * Math.min(1, o.speed);
-    this.drillBit.visible = o.drill;
-    this.drillBit.rotation.y += dt * 22;
-    head.rotation.y = Math.sin(o.t * 0.7) * 0.4 * (o.speed > 0.3 ? 0.3 : 1);
-    head.rotation.x = on ? 0 : 0.5;
-    for (const l of this.legs) {
-      const k = Math.min(1, o.speed / 2.5);
-      l.hip.rotation.y = Math.sin(this.walk + l.phase) * 0.42 * k;
-      l.hip.rotation.x = 0;
-      l.hip.position.y = -0.08 + Math.max(0, Math.cos(this.walk + l.phase)) * 0.1 * k;
-    }
-    this.blink -= dt;
-    if (this.blink < -0.12) this.blink = 2 + Math.random() * 3;
-    this.eyes.color.setHex(0xfff2c8).multiplyScalar(this.blink < 0 ? 0.1 : on ? 1.8 : 0.25);
-    const flicker = 1 + 0.05 * Math.sin(o.t * 11) + 0.04 * Math.sin(o.t * 23 + 1) - (o.fuel < 0.2 ? 0.22 * Math.max(0, Math.sin(o.t * 17)) : 0);
-    this.flame.scale.setScalar((0.35 + 0.75 * Math.min(1, o.fuel)) * flicker);
-    this.glass.emissiveIntensity = (on ? 0.35 + 0.65 * Math.min(1, o.fuel) : 0.05) * flicker;
-    this.radius = damp(this.radius, o.light, 3, dt);
-    // Bright in the middle, gone just past the edge that matters.
-    this.lamp.distance = this.radius * 1.45;
-    this.lamp.intensity = this.radius * 3.9 * flicker;
+    this.joy = Math.max(0, this.joy - dt);
+    if (this.joy > 0) play(rig, "jump", { speed: 1.3 });
+    else if (o.speed > 5.4) play(rig, "run", { speed: o.speed / 6 });
+    else if (o.speed > 0.4) play(rig, "walk", { speed: Math.max(0.6, o.speed / 3) });
+    else play(rig, "idle", { speed: on ? 1 : 0.35 });
+    rig.mixer.update(dt);
+    // It trembles when they are near, and presses itself down when it has been silenced.
+    const shiver = on ? o.fear * 0.014 : 0;
+    inner.position.set((Math.random() - 0.5) * shiver, TALL / 2 + Math.random() * shiver * 0.4, (Math.random() - 0.5) * shiver);
+    const crouch = o.hushed ? 0.82 : on ? 1 : 0.9;
+    rig.root.scale.y = damp(rig.root.scale.y, crouch, 6, dt);
+    rig.root.rotation.x = damp(rig.root.rotation.x, o.speed > 5.4 ? 0.14 : on ? 0 : 0.2, 6, dt);
+    this.heat = damp(this.heat, o.melting ? 1 : 0, o.melting ? 0.5 : 2.5, dt);
+    this.pool.visible = this.heat > 0.02;
+    this.pool.material.uniforms.uK.value = this.heat;
+    const weak = clamp01(1 - o.fuel / 0.25);
+    const flicker = 1 + 0.045 * Math.sin(t * 11) + 0.035 * Math.sin(t * 23 + 1) - weak * 0.4 * Math.max(0, Math.sin(t * 17) * Math.sin(t * 5.3)) - (o.hushed ? 0.3 * Math.max(0, Math.sin(t * 8)) : 0);
+    this.glow = damp(this.glow, o.hushed ? 0.1 : on ? 0.6 + 0.4 * Math.min(1, o.fuel * 1.4) : 0.12, o.hushed ? 14 : 4, dt);
+    // Out at once, back slowly.
+    this.radius = damp(this.radius, o.light, o.light < this.radius ? 9 : 2, dt);
+    this.lamp.position.set(0, 2.05 + 0.1 * Math.sin(t * 2.1) + (o.speed > 0.4 ? 0.06 * Math.sin(t * 9) : 0), 0.15);
+    this.lamp.distance = this.radius * 1.5;
+    this.lamp.intensity = (this.radius * 3.6 + this.heat * 22) * flicker;
+    this.lamp.color.setHex(0xffb468).lerp(RED, weak * 0.5);
+    this.halo.scale.setScalar((3.4 + this.heat * 3) * flicker);
+    this.halo.material.opacity = this.glow * 0.8;
+    rig.uFx.value.set(0, 0, 0, 0);
+    if (this.shadow && this.frame++ % 2 === 0) this.lamp.shadow.needsUpdate = true;
   }
 
   dispose() {
-    for (const d of this.trash) d.dispose();
+    this.rig.mixer.stopAllAction();
+    this.rig.root.traverse((o) => { if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose(); });
+    this.pool.geometry.dispose();
+    this.pool.material.dispose();
+    this.halo.material.map?.dispose();
+    this.halo.material.dispose();
     this.lamp.dispose();
   }
 }
+const RED = new THREE.Color(0xff5a2a);

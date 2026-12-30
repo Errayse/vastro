@@ -224,6 +224,19 @@ export class IslandView {
       case "tune":
       case "flare":
       case "zap":
+      case "sniff":
+      case "slap":
+      case "slip":
+      case "lunge":
+      case "snuff":
+      case "sigh":
+      case "heart":
+      case "hold":
+      case "rise":
+      case "finish":
+      case "wall":
+      case "hunter":
+      case "prize":
         this.g.abyss.cue(c, p);
         break;
       default:

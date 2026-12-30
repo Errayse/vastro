@@ -81,10 +81,11 @@ function Trophies({ game, s }: { game: Game; s: UiState }) {
   const t = s.trophy;
   if (!t) return null;
   const now = game.combat?.weapon.name ?? "";
+  const deep = t.list.some((a) => WEAPONS[a.id].deep);
   return (
     <div className="modal modal-cards">
-      <h2>Работа мастера Горна</h2>
-      <p className="lead">Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место оружия «{now}» до конца рейса.</p>
+      <h2>{deep ? "Оружие бездны" : "Работа мастера Горна"}</h2>
+      <p className="lead">{deep ? <>Его никто не делал. Бьёт сильнее всего, что есть наверху, и берёт за это своё. Займёт место оружия «{now}» до конца рейса.</> : <>Оружие с печатью: урон выше на четверть, а выстрелы несут стихию. Займёт место оружия «{now}» до конца рейса.</>}</p>
       <div className="cards">
         {t.list.map((a, i) => {
           const w = WEAPONS[a.id];
@@ -116,7 +117,7 @@ function LetterSheet({ game, s }: { game: Game; s: UiState }) {
     <div className="modal modal-letter">
       <article className="letter"><h2>{l.title}</h2><p>{l.text}</p></article>
       <div className="actions"><button className="primary" onClick={() => game.resume()}><kbd>{label(game.profile.settings.keys, "use")}</kbd> Убрать в карман</button></div>
-      <p className="muted">Найдено писем: {game.profile.letters.length} из {LETTERS.length}. Перечитать можно в меню, раздел «История».</p>
+      {LETTERS.includes(l) && <p className="muted">Найдено писем: {game.profile.letters.length} из {LETTERS.length}. Перечитать можно в меню, раздел «История».</p>}
     </div>
   );
 }

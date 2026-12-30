@@ -1,4 +1,5 @@
 import { clamp, makeNoise, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
+import { isLair } from "../data/abyss";
 import type { Biome } from "../data/biomes";
 import { levelLook } from "../data/looks";
 import { planRun, type Level } from "../data/levels";
@@ -7,6 +8,7 @@ import type { Camp } from "./camp";
 import { restAt, restSolids } from "./haven";
 import type { Dump } from "./dump";
 import { Flow } from "./flow";
+import { offRail, railOf } from "./rail";
 import { ARENA_R, CELL, CLIMB, gridOf, halfOf, LAND, layGround, scaleOf, VOID, type Place } from "./lands";
 
 export { ARENA_R, CELL };
@@ -272,13 +274,13 @@ export class World {
       this.solid(kind, x, z, 1);
     };
     for (const turn of [Math.PI - 0.55, Math.PI + 0.55]) put("door", gate.x + Math.cos(from + turn) * 17, gate.z + Math.sin(from + turn) * 17, 4);
-    put("font", gate.x + Math.cos(from + Math.PI / 2) * 14, gate.z + Math.sin(from + Math.PI / 2) * 14, 3);
+    // Water that washes the foul off stands only behind a master.
+    if (isLair(this.level.depth ?? 1)) put("font", gate.x + Math.cos(from + Math.PI / 2) * 14, gate.z + Math.sin(from + Math.PI / 2) * 14, 3);
     // Room for a small camp: the crew rests here while the floor is quiet.
     put("hearth", gate.x + Math.cos(from - Math.PI / 2) * 12, gate.z + Math.sin(from - Math.PI / 2) * 12, 6);
     // Stores lie away from the robot's way: whoever wants them leaves the light.
     const rail = railOf(this);
-    const off = (x: number, z: number) => Math.min(...rail.map((p) => Math.hypot(p.x - x, p.z - z)));
-    const halls = this.places.slice(2).map((p) => ({ p, d: off(p.x, p.z) })).filter((o) => o.d > 11 && this.walk.far(o.p.x, o.p.z) < Infinity).sort((q, w) => q.d - w.d);
+    const halls = this.places.slice(2).map((p) => ({ p, d: offRail(rail, p.x, p.z) })).filter((o) => o.d > 11 && this.walk.far(o.p.x, o.p.z) < Infinity).sort((q, w) => q.d - w.d);
     for (const { p } of halls.slice(0, 6)) put("cache", p.x, p.z, 4);
     this.scatterProps(rng);
   }
@@ -651,6 +653,8 @@ export class World {
 
   private scatterProps(rng: Rng) {
     const wood = this.level.land === "forest";
+    // The robot must have a clean road, and nothing may stand where it would walk through it.
+    const rail = this.level.depth ? railOf(this) : null;
     const place = (list: readonly string[], count: number, minGap: number, s0: number, s1: number, tree = false) => {
       const own = new Spread(minGap);
       for (let n = 0, tries = 0; n < count && tries < count * 30; tries++) {
@@ -659,6 +663,7 @@ export class World {
         if (this.onTrail(x, z) || !this.free(x, z, tree ? 1.5 : 2.5, tree ? 3 : 6) || this.normal(x, z).y < 0.8) continue;
         // Trees gather in groves instead of an even sprinkle.
         if (tree && !wood && this.noise.fbm(x * 0.03 + 50, z * 0.03, 2) < -0.06) continue;
+        if (rail && offRail(rail, x, z) < 3.6) continue;
         if (!own.add(x, z)) continue;
         const model = list[Math.floor(rng() * list.length)];
         const s = range(rng, s0, s1);
@@ -899,20 +904,6 @@ export class World {
     if (l < 0.5) return true;
     return !this.raycast(a, { x: dx / l, y: dy / l, z: dz / l }, l - 0.3);
   }
-}
-
-/** The way of the robot through a floor of the abyss: corners, and metres walked up to each. */
-export function railOf(w: World): { x: number; z: number; s: number }[] {
-  const flow = new Flow(w.footing, w.arena.x, w.arena.z);
-  const out = [{ x: w.spawn.x, z: w.spawn.z, s: 0 }];
-  for (let i = 0; i < 300; i++) {
-    const p = out[out.length - 1];
-    const q = flow.next(w, p.x, p.z);
-    const d = q ? Math.hypot(q.x - p.x, q.z - p.z) : 0;
-    if (!q || d < 0.01) break;
-    out.push({ ...q, s: p.s + d });
-  }
-  return out;
 }
 
 function inside(c: Collider, x: number, z: number, pad: number) {

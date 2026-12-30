@@ -3,7 +3,7 @@ import { CLASS_IDS, CLASSES, type ClassId } from "../src/game/data/classes";
 import { ARMOR_CAP, baseStats, settle, type Stats } from "../src/game/data/perks";
 import { applyTree, EDGES, flagsOf, follow, linesOf, MAX_POINTS, neighbours, NODES, pathTo, PLANS, pointsAt, rooted, START, treeOf } from "../src/game/data/tree";
 import { parseClientMsg } from "../src/game/sim/parse";
-import { WEAPON_IDS, WEAPONS } from "../src/game/data/weapons";
+import { SHELF, WEAPONS } from "../src/game/data/weapons";
 
 const plan = (id: string) => {
   const p = PLANS.find((q) => q.id === id);
@@ -132,7 +132,7 @@ describe("builds", () => {
 describe("the arsenal", () => {
   it("reaches the rest of the crew: every weapon passes the wire", () => {
     const p = { x: 1, y: 2, z: 3 };
-    for (const w of WEAPON_IDS) {
+    for (const w of SHELF) {
       for (const m of [
         { k: "fx", fx: { f: "shot", w, a: p, b: Array.from({ length: 7 }, () => p) } },
         { k: "fx", fx: { f: "throw", w, p, v: p } },
@@ -146,6 +146,6 @@ describe("the arsenal", () => {
     for (const c of CLASS_IDS) expect(CLASSES[c].arms.filter((id) => WEAPONS[id].kind === "melee")).toHaveLength(1);
   });
   it("only grows at the end, so older ids keep their numbers", () => {
-    expect(WEAPON_IDS.slice(0, 10)).toEqual(["revolver", "smg", "shotgun", "rail", "launcher", "tesla", "bow", "flame", "disc", "needle"]);
+    expect(SHELF.slice(0, 10)).toEqual(["revolver", "smg", "shotgun", "rail", "launcher", "tesla", "bow", "flame", "disc", "needle"]);
   });
 });

@@ -1,5 +1,5 @@
 import { makeRng } from "../core/util";
-import { ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
+import { DEEP_FOES, ENEMIES, ENEMY_IDS, type EnemyId } from "./enemies";
 import { PLACED, type Quest } from "./story";
 
 /** The lie of the land: it decides how the level plays, not only how it looks. */
@@ -176,7 +176,7 @@ export function planRun(seed: number): readonly Level[] {
 export const MAX_DEPTH = 9999;
 const FIELDS = ["id", "chapter", "name", "lore", "land", "size", "relief", "paths", "trees", "secrets", "mood", "depth", "rule", "enemies", "events", "delve", "haven"];
 /** Foes the errands bring themselves, and the target of the camp range. */
-const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy"];
+const GUESTS: readonly EnemyId[] = ["anchor", "duelist", "dummy", ...DEEP_FOES];
 export const ROAMERS: readonly EnemyId[] = ENEMY_IDS.filter((id) => !ENEMIES[id].boss && !GUESTS.includes(id));
 
 /** What is wrong with a description, in words that say how to mend it. Empty when it is fine. Descriptions also come from other players. */
@@ -207,11 +207,11 @@ export function levelProblems(v: unknown): string[] {
   say(l.secrets === undefined || [0, 1, 2, 3].includes(l.secrets as number), "secrets: 0, 1, 2 или 3.");
   const foes = typeof l.enemies === "object" && l.enemies !== null && !Array.isArray(l.enemies) ? Object.entries(l.enemies) : [];
   for (const [id, w] of foes) {
-    say((ROAMERS as readonly string[]).includes(id), `enemies: ${id.slice(0, 40)} нельзя. Можно: ${ROAMERS.join(", ")}.`);
+    say((ROAMERS as readonly string[]).includes(id) || (l.depth !== undefined && id !== "heart" && (DEEP_FOES as readonly string[]).includes(id)), `enemies: ${id.slice(0, 40)} нельзя. Можно: ${ROAMERS.join(", ")}.`);
     say(typeof w === "number" && w > 0 && w <= 10, `enemies.${id.slice(0, 40)}: число больше 0 и не больше 10.`);
   }
   say(foes.length >= 3, "enemies: нужно хотя бы три вида врагов.");
-  say(foes.some(([id]) => id === "shade" || id === "doll"), "enemies: добавьте shade или doll, без них в начале уровня некому выходить.");
+  say(l.depth !== undefined || foes.some(([id]) => id === "shade" || id === "doll"), "enemies: добавьте shade или doll, без них в начале уровня некому выходить.");
   const ev = l.events;
   say(Array.isArray(ev) && ev.length === 2 && ev[0] !== ev[1] && ev.every((q) => (PLACED as readonly unknown[]).includes(q)), `events: два разных поручения из списка: ${PLACED.join(", ")}.`);
   return out;

@@ -23,10 +23,10 @@ OUT = pathlib.Path(__file__).resolve().parents[2] / "public" / "audio"
 TMP = pathlib.Path(os.environ.get("VASTRO_AUDIO_TMP", "/tmp/audio"))
 PAD = 4096
 MIN_LEN = S.secs(.2)
-LAYERS = [[f"music_{layer}{island}" for layer in ("calm", "combat", "peak")] for island in ("", "_2", "_3")]
-MUSIC_LOOPS = {"music_menu", "music_boss", "amb_wind", "amb_tide", "amb_gears", "amb_void"}.union(*LAYERS)
+LAYERS = [[f"music_{layer}{island}" for layer in ("calm", "combat", "peak")] for island in ("", "_2", "_3", "_4")]
+MUSIC_LOOPS = {"music_menu", "music_boss", "amb_wind", "amb_tide", "amb_gears", "amb_void", "amb_deep_1", "amb_deep_2", "amb_deep_3", "amb_deep_4"}.union(*LAYERS)
 MUSIC_GAIN = dict(music_menu=.6, music_boss=.58, music_victory=.7, music_defeat=.65, amb_wind=.4,
-                  amb_tide=.4, amb_gears=.4, amb_void=.4) | {name: .55 for group in LAYERS for name in group}
+                  amb_tide=.4, amb_gears=.4, amb_void=.4, amb_deep_1=.55, amb_deep_2=.55, amb_deep_3=.5, amb_deep_4=.6) | {name: .55 for group in LAYERS for name in group}
 
 
 def encode(x, path, kbps):

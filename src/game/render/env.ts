@@ -119,7 +119,7 @@ export class Environment {
     shared.uKey.value.set(b.moon);
     shared.uFill.value.set(b.hemiSky).lerp(new THREE.Color(b.fog), 0.5);
     // What the star does not reach is lit by the whole sky at once.
-    this.glow = skyLight({ top: b.skyTop, mid: b.skyMid, low: b.skyLow, ground: b.hemiGround, star: b.moon, sun: shared.uSunDir.value });
+    this.glow = skyLight({ top: b.skyTop, mid: b.skyMid, low: b.skyLow, ground: b.hemiGround, star: this.deep ? 0 : b.moon, sun: shared.uSunDir.value });
     scene.environment = this.glow?.texture ?? null;
     scene.environmentIntensity = this.deep ? 0.06 : world.roof ? 0.35 : 0.9;
     this.group.add(new THREE.HemisphereLight(b.hemiSky, b.hemiGround, this.deep ? 0.3 : world.roof ? 1.35 : this.glow ? 0.95 : 1.7));
@@ -428,6 +428,8 @@ export class Environment {
           {
             float shade = mix(mix(0.35, 1.0, smoothstep(0.1, 0.55, crag.z)), mix(0.55 + 0.45 * turf.z * 2.0, mix(0.6, 1.0, smoothstep(0.1, 0.5, slab.w)), stones), flatness);
             reflectedLight.indirectDiffuse *= min(shade, 1.0);
+            // A lamp in a puddle is a lamp, not a second sun.
+            reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(1.1));
             reflectedLight.indirectSpecular *= mix(min(shade, 1.0), 1.0, pool);
           }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
@@ -557,7 +559,7 @@ export class Environment {
       if (h < -3 || Math.abs(x) > w.half - 2 || Math.abs(z) > w.half - 2 || w.normal(x, z).y < 0.8) continue;
       const road = w.trail[Math.round((z + w.half) / CELL) * w.grid + Math.round((x + w.half) / CELL)];
       const patch = this.blade.patch.fbm(x * 0.07 + 40, z * 0.07 - 9, 2);
-      if (!w.isClear(x, z) && road < 0.3 && patch > 0.12 && pick < 0.75) blooms.push(x, h - 0.02, z, 0.8 + size * 0.6, yaw);
+      if (!this.deep && !w.isClear(x, z) && road < 0.3 && patch > 0.12 && pick < 0.75) blooms.push(x, h - 0.02, z, 0.8 + size * 0.6, yaw);
       else if (road < 0.6 && pick > (road > 0.08 ? 0.5 : 0.82)) stones.push(x, h - 0.02, z, 0.05 + size ** 3 * 0.32, yaw);
     }
     if (!at.length && !blooms.length && !stones.length) return null;
@@ -625,7 +627,7 @@ export class Environment {
     const tree = name.startsWith("tree");
     const m = this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.82, side: tree ? THREE.DoubleSide : THREE.FrontSide }));
     const glow = (GLOW[name] ?? (tree ? 0.75 : 0.7)) * (this.deep ? DEEP_GLOW : 1);
-    return stylize(m, { glow, rim: this.deep ? 0.5 : 0.3, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
+    return stylize(m, { glow, rim: this.deep ? 0.5 : 0.3, ash: this.deep ? 0.85 : 0, stuff: stuffOf(name), plain: !this.q.detail || far, sway: tree ? 0.012 : name === "mushroom" ? 0.006 : 0 });
   }
 
   private buildProps() {

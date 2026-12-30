@@ -1829,6 +1829,244 @@ def waste_glass():
     return verb_mono(mix(*parts), .65, 3.4, 5200, 2122, tail=2.6)
 
 
+# ---------------------------------------------------------------- the abyss
+def breath(dur, f, seed, q=2.4, voice=0.0, falls=.8):
+    """Air through a throat: noise in a moving formant, and if asked a low voice under it."""
+    n = secs(dur)
+    env = curve([(0, 0), (.28, 1), (.5, .75), (1, 0)], n) ** 1.4
+    pts = curve([(0, f * .7), (.35, f), (1, f * falls)], n)
+    x = svf_bp(white(n, seed), pts, q) + .5 * svf_bp(white(n, seed + 1), pts * 2.7, q * 1.6)
+    if voice:
+        g = geom(f * .13, f * .09, n) * (1 + .012 * np.sin(TAU * 5.1 * tt(n)))
+        x = x + voice * svf_bp(saw(g, n), pts, 3)
+    return x * env
+
+
+@sfx(.42)
+def deep_drip():
+    x = mix(*[(ping(f, .16, a, 3001 + i, .4) * .8 + 0, t) for i, (f, t, a) in enumerate(((1480, 0, .9), (930, .035, .5), (1310, .62, .28)))])
+    return verb_mono(x, .8, 4.4, 4200, 3010, tail=3.6)
+
+
+@sfx(.5)
+def deep_metal():
+    """Somewhere far a hook is let go and drags over iron."""
+    n = secs(1.6)
+    drag = svf_bp(white(n, 3011), 900 + 500 * np.sin(TAU * 1.3 * tt(n)), 5) * (np.abs(np.sin(TAU * 11 * tt(n))) ** 3) * np.hanning(n) * .5
+    hitx = modal([196, 311, 467, 742, 1190], [.8, .6, .5, .3, .2], [1.4, 1.1, .8, .5, .3], 2.4, 3012)
+    return lp(verb_mono(mix(hitx * .7, (drag, .5)), .75, 4.6, 2600, 3013, tail=3.6), 2400)
+
+
+@sfx(.55)
+def deep_breath():
+    """Right behind the shoulder: in, and after too long, out."""
+    return verb_mono(mix(breath(1.1, 1150, 3021, 2.2, 0, 1.3) * .7, (breath(1.9, 620, 3023, 2.6, .5), 1.7)), .28, 1.4, 3600, 3025, tail=.9)
+
+
+@sfx(.5)
+def deep_bell():
+    f = 98.0
+    x = modal([f, f * 1.19, f * 2.0, f * 2.52, f * 3.03, f * 4.2], [1, .6, .7, .4, .25, .12], [3.4, 2.6, 2.0, 1.3, .9, .4], 5.0, 3031)
+    return lp(verb_mono(x, .85, 5.2, 1700, 3032, tail=4), 1500)
+
+
+@sfx(.45)
+def deep_china():
+    """A shard rolls down a heap and settles."""
+    r = rng(3041)
+    x = mix(*[(modal([f, f * 2.31, f * 3.9], [.5, .3, .15], [.09, .05, .03], .3, 3042 + i) * a, t)
+              for i, (f, t, a) in enumerate((1500 * 1.9 ** r.uniform(), .08 * i ** 1.35 + r.uniform(0, .05), .9 * .86 ** i) for i in range(12))])
+    return verb_mono(x, .6, 3.2, 6000, 3055, tail=2.6)
+
+
+@sfx(.5)
+def deep_whisper():
+    """Several mouths at once, and not a word to make out."""
+    r = rng(3061)
+    parts = []
+    for v in range(3):
+        at = v * .23
+        for i in range(7):
+            d = r.uniform(.07, .2)
+            n = secs(d)
+            f = r.choice([900, 1500, 2300, 3400]) * r.uniform(.85, 1.15)
+            parts.append((svf_bp(white(n, 3062 + v * 20 + i), np.full(n, f), 4) * np.hanning(n) * r.uniform(.4, 1), at))
+            at += d * r.uniform(.8, 1.7)
+    return verb_mono(mix(*parts), .5, 2.8, 5200, 3140, tail=2.2)
+
+
+LULL = "A5 C6 E6 D6 C6 B5".split()
+
+
+@sfx(.55)
+def deep_lull():
+    """A humming voice; it comes to the middle of the song and stops, always there."""
+    t, parts = 0, []
+    for i, k in enumerate(LULL):
+        d = (.62, .4, .62, .4, .62, 1.3)[i]
+        n = secs(d + .25)
+        f = note_hz(k) / 2 * (1 + .011 * np.sin(TAU * 5 * tt(n)) * np.minimum(tt(n) / .3, 1)) * curve([(0, .97), (.12, 1), (1, .995 if i < 5 else .9)], n)
+        v = (sine(f, n) + .3 * sine(f * 2, n) + .1 * sine(f * 3, n) + .1 * svf_bp(white(n, 3150 + i), f * 2, 3)) * np.sin(np.pi * np.linspace(0, 1, n)) ** .6
+        parts.append((v * (.8 if i < 5 else .55), t))
+        t += d
+    return lp(verb_mono(mix(*parts), .62, 3.4, 3000, 3160, tail=2.8), 2600)
+
+
+@sfx(.45)
+def deep_box():
+    """A music box somebody has wound for two turns only."""
+    parts = [(boxnote(k, .7) * (1 - .06 * i), .34 * i * (1 + .07 * i)) for i, k in enumerate("A5 E6 C6 F6 E6".split())]
+    return verb_mono(mix(*parts, (click(.4, 2400, .002, 3171), 2.7)), .65, 3.6, 5000, 3172, tail=3)
+
+
+@sfx(.55)
+def deep_step():
+    """Bare feet on wet stone. They stop when you do."""
+    one = mix(thump(120, 52, .16, .02, .04, 1.1), noise(.12, 300, 2600, .025, 3181, .004) * .8, (noise(.09, 1800, 6000, .02, 3182, .01) * .35, .06))
+    return verb_mono(mix(one, (one * .8, .56), (one * .95, 1.1), (one * .6, 1.52)), .5, 2.2, 3000, 3183, tail=1.6)
+
+
+@sfx(.75)
+def deep_sigh():
+    """The little lamp lets its breath go. In a moment it will be dark."""
+    n = secs(1.3)
+    tone = sine(geom(740, 392, n) * (1 + .02 * np.sin(TAU * 7 * tt(n))), n) + .3 * sine(geom(1480, 784, n), n)
+    return verb_mono(mix(breath(1.4, 1500, 3191, 1.8, 0, .5) * .8, tone * curve([(0, 0), (.12, 1), (.55, .5), (1, 0)], n) * .5), .45, 2.0, 5000, 3193, tail=1.4)
+
+
+@sfx(.95)
+def deep_snuff():
+    """All light goes at once, and the room falls in after it."""
+    n = secs(.5)
+    suck = svf_bp(white(n, 3201), geom(500, 5200, n), 1.2) * np.linspace(0, 1, n) ** 3
+    low = secs(2.4)
+    drop = sine(geom(92, 27, low), low) * exp_env(low, .8, .004)
+    x = mix(suck * .9, (thump(150, 30, 1.2, .06, .4, 1.6), .47), (drop * .9, .48), (noise(1.4, 60, 420, .4, 3202) * .8, .48))
+    return verb_mono(drive(x, 1.8), .35, 2.6, 2400, 3203, tail=1.8)
+
+
+@sfx(.95)
+def deep_lunge():
+    """An inhaled scream."""
+    n = secs(1.0)
+    f = geom(240, 1250, n) * (1 + .05 * np.sin(TAU * 31 * tt(n)))
+    x = (saw(f, n) + saw(f * 1.06, n, .3) + saw(f * 1.51, n, .6) * .6) * .4
+    x = svf_bp(x, geom(700, 3200, n), 1.6) + svf_bp(white(n, 3211), geom(900, 6000, n), 1.4) * .9
+    return verb_mono(drive(x * np.linspace(.05, 1, n) ** 1.7, 2.2), .4, 1.6, 6000, 3212, tail=1)
+
+
+@sfx(.6)
+def deep_slip():
+    n = secs(.8)
+    x = svf_bp(white(n, 3221), geom(3600, 260, n), 1.6) * exp_env(n, .22, .01) + sine(geom(320, 52, n), n) * exp_env(n, .2, .005) * .7
+    return verb_mono(x, .5, 2.4, 3600, 3222, tail=1.6)
+
+
+@sfx(.8)
+def deep_slap():
+    x = mix(click(1, 1800, .003, 3231), thump(210, 48, .4, .02, .1, 1.5), noise(.14, 500, 4200, .03, 3232) * .9, (shatter(.4, 14, 1800, 6000, 3233, .1) * .35, .03))
+    return verb_mono(drive(x, 1.9), .3, 1.2, 4500, 3234, tail=.7)
+
+
+@sfx(.6)
+def deep_sniff():
+    """Two short pulls of air: it has smelt somebody."""
+    a = breath(.2, 2100, 3241, 1.8, 0, 1.4)
+    return verb_mono(mix(a, (a * .8, .26), (breath(.55, 900, 3243, 2.5, .9, .6) * .9, .56)), .3, 1.2, 5000, 3245, tail=.6)
+
+
+@sfx(.9)
+def deep_rise():
+    """Something that was over begins again, backwards."""
+    x = mix(modal([311, 370, 622, 932], [.7, .5, .4, .2], [.9, .7, .5, .3], 1.5, 3251), shatter(1.0, 22, 1600, 6500, 3252, .3) * .4)
+    x = x[::-1] * np.linspace(.1, 1, len(x)) ** 2
+    return verb_mono(mix(x, (thump(80, 40, .4, .03, .1, .9), len(x) / SR - .02)), .4, 1.8, 4500, 3253, tail=1.2)
+
+
+@sfx(1.0)
+def deep_finish():
+    """The blow that ends it: porcelain, iron, and warm breath rushing out."""
+    x = mix(click(1.3, 2600, .003, 3261), thump(260, 36, .6, .025, .14, 1.8), shatter(.55, 34, 1700, 8000, 3262, .09) * .8, noise(.25, 200, 2600, .06, 3263) * 1.1,
+            (breath(.8, 1300, 3264, 1.4, 0, .4) * .7, .08), (run("A4 E5 A5", .05, bellnote, 1.0, vel=.6) * .4, .1))
+    return verb_mono(drive(x, 2.0), .28, 1.2, 6000, 3266, tail=.8)
+
+
+@sfx(1.0)
+def deep_heart_die():
+    x = mix(thump(120, 26, 1.6, .08, .5, 1.8), noise(1.2, 60, 700, .3, 3271) * .9, (shatter(1.2, 50, 1500, 7000, 3272, .3) * .6, .06),
+            (S.choir(57, 1.8, 1.0, "ah", .05, 1.2)[0] * .5, .12))
+    return verb_mono(drive(x, 1.8), .45, 3.0, 5000, 3273, tail=2.2)
+
+
+@sfx(.9)
+def deep_beat():
+    """One beat of a heart too big for its room."""
+    a = mix(thump(86, 31, .55, .04, .16, 1.6), noise(.3, 50, 260, .08, 3281) * .8)
+    return verb_mono(drive(mix(a, (a * .7, .27)), 1.8), .4, 2.4, 1400, 3282, tail=1.4)
+
+
+@sfx(.8, loop=True)
+def deep_wall():
+    """The dark that walks: a landslide that never lands, with voices in it."""
+    n = secs(4)
+    t = tt(n)
+    x = S.periodic_noise(n, 30, 190, 3291, -.4) * (1 + .4 * np.sin(TAU * .75 * t)) + .5 * S.periodic_noise(n, 190, 900, 3292, -.6) * (1 + .5 * np.sin(TAU * 1.25 * t + 1))
+    for k, f in enumerate((73.5, 77.75, 110.25, 116.5)):
+        x = x + .35 * np.sin(TAU * f * t + 3 * np.sin(TAU * .5 * t + k)) * np.std(x)
+    v = S.periodic_noise(n, 700, 2400, 3295, -.3)
+    return x + .22 * v * np.maximum(0, np.sin(TAU * 1.0 * t)) ** 3 * np.std(x) / np.std(v)
+
+
+@sfx(.5, loop=True)
+def bot_hum():
+    """What he hums: hardly a tune, warm as a stove. It has the middle of the song."""
+    n = secs(8)
+    out = np.zeros(n)
+    for i, (k, at, d) in enumerate((("A3", .1, 1.1), ("C4", 1.2, .8), ("E4", 2.0, 1.1), ("D4", 3.1, .7), ("C4", 3.8, 1.0), ("E4", 4.9, .8), ("G4", 5.7, .9), ("A3", 6.7, 1.1))):
+        m = secs(d)
+        f = note_hz(k) * (1 + .008 * np.sin(TAU * 4.7 * tt(m)))
+        v = (sine(f, m) + .35 * sine(f * 2, m) + .16 * sine(f * 3, m) + .06 * np.sign(sine(f, m))) * np.sin(np.pi * np.linspace(0, 1, m)) ** .7
+        j = secs(at)
+        out[j:j + m] += v
+    return out + .05 * S.periodic_noise(n, 90, 500, 3301, -.4) / 1.0
+
+
+@sfx(.55, loop=True)
+def heart_loop():
+    n = secs(1.5)
+    out = np.zeros(n)
+    for at, a in ((.02, 1.0), (.33, .65)):
+        b = mix(thump(74, 34, .45, .04, .12, 1.4), noise(.2, 50, 300, .05, 3311) * .5) * a
+        j = secs(at)
+        out[j:j + len(b)] += b
+    return fade(out, .002, .1)
+
+
+@sfx(.85)
+def shot_vein():
+    """Not gunpowder: a wet snap and a drop of iron."""
+    n = secs(.3)
+    x = mix(click(1.0, 2300, .0022, 3321), thump(190, 58, .22, .015, .05, 1.4), noise(.14, 300, 2600, .028, 3322) * 1.0,
+            svf_bp(white(n, 3323), geom(3200, 480, n), 2.6) * exp_env(n, .05, .002) * .7, (ping(620, .1, .3, 3324, .4), .03))
+    return verb_mono(drive(x, 2.6), .16, .5, 5200, 3325, tail=.22)
+
+
+@sfx(1.0)
+def shot_maw():
+    """Jaws."""
+    n = secs(.45)
+    growl = svf_bp(saw(geom(150, 62, n) * (1 + .1 * np.sin(TAU * 38 * tt(n))), n), geom(1300, 380, n), 1.6) * exp_env(n, .12, .003)
+    x = mix(click(1.4, 1500, .003, 3331), growl * 1.2, thump(170, 34, .45, .02, .11, 1.7), noise(.2, 160, 3400, .05, 3332) * 1.1, (click(.8, 2900, .002, 3333), .11))
+    return verb_mono(drive(x, 2.8), .22, .7, 4200, 3334, tail=.36)
+
+
+@sfx(.5)
+def shot_pupil():
+    n = secs(.24)
+    x = (sine(np.full(n, 466.0), n) + sine(np.full(n, 493.9), n) + .7 * sine(np.full(n, 698.5), n) + .4 * saw(np.full(n, 116.5), n)) * .35 + noise(.24, 1800, 6000, .1, 3341, .01) * .1
+    return fade(drive(x * np.minimum(1, tt(n) / .02), 1.7), .004, .11)
+
+
 def finish(name):
     """High-pass, trim to the onset, fade the tail at -56 dB and normalise."""
     x = np.asarray(SFX[name](), float)

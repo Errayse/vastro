@@ -11,7 +11,8 @@ export const ELEMENT_COLOR: Record<Element, number> = {
 };
 
 export type WeaponId = "revolver" | "smg" | "shotgun" | "rail" | "launcher" | "tesla" | "bow" | "flame" | "disc" | "needle"
-  | "salute" | "spinner" | "match" | "hopper" | "swift" | "twins" | "cannon" | "mine" | "hammer" | "thread" | "pleiad" | "scythe";
+  | "salute" | "spinner" | "match" | "hopper" | "swift" | "twins" | "cannon" | "mine" | "hammer" | "thread" | "pleiad" | "scythe"
+  | "vein" | "maw" | "pupil";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -44,9 +45,19 @@ export interface WeaponDef {
   spin?: number;
   /** Walls a bullet may leave again. */
   bounce?: number;
+  /** Found only in the abyss, and left there. */
+  deep?: true;
+  /** No magazine: every pull takes this share of all health, and every kill gives it back `bloodBack` times over. */
+  blood?: number;
+  /** Every kill fills the magazine and speeds the weapon up. Left hungry, it bites the hand. */
+  hunger?: true;
+  /** Damage gained from the dark inside the hero, up to this much, and how fast firing lets it in. */
+  gloom?: number;
   model: string;
   length: number;
 }
+/** How many shots a kill pays for. */
+export const BLOOD_BACK = 7;
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   revolver: {
@@ -204,8 +215,32 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 4.4, falloff: 9, crit: 0.06, pierce: 10, aoe: 0, charge: 0, kick: 0.8, color: 0xb98bff, cost: 200,
     model: "w_scythe", length: 1.2,
   },
+  vein: {
+    id: "vein", name: "Кровосток", tag: "Винтовка на крови",
+    desc: "Магазина нет: стреляет твоим здоровьем. Чем меньше его осталось, тем больнее. Убийство возвращает кровь.",
+    kind: "hitscan", auto: true, dmg: 30, rpm: 400, mag: 1, reload: 0, spread: 0.007, pellets: 1, deep: true, blood: 0.011,
+    range: 110, falloff: 45, crit: 0.1, pierce: 1, aoe: 0, charge: 0, kick: 0.6, color: 0xff3a4e, cost: 0,
+    model: "w_vein", length: 0.95,
+  },
+  maw: {
+    id: "maw", name: "Пасть", tag: "Живой дробовик",
+    desc: "Кусает почти вплотную. Каждое убийство набивает её доверху и злит. Не кормить нельзя: укусит тебя.",
+    kind: "hitscan", auto: true, dmg: 17, rpm: 120, mag: 5, reload: 2.3, spread: 0.1, pellets: 10, deep: true, hunger: true,
+    range: 17, falloff: 6, crit: 0.06, pierce: 1, aoe: 0, charge: 0, kick: 1.9, color: 0x4fe6d8, cost: 0,
+    model: "w_maw", length: 0.9,
+  },
+  pupil: {
+    id: "pupil", name: "Зрачок", tag: "Глядящий луч",
+    desc: "Луч прошивает всех на пути. Чем больше в тебе тьмы, тем он сильнее. Пока смотришь, тьма прибывает.",
+    kind: "beam", auto: true, dmg: 8, rpm: 760, mag: 100, reload: 1.7, spread: 0, pellets: 1, deep: true, gloom: 1.8,
+    range: 65, falloff: 65, crit: 0.06, pierce: 99, aoe: 0, charge: 0, kick: 0.05, color: 0xc07aff, cost: 0,
+    model: "w_pupil", length: 1.1,
+  },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+/** Weapons one can own, and those the abyss lends. */
+export const SHELF = WEAPON_IDS.filter((id) => !WEAPONS[id].deep);
+export const DEEP_ARMS = WEAPON_IDS.filter((id) => WEAPONS[id].deep);
 
 /** Shots that fly on their own: the drawing and the hits live in `Shots`. */
 export const FLYING = ["arrow", "disc", "needle", "star", "ball", "mine", "swift"] as const;

@@ -5,7 +5,7 @@ import { CLASSES } from "../data/classes";
 import { finishFor, skinFor } from "../data/gear";
 import { isNative, PLAYER_COLORS } from "../data/meta";
 import { guestOf, talkOf, type Memory, type Talk } from "../data/talks";
-import { WEAPON_IDS, WEAPONS, type WeaponId } from "../data/weapons";
+import { SHELF, WEAPONS, type WeaponId } from "../data/weapons";
 import type { Game } from "../game";
 import { lanterns, makeKeeper, makeRig, play, weaponMesh, type Keeper, type Lamps, type Rig } from "../render/actors";
 import { disposeGun } from "../render/dress";
@@ -167,7 +167,7 @@ export class CampView {
   /** Six weapons of the arsenal lie on the rack, those of the hero first. */
   private guns(at: Spot) {
     const { cls } = this.g.profile;
-    const list = [...WEAPON_IDS].sort((a, b) => Number(isNative(cls, b)) - Number(isNative(cls, a))).slice(0, RAILS.length * 2);
+    const list = [...SHELF].sort((a, b) => Number(isNative(cls, b)) - Number(isNative(cls, a))).slice(0, RAILS.length * 2);
     list.forEach((id: WeaponId, i) => {
       const gun = weaponMesh(id, false, finishFor(this.g.profile, id), this.g.profile.gear[id]);
       const side = i % 2 ? 0.66 : -0.66;

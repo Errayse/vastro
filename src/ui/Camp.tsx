@@ -3,7 +3,7 @@ import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
 import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
 import { isNative, ownsWeapon, type Profile } from "@/game/data/meta";
-import { WEAPON_IDS, WEAPONS, type WeaponId } from "@/game/data/weapons";
+import { SHELF, WEAPONS, type WeaponId } from "@/game/data/weapons";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { Art, Face, Gun, Lamps, tone } from "./art";
@@ -196,7 +196,7 @@ function Rack({ game }: { game: Game }) {
   const id = seen ?? combat.slots[combat.cur].id;
   const held = combat.slots.map((s) => s.id);
   const w = WEAPONS[id];
-  const list = [...WEAPON_IDS].sort((a, b) => Number(isNative(p.cls, b)) - Number(isNative(p.cls, a)) || Number(ownsWeapon(p, b)) - Number(ownsWeapon(p, a)));
+  const list = [...SHELF].sort((a, b) => Number(isNative(p.cls, b)) - Number(isNative(p.cls, a)) || Number(ownsWeapon(p, b)) - Number(ownsWeapon(p, a)));
   return (
     <Side game={game} title="Оружейная стойка" lead="Чужое оружие можно взять на пробу и сходить с ним в тир. Перед отправлением оно вернётся на место." purses={<Embers n={p.embers} />}>
       <div className="bench-hands">

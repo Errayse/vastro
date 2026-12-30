@@ -9,7 +9,7 @@ import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
 import { SPEAKERS, type Said } from "@/game/story";
 import { Art, Face, hex as css, tone } from "./art";
-import { AbyssHud } from "./Abyss";
+import { AbyssHud, Lull } from "./Abyss";
 import { Icon, Part, Spark } from "./icons";
 
 export function Hud({ game, s }: { game: Game; s: UiState }) {
@@ -30,6 +30,7 @@ export function Hud({ game, s }: { game: Game; s: UiState }) {
       {h && (
         <div style={{ "--dark": h.abyss?.dark ?? 0 } as React.CSSProperties} className={`hud ${s.modal !== "none" || s.map ? "hud-dim" : ""}`}>
           {h.abyss && <div className="gloom" aria-hidden="true" />}
+          {!!h.abyss?.lull && <Lull on={h.abyss.lull} />}
           <div className="hud-tl">
             <div key={h.level} className="lvl" title="Уровень отряда"><b><small>ур.</small>{h.level}</b><div className="meter"><i style={{ transform: `scaleX(${h.xp})` }} /></div></div>
             <div className="sparks"><Spark />{h.sparks}{h.phase === "camp" && <><Part />{h.parts}</>}</div>

@@ -168,7 +168,7 @@ export class Enemies {
       geometry.setAttribute("iMove", move);
       const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.7, side: THREE.DoubleSide }), {
         instanced: true, stuff: { ...stuffOf(id), moss: 0 }, size: 0.35, glow: ENEMIES[id].boss ? 1.6 : 1.9, rim: 0.9,
-        flap: id === "moth" || id === "mothqueen" ? size.x / 2 : undefined, legs: id === "shade" ? size.y * 0.45 : id === "crab" ? size.y * 0.42 : id === "gunner" ? size.y * 0.5 : undefined,
+        flap: id === "moth" || id === "mothqueen" ? size.x / 2 : undefined, legs: id === "shade" ? size.y * 0.45 : id === "crab" ? size.y * 0.42 : id === "gunner" ? size.y * 0.5 : id === "blind" ? size.y * 0.4 : id === "cradle" ? size.y * 0.3 : undefined,
       });
       const mesh = new THREE.InstancedMesh(geometry, mat, cap);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -464,6 +464,146 @@ export class Enemies {
         pitch = -v.flash * 0.22;
         roll = Math.sin(v.stateT * 24) * v.flash * 0.05;
         break;
+      case "sooter": {
+        // He shuffles, wrapped in himself; at the fire he bends down and holds his hands out.
+        const w = Math.sin(t * 5.2);
+        roll = w * 0.1 * moving + Math.sin(t * 0.9) * 0.03;
+        pitch = 0.1 + 0.05 * moving;
+        y += Math.abs(w) * 0.07 * moving;
+        if (v.state === ES.cast) {
+          pitch = 0.24 + Math.sin(t * 1.3) * 0.03;
+          roll = Math.sin(t * 27) * 0.012;
+          sy = 0.95;
+        } else if (v.state === ES.attack) {
+          pitch = lerp(-0.35, 0.62, clamp01((v.stateT - 0.35) * 7));
+          sy = v.stateT < 0.4 ? 1.08 : 1;
+        }
+        break;
+      }
+      case "blind": {
+        const b = Math.sin(t * 17);
+        if (v.state === ES.wind) {
+          pitch = -0.16;
+          sy = 0.82;
+          roll = Math.sin(v.stateT * 60) * 0.05;
+        } else if (v.state === ES.roll) {
+          pitch = 0.1 + b * 0.12;
+          y += Math.abs(b) * 0.24;
+          sx = 0.94;
+        } else if (v.state === ES.stun) {
+          pitch = 0.3;
+          roll = Math.sin(t * 13) * 0.14;
+        } else if (moving < 0.75) {
+          // It noses about: the head goes down, then up, then stays.
+          pitch = 0.2 + 0.2 * Math.max(-0.6, Math.sin(t * 1.9)) + Math.sin(t * 23) * 0.02;
+          roll = Math.sin(t * 1.1) * 0.12;
+        } else {
+          y += Math.abs(b) * 0.16;
+          pitch = b * 0.12;
+        }
+        break;
+      }
+      case "palm":
+        if (v.state === ES.wind) {
+          sy = 1 - 0.28 * clamp01(v.stateT * 3);
+          sx = 1.12;
+          pitch = -0.2;
+          roll = Math.sin(v.stateT * 50) * 0.04;
+        } else if (v.state === ES.leap) {
+          pitch = lerp(-0.9, 0.5, clamp01(v.stateT * 1.6));
+          sy = 1.1;
+        } else if (v.state === ES.attack) {
+          sy = lerp(0.62, 1, clamp01(v.stateT * 1.6));
+          sx = lerp(1.25, 1, clamp01(v.stateT * 1.6));
+        } else {
+          const b = Math.sin(t * 21);
+          y += Math.abs(b) * 0.08 * moving;
+          pitch = b * 0.08 * moving;
+          roll = Math.sin(t * 14) * 0.08 * moving;
+        }
+        break;
+      case "nanny":
+        y += Math.sin(t * 1.3) * 0.18;
+        roll = Math.sin(t * 0.8) * 0.13;
+        pitch = 0.14 + Math.sin(t * 0.65) * 0.07;
+        if (v.state === ES.cast) {
+          pitch = -0.2 * clamp01(v.stateT * 2);
+          v.flash = Math.max(v.flash, 0.35 * clamp01(v.stateT * 1.4));
+        }
+        break;
+      case "heart": {
+        // Two beats and a rest.
+        const b = (v.age % 1.5) / 1.5;
+        const k = Math.exp(-(((b - 0.06) / 0.05) ** 2)) + 0.65 * Math.exp(-(((b - 0.28) / 0.05) ** 2));
+        sx = 1 + 0.1 * k + v.flash * 0.04;
+        sy = 1 + 0.06 * k;
+        roll = Math.sin(t * 0.7) * 0.03;
+        v.flash = Math.max(v.flash, k * 0.28);
+        break;
+      }
+      case "cap": {
+        const w = Math.sin(t * 3.1);
+        roll = w * 0.07 * moving;
+        y += Math.abs(w) * 0.18 * moving;
+        pitch = 0.05 * moving;
+        if (v.state === ES.slam) pitch = lerp(-0.34, 0.42, clamp01((v.stateT - 0.72) * 6)) * clamp01(2.4 - v.stateT * 1.1);
+        else if (v.state === ES.swing) {
+          pitch = 0.14;
+          roll = lerp(-0.34, 0.3, clamp01((v.stateT - 0.55) * 4)) * clamp01(3 - v.stateT * 1.6);
+        } else if (v.state === ES.leap) pitch = lerp(-0.25, 0.35, clamp01(v.stateT));
+        else if (v.state === ES.roar) {
+          sy = 1 - 0.12 * clamp01(v.stateT * 1.5);
+          pitch = 0.18;
+        } else if (v.state === ES.stun) pitch = 0.22;
+        break;
+      }
+      case "choir":
+        if (v.state === ES.roll) v.spin += dt * 7.5;
+        else if (v.state === ES.wind) {
+          v.spin += (0 - wrapAngle(v.spin)) * Math.min(1, 6 * dt);
+          roll = Math.sin(v.stateT * 42) * 0.05;
+        } else v.spin = damp(wrapAngle(v.spin), 0, 3, dt);
+        if (v.state === ES.stun) roll = Math.sin(t * 5) * 0.16;
+        else if (v.state !== ES.roll) {
+          y += Math.sin(t * 1.1) * 0.35;
+          roll += Math.sin(t * 0.7) * 0.12;
+        }
+        if (v.state === ES.cast) sx = sy = 1 + Math.sin(v.stateT * 19) * 0.03;
+        break;
+      case "cradle": {
+        const w = Math.sin(t * 2.6);
+        roll = w * 0.05 * moving + Math.sin(t * 0.8) * 0.04;
+        y += Math.abs(w) * 0.16 * moving;
+        if (v.state === ES.cast) {
+          // She rocks it.
+          roll = Math.sin(v.stateT * 2.1) * 0.16;
+          pitch = 0.1;
+        } else if (v.state === ES.swing) {
+          y += v.stateT < 0.6 ? v.stateT * 1.2 : 0;
+          pitch = lerp(-0.18, 0.16, clamp01((v.stateT - 0.6) * 8));
+        } else if (v.state === ES.leap) pitch = lerp(-0.3, 0.25, clamp01(v.stateT));
+        else if (v.state === ES.stun) sy = lerp(0.84, 1, clamp01(v.stateT * 1.8));
+        break;
+      }
+      case "stalker": {
+        // He copies the way of walking of those before him, a little too late.
+        const w = Math.sin(t * 6);
+        roll = w * 0.05 * moving + (v.state === ES.move && moving < 0.2 ? Math.round(Math.sin(t * 0.9)) * 0.06 : 0);
+        pitch = 0.06 * moving;
+        if (v.state === ES.wind) {
+          pitch = -0.22 * clamp01(v.stateT * 3);
+          roll = Math.sin(v.stateT * 70) * 0.05;
+          sy = 1.06;
+          v.flash = Math.max(v.flash, 0.5 * clamp01(v.stateT * 1.4));
+        } else if (v.state === ES.roll) {
+          pitch = 0.75;
+          sy = 1.12;
+          sx = 0.86;
+        } else if (v.state === ES.swing) {
+          pitch = 0.2 + 0.25 * Math.max(0, Math.sin(v.stateT * 10));
+        } else if (v.state === ES.stun) pitch = 0.4;
+        break;
+      }
       case "duelist":
       case "brute":
       case "ringer":
@@ -475,7 +615,7 @@ export class Enemies {
     }
     v.lean = damp(v.lean, pitch, 14, dt);
     this.P.set(v.x, y, v.z);
-    this.Q.setFromEuler(this.E.set(v.type === "cog" ? v.spin : v.lean, v.yaw, roll));
+    this.Q.setFromEuler(this.E.set(v.type === "cog" || (v.type === "choir" && v.state === ES.roll) ? v.spin : v.lean, v.yaw, roll));
     this.S.set(sx, sy, sx);
   }
 

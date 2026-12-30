@@ -1,5 +1,5 @@
 import { assertNever, clamp, clamp01, dampAngle, makeRng, range, TAU, type Rng, type V3 } from "../core/util";
-import { BOT_PARTS, deepHarm, deepHp, WAYS, type Way } from "../data/abyss";
+import { BOT_PARTS, deepHarm, deepHp, FINISH_R, REEL, WAYS, type Way } from "../data/abyss";
 import { AFFIXES, ENEMIES, FROZEN_DOLL, ICED, SHOCKED, NEST_GUARDS, STAGE_BOSS, WARD, type Affix, type EnemyDef, type EnemyId } from "../data/enemies";
 import { delveUnder, planRun, type Level } from "../data/levels";
 import { DIFFICULTIES } from "../data/meta";
@@ -13,6 +13,7 @@ import { Flow } from "../world/flow";
 import { Abyss } from "./abyss";
 import { aiEclipse, aiQueen, aiRinger } from "./bosses";
 import { aiBrute, aiCog, aiCrab, aiDoll, aiDuelist, aiGunner, aiJelly, aiMoth, aiMourner, aiShade, aiWeaver, aiWick } from "./brains";
+import { aiBlind, aiCap, aiChoir, aiCradle, aiNanny, aiPalm, aiSooter, aiStalker, heartBeat } from "./deep";
 import { Island } from "./island";
 import {
   encodeSnapshot, ES, PF, SF, type ClientMsg, type EnemyState, type HostMsg, type HudState, type LobbyPlayer, type Phase,
@@ -237,6 +238,7 @@ export class HostSim {
   dive(way: Way = "calm") {
     this.abyss ??= new Abyss(this);
     this.enter(this.stage, this.abyss.descend(way), "abyss");
+    this.abyss.settle();
   }
 
   /** The whole crew must want it, and stand together at the rift. */
@@ -396,6 +398,14 @@ export class HostSim {
       case "flare":
         this.abyss?.flare(p, m.p);
         break;
+      case "finish": {
+        const e = this.enemies.get(m.id);
+        if (!this.abyss || !e || e.def.boss || e.type === "heart" || e.state === ES.spawn || e.hp > e.maxHp * REEL || Math.hypot(e.x - p.s.x, e.z - p.s.z) > FINISH_R + 3) return;
+        this.emit({ k: "cue", c: "finish", p: this.center(e) });
+        if (this.rng() < 0.5) this.abyss.drop(e);
+        this.kill(e, slot, true);
+        break;
+      }
       case "chart":
         dumpWorld(this.world).forEach((part, i, all) => this.emit({ k: "chart", i, n: all.length, sum: this.world.sum, part }, slot));
         break;
@@ -622,9 +632,9 @@ export class HostSim {
   }
 
   push(e: Enemy, dx: number, dz: number, k: number) {
-    if (e.def.boss || e.type === "anchor" || e.type === "dummy") return;
+    if (e.def.boss || e.type === "anchor" || e.type === "heart" || e.type === "dummy") return;
     const l = Math.hypot(dx, dz) || 1;
-    const m = e.type === "brute" ? 0.3 : e.type === "crab" || e.type === "duelist" ? 0.45 : 1;
+    const m = e.type === "brute" ? 0.3 : e.type === "crab" || e.type === "duelist" || e.type === "palm" ? 0.45 : 1;
     e.kx += (dx / l) * k * m;
     e.kz += (dz / l) * k * m;
   }
@@ -645,7 +655,7 @@ export class HostSim {
     this.island.onKill(e, by);
     this.abyss?.onKill(e, by, c);
     if (e.affix === "blaze") this.emit({ k: "zone", kind: "fire", p: { x: e.x, y: this.world.height(e.x, e.z), z: e.z }, r: 3.6, dur: 5, dmg: Math.round(this.dmgOut(e) * 0.25) });
-    if (e.def.boss && this.abyss) this.boss = null;
+    if (e.def.boss && this.abyss) this.boss = this.boss === e ? null : this.boss;
     else if (e.def.boss) this.bossDown(c);
     else if (by >= 0 && (e.elite || this.rng() < 0.055 + e.def.cost * 0.008)) {
       const n = e.elite ? 2 : 1;
@@ -950,7 +960,7 @@ export class HostSim {
     this.credits += dt * (0.8 + this.threat * 0.62) * (0.65 + 0.45 * n) * mood;
     this.spawnT -= dt;
     if (this.spawnT > 0 || (this.breath === "rest" && this.active < 0 && this.phase !== "boss" && !deep)) return;
-    if (deep && close < DELVE.crowd + DELVE.crowdMore * (n - 1)) this.credits = Math.max(this.credits, 4 * this.pressure);
+    if (deep && close < DELVE.crowd + (this.abyss?.crowd ?? 0) + DELVE.crowdMore * (n - 1)) this.credits = Math.max(this.credits, 4 * this.pressure);
     const cap = Math.min(ENEMY_CAP, 20 + n * 7 + this.stage * 4);
     const budget = this.credits;
     this.spawnT = deep ? range(this.rng, ...DELVE.gap) : this.active >= 0 ? range(this.rng, 1.8, 3.2) : range(this.rng, 4, 7);
@@ -1035,7 +1045,13 @@ export class HostSim {
   /** Distances on foot to a player; null while nobody could walk there, on a floating rock or a cliff. */
   private flowTo(slot: number): Flow | null {
     const s = this.players.get(slot)?.s;
-    if (!s) return null;
+    return s ? this.flowOf(slot, s) : null;
+  }
+  /** The same to the robot of the abyss. */
+  flowBot(): Flow | null {
+    return this.abyss ? this.flowOf(-1, this.abyss.at) : null;
+  }
+  private flowOf(slot: number, s: { x: number; z: number }): Flow {
     const at = Flow.at(this.world.grid, s.x, s.z);
     let f = this.flows.get(slot);
     if (!f || (f.at !== at && this.time - f.t > 0.4)) {
@@ -1087,7 +1103,7 @@ export class HostSim {
         const d = Math.hypot(dx, dz);
         if (d > w.r + e.def.r || Math.abs(c.y - w.y) > w.r) continue;
         if (!e.def.boss) {
-          const k = (e.type === "anchor" ? 0 : e.type === "brute" ? 9 : 26) * dt;
+          const k = (e.type === "anchor" || e.type === "heart" ? 0 : e.type === "brute" ? 9 : 26) * dt;
           e.kx += (dx / (d || 1)) * k * Math.min(1, d / 2) - e.kx * 3 * dt;
           e.kz += (dz / (d || 1)) * k * Math.min(1, d / 2) - e.kz * 3 * dt;
         }
@@ -1147,7 +1163,7 @@ export class HostSim {
         if (e.dead) return;
       }
     }
-    if (e.type === "anchor" || e.type === "dummy") {
+    if (e.type === "anchor" || e.type === "heart" || e.type === "dummy") {
       if (e.type === "dummy" && e.frozen <= 0 && e.goal.y > 0) {
         // One of them rides its rail across the lane.
         e.phase += dt * (e.chill > 0 ? 0.55 : 1);
@@ -1159,6 +1175,10 @@ export class HostSim {
       e.frozen -= dt;
       e.t -= dt;
       if (e.state === ES.spawn && e.t <= 0) this.set(e, ES.move);
+      if (e.type === "heart" && e.state === ES.move && e.frozen <= 0) {
+        e.cd -= dt;
+        heartBeat(this, e);
+      }
       return;
     }
     e.kx *= Math.exp(-5 * dt);
@@ -1211,6 +1231,14 @@ export class HostSim {
       case "mothqueen": aiQueen(this, e, target, dt, slow); break;
       case "ringer": aiRinger(this, e, target, dt, slow); break;
       case "eclipse": aiEclipse(this, e, target, dt, slow); break;
+      case "sooter": aiSooter(this, e, target, dt, slow); break;
+      case "blind": aiBlind(this, e, target, dt, slow); break;
+      case "palm": aiPalm(this, e, target, dt, slow); break;
+      case "nanny": aiNanny(this, e, target, dt, slow); break;
+      case "cap": aiCap(this, e, target, dt, slow); break;
+      case "choir": aiChoir(this, e, target, dt, slow); break;
+      case "cradle": aiCradle(this, e, target, dt, slow); break;
+      case "stalker": aiStalker(this, e, target, dt, slow); break;
       default: assertNever(e.type);
     }
     this.island.hold(e);
