@@ -46,6 +46,8 @@ export interface EnemySnap {
   rank: Rank;
   /** Bits in the order of `AFFIXES`. */
   affixes: number;
+  /** Foreign parts of the body: see `graftMask`. */
+  grafts: number;
 }
 export interface PlayerSnap extends PlayerState {
   slot: number;
@@ -176,6 +178,10 @@ export type HostMsg =
   | { k: "beams"; id: number; n: number; a0: number; w: number; wind: number; dur: number; len: number; dmg: number }
   /** A lullaby: after `warn` seconds whoever moves is struck, for `dur` seconds. */
   | { k: "lull"; warn: number; dur: number; dmg: number }
+  /** Part `i` of a fused body: it has just grown (`on`), or is about to strike. */
+  | { k: "graft"; id: number; i: number; on: boolean }
+  /** Two foes grow together for `t` seconds; zero when it is over, one way or the other. */
+  | { k: "bond"; a: number; b: number; t: number }
   | { k: "pull"; id: number; dur: number; force: number }
   | { k: "boom"; p: V3; r: number; el: Element; by: number }
   | { k: "cast"; s: SpellId; p: V3; d: V3; by: number; r: number; dur: number }
@@ -259,7 +265,7 @@ function readPlayer(v: DataView, o: number): PlayerState {
   };
 }
 const PSIZE = 14;
-const ESIZE = 15;
+const ESIZE = 17;
 
 export function encodeState(p: PlayerState): ArrayBuffer {
   const b = new ArrayBuffer(1 + PSIZE);
@@ -298,6 +304,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     v.setUint8(o + 11, e.state);
     v.setUint8(o + 12, e.status);
     v.setUint16(o + 13, (e.rank << 14) | e.affixes);
+    v.setUint16(o + 15, e.grafts);
     o += ESIZE;
   }
   return b;
@@ -321,7 +328,7 @@ export function decodeSnapshot(b: ArrayBuffer): Snapshot | null {
       x: v.getInt16(o + 3) / Q, y: v.getInt16(o + 5) / Q, z: v.getInt16(o + 7) / Q,
       yaw: (v.getUint8(o + 9) / 256) * Math.PI * 2, hp: v.getUint8(o + 10) / 255,
       state: v.getUint8(o + 11) as EnemyState, status: v.getUint8(o + 12),
-      rank: (v.getUint16(o + 13) >> 14) as Rank, affixes: v.getUint16(o + 13) & 0x3fff,
+      rank: (v.getUint16(o + 13) >> 14) as Rank, affixes: v.getUint16(o + 13) & 0x3fff, grafts: v.getUint16(o + 15) & 0xfff,
     });
   }
   return s;

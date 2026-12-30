@@ -1,7 +1,7 @@
 import { clamp, dampAngle, range, TAU, type V3 } from "../core/util";
 import { has } from "../data/ranks";
 import { ARENA_R } from "../world/world";
-import { nextMove } from "./bosses";
+import { aiRinger, nextMove } from "./bosses";
 import { norm, strip } from "./brains";
 import type { Enemy, HostSim } from "./host";
 import { ES, PF, type PlayerState } from "./protocol";
@@ -545,6 +545,26 @@ export function aiStalker(sim: HostSim, e: Enemy, t: PlayerState, dt: number, sl
       rain(sim, e, rage ? 14 : 9, 2.7, 0.17, 8, 0xe8e4ff);
       sim.set(e, ES.roar, 1.4);
   }
+}
+
+/** Everybody who was ever put out down here. It fights as each of them in turn, and the next one speaks up when the last grows weak. */
+export function aiAmalgam(sim: HostSim, e: Enemy, t: PlayerState, dt: number, slow: number) {
+  const share = e.hp / e.maxHp;
+  const voice = share > 0.75 ? 0 : share > 0.5 ? 1 : share > 0.25 ? 2 : 3;
+  // The body changes hands only between two blows.
+  if (voice !== e.voice && e.state === ES.move) {
+    e.voice = voice;
+    e.sub = e.move = 0;
+    e.cd = 0.8;
+    sim.emit({ k: "cue", c: "scream", p: sim.center(e) });
+    sim.set(e, ES.stun, 1.6);
+    return;
+  }
+  if (e.state === ES.stun) {
+    settleDown(sim, e, dt, 0.7);
+    return;
+  }
+  [aiRinger, aiCap, aiCradle, aiStalker][e.voice](sim, e, t, dt, slow);
 }
 
 function dash(e: Enemy, t: PlayerState, v: number, sim: HostSim) {

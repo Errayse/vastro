@@ -1,12 +1,13 @@
 export type EnemyId =
   | "shade" | "moth" | "mourner" | "wick" | "brute" | "mothqueen" | "ringer" | "eclipse"
   | "crab" | "jelly" | "cog" | "gunner" | "doll" | "weaver" | "anchor" | "duelist" | "dummy"
-  | "sooter" | "blind" | "palm" | "nanny" | "heart" | "cap" | "choir" | "cradle" | "stalker";
+  | "sooter" | "blind" | "palm" | "nanny" | "heart" | "cap" | "choir" | "cradle" | "stalker" | "amalgam";
 /** The order is the wire format: new kinds go to the end. */
 export const ENEMY_IDS: readonly EnemyId[] = [
   "shade", "moth", "mourner", "wick", "brute", "mothqueen", "ringer", "eclipse",
   "crab", "jelly", "cog", "gunner", "doll", "weaver", "anchor", "duelist", "dummy",
   "sooter", "blind", "palm", "nanny", "heart", "cap", "choir", "cradle", "stalker",
+  "amalgam",
 ];
 /** They live only in the abyss. */
 export const DEEP_FOES: readonly EnemyId[] = ["sooter", "blind", "palm", "nanny", "heart"];
@@ -56,6 +57,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   choir: { id: "choir", name: "Хор", hp: 7600, speed: 8, dmg: 32, r: 3.1, h: 6.2, weak: { y: 0.9, z: 2.6, r: 1.15 }, flying: true, boss: true, xp: 360, sparks: 90, cost: 0, minThreat: 0, color: 0x7ff0e6 },
   cradle: { id: "cradle", name: "Бессонница", hp: 10400, speed: 7, dmg: 34, r: 2.5, h: 7, weak: { y: 3.6, z: 1.1, r: 1.25 }, flying: false, boss: true, xp: 420, sparks: 110, cost: 0, minThreat: 0, color: 0xa678ff },
   stalker: { id: "stalker", name: "Провожатый", hp: 12500, speed: 9.5, dmg: 36, r: 1.3, h: 4.8, weak: { y: 3.5, z: 0.75, r: 0.6 }, flying: false, boss: true, xp: 480, sparks: 130, cost: 0, minThreat: 0, color: 0xe8e4ff },
+  amalgam: { id: "amalgam", name: "Все сразу", hp: 16500, speed: 7, dmg: 36, r: 2.4, h: 7.4, weak: { y: 3.7, z: 1.4, r: 1.2 }, flying: false, boss: true, xp: 560, sparks: 150, cost: 0, minThreat: 0, color: 0xc08aff },
   mothqueen: { id: "mothqueen", name: "Мать Моли", hp: 3700, speed: 13, dmg: 28, r: 2.6, h: 4, weak: { y: 0.6, z: 2.6, r: 1.1 }, flying: true, boss: true, xp: 260, sparks: 60, cost: 0, minThreat: 0, color: 0xff6fe0 },
   ringer: { id: "ringer", name: "Звонарь", hp: 9200, speed: 6.2, dmg: 38, r: 2.2, h: 9, weak: { y: 7.6, z: 0.5, r: 1.35 }, flying: false, boss: true, xp: 340, sparks: 80, cost: 0, minThreat: 0, color: 0xff7ad0 },
   eclipse: { id: "eclipse", name: "Затмение", hp: 17500, speed: 7, dmg: 34, r: 4, h: 8, weak: { y: 0, z: 3.2, r: 1.7 }, flying: true, boss: true, xp: 500, sparks: 120, cost: 0, minThreat: 0, color: 0xffb03c },
@@ -78,6 +80,7 @@ export const BOSS_TITLES: Partial<Record<EnemyId, string>> = {
   choir: "Мы видели! Нет, я видел! Он был вот такой...",
   cradle: "Тсс. Не топайте. Я почти вспомнила",
   stalker: "Он шёл за вами от самого верха",
+  amalgam: "Мы спускались сюда по одному",
 };
 
 /** What passes through the front plate of a crab. */

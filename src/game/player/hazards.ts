@@ -64,7 +64,7 @@ interface Pool {
 const POOL_COLOR: Record<ZoneKind, number> = { fire: 0xff7a2e, shock: 0xb98cff, void: 0xff5fd2 };
 /** Longest gap between two jellies that still carries a current. */
 const FENCE = 11;
-const HEAVY: readonly string[] = ["brute", "ringer", "crab", "anchor", "heart", "cap", "cradle"];
+const HEAVY: readonly string[] = ["brute", "ringer", "crab", "anchor", "heart", "cap", "cradle", "amalgam"];
 
 /** Enemy attacks resolved on this client, so what you dodge on screen is what you dodge. */
 export class Hazards {
