@@ -44,7 +44,10 @@ export class Arena {
   }
   /** Nobody else shares this match, so it may stand still. */
   get paused() {
-    return this.match !== null && this.session instanceof ArenaHost && this.session.alone && !this.session.code && this.store.state.modal !== "none" && this.store.state.modal !== "end";
+    const { modal } = this.store.state;
+    const mine = this.match !== null && this.session instanceof ArenaHost && this.session.alone && !this.session.code;
+    // Nor may the foes go ahead while the player still looks at the loading screen.
+    return mine && ((modal !== "none" && modal !== "end") || this.home.stage().view.busy);
   }
 
   openMenu() {
