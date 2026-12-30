@@ -85,6 +85,9 @@ function Screens({ game }: { game: Game }) {
       {s.screen === "lobby" && <Lobby game={game} s={s} />}
       {s.screen === "game" && <Hud game={game} s={s} />}
       {s.screen === "game" && <Modals game={game} s={s} />}
+      {s.wait !== null && !s.intro && s.screen !== "boot" && !(s.screen === "menu" && s.title && battle.screen === "off") && (
+        <div className="boot veil"><Loading at={s.wait} text="Готовим место. В первый раз это дольше" /></div>
+      )}
       {s.screen === "end" && <End game={game} s={s} />}
     </div>
   );

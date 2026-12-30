@@ -97,17 +97,17 @@ const LOOKS = `
     return clamp(0.5 + (ft(uv, 9.0) - 0.5) * 0.6 + (ft(uv, 48.0) - 0.5) * 0.3 - s * 0.22 - pore * 0.24, 0.0, 1.0);
   }`;
 
-const FRAG = `precision highp float; varying vec2 vU; uniform float uLayer;
-  ${TILED} ${LOOKS}
-  float height(vec2 uv){ return uLayer < 0.5 ? turf(uv) : uLayer < 1.5 ? path(uv) : uLayer < 2.5 ? rock(uv) : uLayer < 3.5 ? grain(uv) : uLayer < 4.5 ? tiles(uv) : glaze(uv); }
+/** In the order of `SURF`. Direct3D copies every call into the caller, so each look is a small shader of its own that is asked for one height. */
+const NAMES = ["turf", "path", "rock", "grain", "tiles", "glaze"];
+const heightOf = (name: string) => `precision highp float; varying vec2 vU; ${TILED} ${LOOKS} void main(){ gl_FragColor = vec4(${name}(vU), 0.0, 0.0, 1.0); }`;
+
+/** Turns drawn heights into slope and cavity. */
+const RELIEF = `precision highp float; varying vec2 vU; uniform sampler2D tHeight; uniform float uSteep;
+  float at(float x, float y){ return texture2D(tHeight, vU + vec2(x, y) / ${SIZE}.0).x; }
   void main(){
-    float e = 1.0 / ${SIZE}.0;
-    float h = height(vU), x0 = height(vU - vec2(e, 0.0)), x1 = height(vU + vec2(e, 0.0)), y0 = height(vU - vec2(0.0, e)), y1 = height(vU + vec2(0.0, e));
-    float w = 7.0;
-    float wide = (height(vU + vec2(w, 0.0) * e) + height(vU - vec2(w, 0.0) * e) + height(vU + vec2(0.0, w) * e) + height(vU - vec2(0.0, w) * e)
-      + height(vU + vec2(w, w) * e * 0.7) + height(vU - vec2(w, w) * e * 0.7) + height(vU + vec2(-w, w) * e * 0.7) + height(vU + vec2(w, -w) * e * 0.7)) / 8.0;
-    float steep = uLayer > 2.5 && uLayer < 3.5 ? 5.0 : 9.0;
-    vec2 slope = clamp(vec2(x0 - x1, y0 - y1) * steep, -1.0, 1.0);
+    float h = at(0.0, 0.0);
+    float wide = (at(7.0, 0.0) + at(-7.0, 0.0) + at(0.0, 7.0) + at(0.0, -7.0) + at(5.0, 5.0) + at(-5.0, -5.0) + at(-5.0, 5.0) + at(5.0, -5.0)) / 8.0;
+    vec2 slope = clamp(vec2(at(-1.0, 0.0) - at(1.0, 0.0), at(0.0, -1.0) - at(0.0, 1.0)) * uSteep, -1.0, 1.0);
     gl_FragColor = vec4(slope * 0.5 + 0.5, clamp(0.5 + (h - wide) * 2.6, 0.0, 1.0), clamp(h, 0.0, 1.0));
   }`;
 
@@ -136,32 +136,51 @@ let pmrem: THREE.PMREMGenerator | null = null;
 /** Shared by every material that shows a surface; filled by `drawSurfaces`. */
 export const surfaces = { uSurf: { value: null as THREE.Texture | null }, uMist: { value: null as THREE.Texture | null }, /** Small relief and pores; the low quality goes without. */ detail: true };
 
-/** Draws the textures once. Must run before the first frame. */
-export function drawSurfaces(renderer: THREE.WebGLRenderer) {
-  surf = drawn(SIZE, LAYERS);
-  mist = drawn(256, 1);
-  surf.texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+/** Waits until the card has built everything that was ordered. Asking for a shader before that stops the whole page. */
+async function built(renderer: THREE.WebGLRenderer) {
+  const till = performance.now() + 60_000;
+  const programs = () => (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[];
+  while (performance.now() < till && !programs().every((p) => p.isReady())) await new Promise((r) => setTimeout(r, 15));
+}
+
+/** Draws the textures once. Must be over before the first frame. */
+export async function drawSurfaces(renderer: THREE.WebGLRenderer): Promise<void> {
   const scene = new THREE.Scene();
   const cam = new THREE.Camera();
   const vertexShader = "varying vec2 vU; void main(){ vU = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
-  const pen = (fragmentShader: string) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { uLayer: { value: 0 } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
-  const ground = pen(FRAG);
+  const pen = (fragmentShader: string, uniforms: Record<string, THREE.IUniform> = {}) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
+  const height = new THREE.WebGLRenderTarget(SIZE, SIZE, { depthBuffer: false, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
+  const looks = NAMES.map((name) => pen(heightOf(name)));
+  const relief = pen(RELIEF, { tHeight: { value: height.texture }, uSteep: { value: 9 } });
   const cloud = pen(MIST);
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), ground);
-  quad.frustumCulled = false;
-  scene.add(quad);
-  for (let i = 0; i < LAYERS; i++) {
-    ground.uniforms.uLayer.value = i;
-    renderer.setRenderTarget(surf, i);
+  const all = [...looks, relief, cloud];
+  const geometry = new THREE.PlaneGeometry(2, 2);
+  const quads = all.map((m) => new THREE.Mesh(geometry, m));
+  for (const q of quads) q.frustumCulled = false;
+  scene.add(...quads);
+  const was = renderer.getRenderTarget();
+  renderer.setRenderTarget(height);
+  renderer.compile(scene, cam);
+  renderer.setRenderTarget(was);
+  await built(renderer);
+  const stroke = (m: THREE.Material, to: THREE.WebGLRenderTarget, layer = 0) => {
+    for (const q of quads) q.visible = q.material === m;
+    renderer.setRenderTarget(to, layer);
     renderer.render(scene, cam);
-  }
-  quad.material = cloud;
-  renderer.setRenderTarget(mist);
-  renderer.render(scene, cam);
+  };
+  surf = drawn(SIZE, LAYERS);
+  mist = drawn(256, 1);
+  surf.texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  looks.forEach((look, i) => {
+    stroke(look, height);
+    relief.uniforms.uSteep.value = i === SURF.grain ? 5 : 9;
+    stroke(relief, surf as THREE.WebGLRenderTarget, i);
+  });
+  stroke(cloud, mist);
   renderer.setRenderTarget(null);
-  quad.geometry.dispose();
-  ground.dispose();
-  cloud.dispose();
+  geometry.dispose();
+  height.dispose();
+  for (const m of all) m.dispose();
   surfaces.uSurf.value = surf.texture;
   surfaces.uMist.value = mist.texture;
   pmrem = new THREE.PMREMGenerator(renderer);

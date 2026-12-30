@@ -350,6 +350,7 @@ export class Game {
     const report = () => this.store.set({ loading: packs ? d * 0.85 + m * 0.07 + a * 0.03 : m * 0.75 + a * 0.2 });
     packs = await openPacks((f) => { d = f; report(); });
     await Promise.all([
+      this.view.prepare(),
       openPictures(),
       loadModels((f) => { m = f; report(); }),
       this.audio.preload((f) => { a = f; report(); }),
@@ -367,8 +368,6 @@ export class Game {
     const query = new URLSearchParams(window.location.search);
     const invited = query.has("room") || query.has("battle");
     const intro = !invited && (!this.profile.introSeen || this.profile.settings.intro);
-    // The shaders are built here, while the loading screen is still up.
-    this.view.render(0);
     this.store.set({ loading: 1, screen: "menu", intro });
     if (!intro) this.audio.setMusic("menu");
     this.lastT = performance.now();
@@ -410,7 +409,7 @@ export class Game {
     this.raf = requestAnimationFrame(this.frame);
     const { stalls, view } = this;
     stalls.begin(now, () => this.whereabouts());
-    const load = view.cold;
+    const load = view.busy;
     const was = view.tally();
     const from = performance.now();
     this.step(now, true);
@@ -475,9 +474,17 @@ export class Game {
     const { intro, title, screen } = this.store.state;
     const covered = intro || (title && screen === "menu" && this.arena.store.state.screen === "off");
     t = performance.now();
-    if (render && (this.view.cold || !covered)) this.view.render(real);
+    if (render && (this.view.busy || !covered)) this.view.render(real);
+    if (render) this.showWait();
     this.spent.draw = performance.now() - t;
     this.input.endFrame();
+  }
+
+  /** Tells the player how far the new place is while its shaders are being built. */
+  private showWait() {
+    const { busy, ready } = this.view;
+    const wait = busy ? Math.floor(ready * 100) / 100 : null;
+    if (wait !== this.store.state.wait) this.store.set({ wait });
   }
 
   /** Steps quality down after five slow seconds in a row, ignoring the first moments of an island. */
@@ -511,7 +518,7 @@ export class Game {
   }
 
   private isPaused() {
-    return this.playing && !!this.session?.solo && this.store.state.modal !== "none";
+    return this.playing && !!this.session?.solo && (this.store.state.modal !== "none" || this.view.busy);
   }
 
   // ---------------------------------------------------------------- world
@@ -550,7 +557,8 @@ export class Game {
   private hideMenuScene() {
     this.clearKeepers();
     this.voice.stop();
-    this.env?.dispose(this.view.scene);
+    this.env?.dispose(this.view.scene, this.view.afterWarm);
+    this.view.cold = true;
     this.env = null;
     this.vm.root.visible = true;
   }
