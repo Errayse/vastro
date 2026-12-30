@@ -416,7 +416,10 @@ export class Shots {
         break;
       case "fly":
         this.g.fx.burst(p, { n: 5, color: 0xffffff, color2: 0xffe07a, speed: 5, size: 0.25, life: 0.3, streak: 1 });
-        if (s.mine && v) this.g.combat?.hit(v, s.dmg, false, "light", p, false);
+        if (s.mine && v) {
+          this.g.combat?.hit(v, s.dmg, false, "light", p, false);
+          this.g.tricks.echo(s.dmg);
+        }
         break;
       default:
         assertNever(s.kind);

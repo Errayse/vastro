@@ -571,7 +571,7 @@ export class HostSim {
 
   // ---------------------------------------------------------------- damage
 
-  damage(e: Enemy, dmg: number, by: number, crit: boolean, el: Element, rx: number, silent: boolean) {
+  damage(e: Enemy, dmg: number, by: number, crit: boolean, el: Element, rx: number, silent: boolean, tick = false) {
     if (e.dead || (e.state === ES.spawn && e.def.boss)) return;
     // Hits found by a client already account for the veil: it saw the same one.
     if (!silent) dmg *= (e.veil || e.thread > 0 ? WARD : 1) * (e.type === "doll" && e.state === ES.idle ? FROZEN_DOLL : 1);
@@ -585,7 +585,7 @@ export class HostSim {
     // A target of the range takes any beating.
     if (e.type !== "dummy") e.hp -= dmg;
     e.hurtAt = this.time;
-    if (!silent) this.queueDn(by, e.id, dmg, crit, el);
+    if (!silent) this.queueDn(by, e.id, dmg, tick ? 2 : crit ? 1 : 0, el);
     if (el !== "none") this.applyElement(e, el, by, dmg, rx);
     if (e.hp <= 0) this.kill(e, by, crit);
     else if (e.veil && e.hp < e.maxHp * 0.5) {
@@ -594,10 +594,10 @@ export class HostSim {
     }
   }
 
-  private queueDn(by: number, id: number, dmg: number, crit: boolean, el: Element) {
+  private queueDn(by: number, id: number, dmg: number, kind: number, el: Element) {
     if (by < 0) return;
     const q = this.dnQueue.get(by);
-    const row: [number, number, number, number] = [id, Math.round(dmg), crit ? 1 : 0, ELEMENTS.indexOf(el)];
+    const row: [number, number, number, number] = [id, Math.round(dmg), kind, ELEMENTS.indexOf(el)];
     if (q) q.push(row);
     else this.dnQueue.set(by, [row]);
   }
@@ -1228,7 +1228,7 @@ export class HostSim {
       e.burnTick -= dt;
       if (e.burnTick <= 0) {
         e.burnTick = 0.5;
-        this.damage(e, e.burnDps * 0.5, e.burnBy, false, "none", 1, false);
+        this.damage(e, e.burnDps * 0.5, e.burnBy, false, "none", 1, false, true);
         if (e.dead) return;
       }
     }

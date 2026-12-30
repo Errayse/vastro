@@ -148,6 +148,19 @@ describe("the right button", () => {
     expect(gain(0.1)).toBe(gain(0.6) * 2);
   });
 
+  it("keeps the blow of the star until there is somebody to give it to", () => {
+    const s = stage("stargazer");
+    s.press();
+    const { nearest } = s.g.combat;
+    s.g.combat.nearest = (() => null) as unknown as typeof nearest;
+    s.t.echo(100);
+    s.step(0.5);
+    expect(s.hits).toEqual([]);
+    s.g.combat.nearest = nearest;
+    s.step(0.2);
+    expect(s.hits).toEqual([{ id: 7, dmg: 45 }]);
+  });
+
   it("hangs a star that repeats the stargazer and falls when called", () => {
     const s = stage("stargazer");
     s.press();

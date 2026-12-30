@@ -2,6 +2,7 @@ import { CLASSES, type ClassId } from "../../src/game/data/classes";
 import { KNACK, MOVES } from "../../src/game/data/moves";
 import { baseStats, settle, type Stats } from "../../src/game/data/perks";
 import { SPELLS, type SpellId } from "../../src/game/data/spells";
+import { STAR } from "../../src/game/player/tricks";
 import { applyTree, flagsOf, follow, PLANS, type Flag } from "../../src/game/data/tree";
 import { WEAPONS, type WeaponId } from "../../src/game/data/weapons";
 
@@ -69,13 +70,22 @@ export function hero(cls: ClassId, taken: readonly string[]): Omit<Row, "cls" | 
   const spell = kit.s.reduce((a, id) => a + (SPELLS[id].dmg * CASTS[id]) / (SPELLS[id].cd * s.spellCd), 0) * s.spell;
   const skill = (150 * CROWD * s.skill * (0.5 + 0.5 * Math.max(s.dmg, s.spell))) / (CLASSES[cls].skill.cd * s.skillCd);
   const best = Math.max(gun, blade);
+  // The star repeats weapons and spells alike for as long as it hangs, then falls with a part of what it gathered.
+  const round = STAR.life + CLASSES.stargazer.trick.cd * s.trickCd;
+  const might = 0.5 + 0.5 * Math.max(s.dmg, s.spell);
+  const star = (all: number) => {
+    if (cls !== "stargazer") return 0;
+    const sum = all * STAR.share * STAR.life;
+    return (sum + (80 * might + Math.min(sum * 0.4, 420 * might)) * CROWD) / round;
+  };
   const fights = blade >= gun;
   const hits = fights ? (s.fireRate * s.swing * WEAPONS[arms[2]].rpm) / 60 : 0;
   const near = hits * TOUCH;
   const heal = (s.regen * s.regenMul + k.heal * s.maxHp) * FIGHT + near * FIGHT * 1.3 * s.leech * s.maxHp;
   const guard = fights ? near * FIGHT * 0.8 * (1 + WEAPONS[arms[2]].dmg * 0.055) * s.guard : 0;
   const ehp = ((s.maxHp + s.shield * (1 + 0.3 * s.shieldRate) + heal + guard) / ((1 - s.armor) * s.taken)) * k.tough * (1 + 0.4 * (s.speed - 1) + 0.08 * (s.dashes - 2) + 0.12 * (1 / s.dashCd - 1));
-  return { dps: best + spell + skill, ehp, via: spell > best ? "spell" : fights ? "blade" : "gun" };
+  const all = best + spell + skill;
+  return { dps: all + star(all), ehp, via: spell > best ? "spell" : fights ? "blade" : "gun" };
 }
 
 export const POINTS = [16, 34, 61] as const;

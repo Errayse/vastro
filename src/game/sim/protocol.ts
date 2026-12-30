@@ -179,6 +179,7 @@ export type HostMsg =
   | { k: "pull"; id: number; dur: number; force: number }
   | { k: "boom"; p: V3; r: number; el: Element; by: number }
   | { k: "cast"; s: SpellId; p: V3; d: V3; by: number; r: number; dur: number }
+  /** What the host dealt in the name of one player: id, damage, 1 for a crit and 2 for a burn that goes on by itself, element. */
   | { k: "dn"; list: [number, number, number, number][] }
   | { k: "react"; r: ReactionId; p: V3 }
   | { k: "drop"; id: number; p: V3 }

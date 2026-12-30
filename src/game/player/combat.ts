@@ -987,6 +987,7 @@ export class Combat {
           fx.lightning(from, c, ELEMENT_COLOR.shock, 0.26, 0.32);
           fx.burst(c, { n: 8, color: 0xffffff, color2: ELEMENT_COLOR.shock, speed: 9, size: 0.25, life: 0.35, streak: 1 });
           this.hit(cur, dmg * 0.9 ** n, false, "shock", c, false);
+          this.g.tricks.echo(dmg * 0.9 ** n);
           from = c;
           cur = this.nearest(c, 14, seen);
         }
