@@ -7,6 +7,7 @@ import type { Letter } from "./data/story";
 import type { Element, WeaponId } from "./data/weapons";
 import type { AbyssUi } from "./player/abyss";
 import type { PowerUi } from "./player/island";
+import type { Lesson } from "./player/lessons";
 import type { Reading } from "./player/meter";
 import type { Spoken } from "./story";
 import type { LobbyPlayer, Phase, RunResult } from "./sim/protocol";
@@ -74,7 +75,7 @@ export interface HudUi {
   power: PowerUi | null;
   abyss: AbyssUi | null;
   seal: Element | null;
-  hint: string;
+  hint: Lesson | null;
 }
 export interface UiState {
   screen: Screen;

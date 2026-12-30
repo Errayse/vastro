@@ -18,7 +18,7 @@ import { BOSS_TITLES, ENEMIES } from "./data/enemies";
 import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { DAWNS, QUEST_INFO, type Letter } from "./data/story";
 import { baseStats, PERK_BY_ID, PERKS, RARITY, rollPerks, rollStyles, settle, type Build, type PerkDef, type Rarity, type Stats } from "./data/perks";
-import { keyOf, label, walkKeys, type Bind } from "./data/binds";
+import { label } from "./data/binds";
 import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
@@ -31,6 +31,7 @@ import { center, Combat, hex, spellScale, type Slot } from "./player/combat";
 import { Hazards } from "./player/hazards";
 import { Input } from "./player/input";
 import { IslandView } from "./player/island";
+import { Lessons, type Lesson } from "./player/lessons";
 import { Meter } from "./player/meter";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
@@ -111,6 +112,8 @@ const DENSITY = { low: 0.45, medium: 0.75, high: 1 } as const;
 /** Milliseconds before asking the host for the same drop again. */
 const TAKE_AGAIN = 500;
 const EMPTY_HUD: HudState = { k: "hud", phase: "beacons", time: 0, threat: 1, level: 1, xp: 0, beacons: [0, 0, 0], active: -1, boss: null, power: { on: 0, t: 99 }, quest: null, lock: null, used: [], ready: [], kills: [], votes: [], abyss: null };
+/** Seconds between two readings of the HUD. */
+const HUD_STEP = 0.07;
 
 /** Owns the frame loop and glues session, simulation views, player and UI together. */
 export class Game {
@@ -228,8 +231,9 @@ export class Game {
   private bannerT = 0;
   /** Since the waiting shards were last heard. */
   private nagT = 0;
-  private hint = 0;
-  private hintT = 0;
+  /** Hints of the first run, until each of them is done. */
+  lessons: Lessons | null = null;
+  private walked = 0;
   private bossBar = 0;
   private raf = 0;
   private lastT = 0;
@@ -843,8 +847,8 @@ export class Game {
       for (let i = 1; i < m.level; i++) this.picks.push({ floor: "common", title: "Новый уровень", list: null });
       this.giveGifts();
       for (let i = 0; i < m.stage; i++) this.offerStyle();
-      this.hint = this.profile.stats.runs === 0 ? 1 : 0;
-      this.hintT = 0;
+      this.lessons = this.profile.stats.runs === 0 ? new Lessons() : null;
+      this.walked = 0;
     }
     if (m.camp && !first) {
       const got = this.settle(m.stage * 3, m.stage, false);
@@ -1944,6 +1948,10 @@ export class Game {
         const fire = this.world.haven?.line;
         if (fire && this.hp < stats.maxHp && Math.hypot(fire.x - body.p.x, fire.z - body.p.z) < HAVEN_R) this.hp = Math.min(stats.maxHp, this.hp + stats.maxHp * WARMTH * dt);
         this.bodyEvents();
+        if (this.lessons && control) {
+          if (body.grounded && body.speed > 3 && (this.walked += dt) > 1.2) this.lessons.did("move");
+          if (this.vm.aiming.k > 0.8) this.lessons.did("aim");
+        }
         this.skills.update(dt, control);
       }
       this.island.update(dt);
@@ -2015,8 +2023,8 @@ export class Game {
     }
     this.uiT -= real;
     if (this.uiT <= 0) {
-      this.uiT = 0.07;
-      this.pushHud();
+      this.pushHud(HUD_STEP - this.uiT);
+      this.uiT = HUD_STEP;
     }
   }
 
@@ -2046,6 +2054,7 @@ export class Game {
       return;
     }
     this.body.startHook(h.p, h.enemy, h.t);
+    this.lessons?.did("hook");
     this.later(h.t / 130, () => {
       this.audio.play("grapple_attach");
       this.fx.burst(h.p, { n: 8, color: 0xffffff, color2: 0x7cf0dc, speed: 6, size: 0.22, life: 0.3, streak: 1 });
@@ -2073,6 +2082,7 @@ export class Game {
       switch (e.e) {
         case "jump":
           audio.play(e.air ? "jump_double" : "jump", { vol: 0.6 });
+          if (e.air) this.lessons?.did("leap");
           if (e.air) fx.burst(body.p, { n: 12, color: 0xfff0c0, color2: 0x8ff0e0, speed: 4, size: 0.3, life: 0.4, drag: 4 });
           break;
         case "land":
@@ -2093,6 +2103,7 @@ export class Game {
           break;
         case "dash":
           audio.play("dash");
+          this.lessons?.did("dash");
           this.skills.dash();
           this.punch.vy -= 0.4;
           this.send({ k: "fx", fx: { f: "dash", p: { ...body.p } } });
@@ -2100,6 +2111,7 @@ export class Game {
           if (build.trail) this.boom({ ...body.p, y: body.p.y + 0.8 }, 4.5, 60 * build.trail * stats.spell * spellScale(this.stage), "fire", 8);
           break;
         case "slide":
+          this.lessons?.did("slide");
           if (build.slideload) {
             this.combat?.topUp(0.4 * build.slideload);
             audio.play("reload_end", { vol: 0.6 });
@@ -2388,7 +2400,7 @@ export class Game {
       switch (p.kind) {
         case "beacon":
           if (this.hud.phase !== "beacons" || this.hud.active >= 0 || (this.hud.beacons[beacons.indexOf(p)] ?? 0) >= 1) break;
-          return { key: `p${p.id}`, text: "Разжечь маяк", hold: 0.55, run: use };
+          return { key: `p${p.id}`, text: "Разжечь маяк", hold: 0.55, run: () => { use(); this.lessons?.did("beacon"); } };
         case "chest": {
           const c = this.cost(p);
           const bad = this.sparks < c;
@@ -2535,6 +2547,7 @@ export class Game {
     if (input.hit("map") && modal === "none" && this.abyss.here) this.toast("Карт бездны не бывает", "info", "Кроха помнит дорогу сам");
     else if (input.hit("map") && modal === "none") {
       this.showMap(!this.mapOpen);
+      this.lessons?.did("map");
       this.audio.play(this.mapOpen ? "map_open" : "map_close");
     }
     if ((modal === "camp" || modal === "bot" || modal === "font") && input.hit("use")) this.resume();
@@ -2976,37 +2989,14 @@ export class Game {
     }
   }
 
-  private hintText(): string {
-    if (this.hint === 0 || this.abyss.here) return "";
-    // The beacons are explained where they stand.
-    if (this.world.camp && this.hint > 7) return "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю";
-    this.hintT += 0.07;
-    const { keys } = this.profile.settings;
-    const k = (id: Bind) => label(keys, id);
-    const steps: [string, () => boolean][] = [
-      [`${walkKeys(keys)}: бег. Мышь: обзор. ${k("jump")}: прыжок, ещё раз в воздухе`, () => this.hintT > 5],
-      [`${k("dash")}: рывок. Во время рывка ты неуязвим`, () => this.hintT > 5],
-      [`${keyOf(keys, "hook") === "Mouse2" ? "Правая кнопка мыши" : k("hook")}: гарпун. Цепляется за всё, даже за врагов`, () => this.hintT > 6],
-      [`${k("aim")}: прицелиться. Коллиматор с верстака почти гасит отдачу. Кнопку можно сменить в настройках`, () => this.hintT > 6],
-      [`${k("slide")}: подкат. Со склона он разгоняет, прыжок сохранит скорость`, () => this.hintT > 5],
-      [`${k("skill")}: способность героя`, () => this.hintT > 6],
-      [`${k("spell1")} и ${k("spell2")}: заклинания. Огонь по льду даёт паровой взрыв`, () => this.hintT > 6],
-      [`Найди маяк по оранжевой метке и удерживай ${k("use")}`, () => this.hintT > 7],
-      [`${k("map")}: карта острова. Восклицательный знак отмечает поручения с хорошей наградой`, () => this.hintT > 7],
-    ];
-    const s = steps[this.hint - 1];
-    if (!s) {
-      this.hint = 0;
-      return "";
-    }
-    if (s[1]()) {
-      this.hint++;
-      this.hintT = 0;
-    }
-    return s[0];
+  private lesson(dt: number): Lesson | null {
+    if (!this.lessons || this.abyss.here || this.downed || this.dead) return null;
+    const { camp } = this.world;
+    if (!camp && this.hud.phase !== "beacons") this.lessons.did("beacon");
+    return this.lessons.next(this.store.state.modal === "none" ? dt : 0, !!camp, this.profile.settings.keys) ?? (camp ? { keys: [], text: "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю", done: false } : null);
   }
 
-  private pushHud() {
+  private pushHud(dt = 0) {
     const { combat, body, stats } = this;
     if (!combat) return;
     const slot = combat.slots[combat.cur];
@@ -3021,7 +3011,7 @@ export class Game {
         skill: { cls: this.profile.cls, cd: Math.max(0, this.skills.cd), max: this.skills.max, active: this.skills.active, pips: this.skills.pips },
         down: this.downed || this.dead ? { t: this.dead ? 0 : this.spareT > 0 ? this.spareT : this.downT, spare: this.spareT > 0, dead: this.dead } : null,
         team: [...this.avatars.list].map(([s, a]) => ({ slot: s, name: this.name(s), color: this.colorOf(s), hp: a.snap.hp, down: !!(a.snap.flags & PF.down), dead: !!(a.snap.flags & PF.dead) })),
-        parts: this.profile.parts, meter: this.world.camp ? this.meter.read(this.clock) : null, objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), abyss: this.abyss.ui(), seal: slot.seal ?? null, hint: this.hintText(),
+        parts: this.profile.parts, meter: this.world.camp ? this.meter.read(this.clock) : null, objective: this.objective(), quest: this.island.questUi(), power: this.island.powerUi(), abyss: this.abyss.ui(), seal: slot.seal ?? null, hint: this.lesson(dt),
       },
     });
   }
