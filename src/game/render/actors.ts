@@ -5,7 +5,7 @@ import { clamp01, damp, lerp, wrapAngle, type V3 } from "../core/util";
 import type { ClassId } from "../data/classes";
 import { ENEMIES, ENEMY_IDS, type EnemyId } from "../data/enemies";
 import { SKINS, type GunGear, type SkinId } from "../data/gear";
-import { GRAFT, GRAFTS, graftsOf, PART_WARN, type GraftId } from "../data/grafts";
+import { GRAFT, GRAFTS, graftsOf, MOST_GRAFTS, PART_WARN, type GraftId } from "../data/grafts";
 import { RANKS, sizeOf } from "../data/ranks";
 import { WEAPONS, type WeaponId } from "../data/weapons";
 import { ES, PF, SF, type EnemySnap, type PlayerSnap } from "../sim/protocol";
@@ -146,6 +146,8 @@ const SEATS = [
 ] as const;
 /** Fused bodies seen at once. */
 const FUSED_CAP = 24;
+/** One clot for every part of every foe there can be at once. */
+const FLESH_CAP = CAP * MOST_GRAFTS;
 /** A clot with bumps and creases. */
 function lump(): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, 5);
@@ -258,7 +260,7 @@ export class Enemies {
       this.grafts.set(id, { mesh, fx, move, n: 0, box });
       this.group.add(mesh);
     }
-    this.flesh = new THREE.InstancedMesh(lump(), new THREE.MeshStandardMaterial({ color: 0x2a1220, roughness: 0.28, emissive: 0x3a0c28, emissiveIntensity: 0.25 }), FUSED_CAP * 3);
+    this.flesh = new THREE.InstancedMesh(lump(), new THREE.MeshStandardMaterial({ color: 0x2a1220, roughness: 0.28, emissive: 0x3a0c28, emissiveIntensity: 0.25 }), FLESH_CAP);
     this.flesh.frustumCulled = false;
     this.flesh.castShadow = shadow;
     this.flesh.count = 0;
@@ -463,6 +465,7 @@ export class Enemies {
       s.mesh.setMatrixAt(n, this.L);
       s.fx.setXYZW(n, Math.max(v.flash, up * 0.75, 1 - out), frozen, burn, (v.id * 0.37 + i * 0.31) % 1);
       s.move.setXY(n, v.state === ES.frozen ? 0 : moving, v.heat);
+      if (this.flesh.count >= FLESH_CAP) return;
       const f = b.size * 0.21 * seat.k * (0.7 + 0.3 * out) * (1 + 0.05 * Math.sin(t * 2.2));
       this.E.set(t * 0.02 + i, v.id + i * 2, i);
       this.L.compose(P.set(cx, cy, cz), this.B.setFromEuler(this.E), this.S.set(f * 1.15, f * 0.85, f)).premultiply(body);
