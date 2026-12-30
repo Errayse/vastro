@@ -12,7 +12,7 @@ import { leave, wait } from "./wings";
 const MAX = 3600;
 const BEAMS = 260;
 /** Particle looks understood by the shader. */
-export const SHAPE = { glow: 0, puff: 1, glint: 2, shard: 3, fire: 4, wisp: 5 } as const;
+export const SHAPE = { glow: 0, puff: 1, glint: 2, shard: 3, fire: 4, wisp: 5, leaf: 6 } as const;
 /** Smoke is painted by the light of the island, so it only needs to be darker or paler. */
 const SOOT = 0x7d7680;
 const DUST = 0xa79f98;
@@ -117,7 +117,7 @@ export class Fx {
           vec2 d = length(v.xy) > 0.01 ? normalize(v.xy) : vec2(0.0, 1.0);
           float st = iDat.z * min(length(v) * 0.05, 7.0);
           float a = iDat.w;
-          vec2 q = iDat.z > 0.0 ? position.x * vec2(-d.y, d.x) * s * 0.55 + position.y * d * s * (1.0 + st)
+          vec2 q = iDat.z > 0.0 ? position.x * vec2(d.y, -d.x) * s * 0.55 + position.y * d * s * (1.0 + st)
                                 : vec2(position.x * cos(a) - position.y * sin(a), position.x * sin(a) + position.y * cos(a)) * s;
           // Big puffs thin out when they would cover the whole view.
           vC.a *= s > 0.5 ? mix(0.08, 1.0, smoothstep(s * 0.6, s * 2.6, -mv.z)) : 1.0;
@@ -134,6 +134,18 @@ export class Fx {
         void main(){
           float r = length(vU);
           float age = 1.0 - vE.y;
+          if (vE.x > 5.5) {
+            // A tongue torn off by a blow: a leaf with a hard edge, white inside, pointed at both ends.
+            float y = vU.y * 0.5 + 0.5;
+            float w = pow(y, 0.8) * (1.0 - y) * 2.3 * (1.0 - age * age);
+            float heat = 1.0 - abs(vU.x) / max(w, 0.01);
+            float a = smoothstep(0.0, 0.12, heat) * vC.a;
+            if (a < 0.01) discard;
+            vec3 c = mix(vC.rgb * vec3(1.0, 0.4, 0.3), vC.rgb * vec3(1.6, 1.25, 1.0), smoothstep(0.0, 0.4, heat));
+            c = mix(c, vC.rgb + vec3(1.2, 0.9, 0.5), smoothstep(0.45, 0.85, heat) * (1.0 - age) * (1.0 - age));
+            gl_FragColor = vec4(c * a, a * 0.5);
+            return;
+          }
           if (vE.x > 3.5) {
             // Fire: hard tongues eaten from the outside in, white heart, own colour, dark red rim; a wisp is the same without the heart.
             vec2 q = vU * 0.3 + vec2(vE.z * 0.37, vE.z * 0.61);
@@ -306,6 +318,28 @@ export class Fx {
     this.bC.set([this.c.r, this.c.g, this.c.b, width], k * 4);
     this.bW[k] = width;
     this.bL[k] = this.bM[k] = life;
+  }
+
+  /** The path of a blade seen from aside: a smooth line through the points, thin at both ends. */
+  slash(path: readonly V3[], color: number, width: number, life: number) {
+    const last = path.length - 1;
+    if (last < 1) return;
+    const n = Math.min(24, last * 3);
+    const at = (t: number): V3 => {
+      const i = Math.min(last - 1, Math.floor(t));
+      const [a, b, c, d] = [path[Math.max(0, i - 1)], path[i], path[i + 1], path[Math.min(last, i + 2)]];
+      const k = t - i;
+      const f = (p: number, q: number, r: number, s: number) => q + 0.5 * k * (r - p + k * (2 * p - 5 * q + 4 * r - s + k * (3 * (q - r) + s - p)));
+      return { x: f(a.x, b.x, c.x, d.x), y: f(a.y, b.y, c.y, d.y), z: f(a.z, b.z, c.z, d.z) };
+    };
+    let from = path[0];
+    for (let i = 1; i <= n; i++) {
+      const to = at((i / n) * last);
+      const k = (i - 0.5) / n;
+      // The tail dies first, as if the stroke ran after the blade.
+      this.beam(from, to, color, width * Math.sin(k * Math.PI) ** 0.7, life * (0.55 + 0.6 * k));
+      from = to;
+    }
   }
 
   lightning(a: V3, b: V3, color: number, width = 0.12, life = 0.16) {
@@ -482,6 +516,8 @@ export class Fx {
     this.burst(p, { n: 9 * k + 5, color, speed: 9 * k + 3, up: 1.2, size: 1.9 * k + 0.6, grow: 3.4, life: 0.5, drag: 5.5, spread: r * 0.3, shape: SHAPE.fire });
     this.burst(p, { n: 2, color, color2, speed: 1, up: 0.8, size: 2.8 * k + 0.7, grow: 5, life: 0.34, drag: 4, spread: r * 0.12, shape: SHAPE.fire });
     this.burst(p, { n: 20 * k + 9, color: color2, color2: color, speed: 21 * k + 8, size: 0.26, life: 0.5, streak: 1.3, drag: 3.4, gravity: 13 });
+    // Big tongues are thrown out first and are gone first.
+    this.burst(p, { n: 5 * k + 3, color, color2: 0xffa040, speed: 17 * k + 9, up: 2, size: 1.1 * k + 0.45, grow: -1.2, life: 0.3, streak: 1.6, drag: 5, gravity: 5, shape: SHAPE.leaf });
     // Slow embers keep the place alive after the flash is gone.
     this.burst(p, { n: 9 * k + 4, color: color2, color2: color, speed: 5 * k + 2, up: 5, size: 0.11, life: 1.7, gravity: 5, drag: 1.1, spread: r * 0.3 });
     if (!low) return;
@@ -519,11 +555,21 @@ export class Fx {
   onSolid: (p: V3, n: V3) => void = () => {};
   onBlast: (p: V3, r: number) => void = () => {};
 
-  impact(p: V3, n: V3, color: number, enemy: boolean) {
+  /** `power` is 1 for a bullet; a blade in a body is 1.6 and more: a white heart, a star of tongues and light on everything around. */
+  impact(p: V3, n: V3, color: number, enemy: boolean, power = 1) {
     if (!enemy) this.onSolid(p, n);
     this.burst(p, { n: 1, color: 0xffffff, color2: color, speed: 0, size: enemy ? 0.75 : 0.5, life: 0.08, drag: 0, shape: SHAPE.glint });
     this.burst(p, { n: enemy ? 6 : 5, color: 0xfff0d0, color2: color, speed: 5.5, size: 0.12, life: 0.24, streak: 1.4, gravity: 12, dir: { x: n.x * 5, y: n.y * 5, z: n.z * 5 } });
-    if (enemy) return;
+    if (enemy) {
+      this.burst(p, { n: 3 * power, color, color2: 0xff9a3c, speed: 8 * power, size: 0.28 * power, life: 0.26, streak: 2.2, drag: 6, gravity: 5, shape: SHAPE.leaf, dir: { x: n.x * 2.5, y: n.y * 2.5 + 0.8, z: n.z * 2.5 } });
+      if (power < 1.3) return;
+      // The heart stands a little towards the hand, or the body would hide it.
+      const h = { x: p.x + n.x * 0.5, y: p.y + n.y * 0.5, z: p.z + n.z * 0.5 };
+      this.burst(h, { n: 1, color: 0xffffff, color2: color, speed: 0, size: 0.42 * power, life: 0.1, drag: 0 });
+      this.burst(h, { n: 4 * power, color: 0xffc070, color2: color, speed: 3, size: 0.05, up: 1.5, life: 0.9, gravity: 5, drag: 1.4 });
+      this.light(h, color, 16 * power, 0.22);
+      return;
+    }
     this.burst(p, { n: 2, color: DUST, speed: 0.8, up: 0.7, size: 0.28, grow: 1.3, life: 0.6, add: 0, shape: SHAPE.puff, dir: { x: n.x * 1.6, y: n.y * 1.6, z: n.z * 1.6 } });
     this.burst(p, { n: 3, color: DUST, color2: SOOT, speed: 3, size: 0.08, life: 0.6, gravity: 16, drag: 0.6, add: 0, shape: SHAPE.shard, dir: { x: n.x * 3, y: n.y * 3 + 1, z: n.z * 3 } });
     this.mark(p, 0.2, DECAL.hole, 0.35);

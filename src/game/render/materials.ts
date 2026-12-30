@@ -144,6 +144,8 @@ export interface StyleOptions {
   ash?: number;
   /** Non-instanced flash uniform holder. */
   fx?: { uFx: { value: THREE.Vector4 } };
+  /** A weapon that glows from its far end down to the hands: colour, and how hot it is in `w`. */
+  hot?: { value: THREE.Vector4 };
   stuff?: Stuff;
   /** Metres across, for things much smaller than a stone: relief and pores shrink with it. */
   size?: number;
@@ -157,7 +159,7 @@ const rgb = (n: number) => {
 };
 
 export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE.MeshStandardMaterial {
-  const key = JSON.stringify({ ...o, fx: !!o.fx });
+  const key = JSON.stringify({ ...o, fx: !!o.fx, hot: !!o.hot });
   const { metal = 0, gloss = 0.2, relief = 0, grain = 0, moss = 0, through = 0 } = o.stuff ?? {};
   const { size = 1 } = o;
   // Asked anew at every build of the shader: the quality may change while the material lives.
@@ -176,6 +178,7 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
     s.uniforms.uSunD = shared.uSunDir;
     s.uniforms.uSurf = surfaces.uSurf;
     if (o.fx) s.uniforms.uFx = o.fx.uFx;
+    if (o.hot) s.uniforms.uHot = o.hot;
     const inst = o.instanced;
     s.vertexShader = s.vertexShader
       .replace("#include <common>", `#include <common>
@@ -184,9 +187,9 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         varying vec3 vStyleP;
         varying vec3 vStyleN;
         varying float vFoot;
-        ${inst ? "attribute vec4 iFx; attribute float iMove; varying vec4 vFx;" : ""}`)
+        ${inst ? "attribute vec4 iFx; attribute vec2 iMove; varying vec4 vFx; varying float vHeat;" : ""}`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-        ${inst ? "vFx = iFx;" : ""}
+        ${inst ? "vFx = iFx; vHeat = iMove.y;" : ""}
         ${o.flap && inst ? `{
           float w = max(abs(position.x) - ${(o.flap * 0.12).toFixed(3)}, 0.0);
           float f = sin(uTime * (${o.flap > 3 ? "5.0" : "17.0"}) + iFx.w * 6.28 - w * ${(1.4 / o.flap).toFixed(3)}) * (1.0 - iFx.y);
@@ -194,7 +197,7 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
           transformed.x -= sign(position.x) * w * abs(f) * 0.22;
         }` : ""}
         ${o.legs && inst ? `{
-          float k = clamp((${o.legs.toFixed(2)} - position.y) / ${o.legs.toFixed(2)}, 0.0, 1.0) * iMove;
+          float k = clamp((${o.legs.toFixed(2)} - position.y) / ${o.legs.toFixed(2)}, 0.0, 1.0) * iMove.x;
           float side = sign(position.x * position.z);
           transformed.z += sin(uTime * 19.0 + iFx.w * 6.28 + side * 1.57) * k * 0.34;
           transformed.y += max(cos(uTime * 19.0 + iFx.w * 6.28 + side * 1.57), 0.0) * k * 0.16;
@@ -229,7 +232,8 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
         uniform vec4 uLit[3];
         varying vec3 vStyleW, vStyleP, vStyleN;
         varying float vFoot;
-        ${inst ? "varying vec4 vFx;" : o.fx ? "uniform vec4 uFx;" : ""}
+        ${inst ? "varying vec4 vFx; varying float vHeat;" : o.fx ? "uniform vec4 uFx;" : ""}
+        ${o.hot ? "uniform vec4 uHot;" : ""}
         ${LAMP_PARS}
         float inkOf(vec3 c) { return dot(c, vec3(0.35, 0.5, 0.15)); }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
@@ -331,12 +335,23 @@ export function stylize(mat: THREE.MeshStandardMaterial, o: StyleOptions): THREE
             float d = length(vStyleW - uLit[i].xyz);
             totalEmissiveRadiance += c * vec3(1.0, 0.68, 0.34) * uLit[i].w * 1.1 * exp(-d * d / 900.0);
           }
+          ${o.hot ? `{
+            float h = uHot.w * smoothstep(0.08, -0.3, vStyleP.z);
+            totalEmissiveRadiance += (uHot.rgb * (0.35 + 0.9 * h) + vec3(0.9, 0.7, 0.4) * h * h) * h * (0.55 + 0.6 * mx);
+          }` : ""}
           ${inst || o.fx ? `
           vec4 fx = ${inst ? "vFx" : "uFx"};
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.85, 1.0), fx.y * 0.75);
           roughnessFactor = mix(roughnessFactor, 0.2, fx.y);
           totalEmissiveRadiance += vec3(0.12, 0.35, 0.5) * fx.y;
           totalEmissiveRadiance += vec3(1.0, 0.36, 0.08) * fx.z * (0.35 + rim) * (0.8 + 0.4 * sin(uTime * 22.0 + vStyleW.y * 7.0));
+          // A struck body cools like iron: straw, orange, dark red. Ice does not glow.
+          float heat = ${inst ? "vHeat" : "fx.w"} * (1.0 - fx.y);
+          float near = mix(0.55, 1.0, smoothstep(2.0, 9.0, length(vViewPosition)));
+          // The paint goes dark under the glow, or orange on violet would turn pink.
+          diffuseColor.rgb *= 1.0 - 0.8 * smoothstep(0.0, 0.6, heat) * near;
+          vec3 iron = mix(vec3(0.5, 0.05, 0.02), vec3(1.7, 0.36, 0.02), smoothstep(0.05, 0.5, heat)) + vec3(0.5, 0.75, 0.4) * smoothstep(0.5, 1.0, heat);
+          totalEmissiveRadiance = mix(totalEmissiveRadiance, iron * (0.55 + 0.5 * mx), smoothstep(0.0, 0.7, heat) * 0.8 * near);
           totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(1.5, 1.35, 1.2), clamp(fx.x, 0.0, 1.0) * mix(0.28, 0.8, smoothstep(3.0, 14.0, length(vViewPosition))));` : ""}
         }`);
   };

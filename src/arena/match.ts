@@ -1038,12 +1038,12 @@ export class ArenaMatch {
       }
       return;
     }
+    const big = heavy || this.step === 2;
     for (const { m, c, d } of hits) {
       const l = Math.max(0.5, d);
       const p = { x: c.x - ((m.x - eye.x) / l) * Math.min(m.r, l) * 0.6, y: c.y, z: c.z - ((m.z - eye.z) / l) * Math.min(m.r, l) * 0.6 };
-      fx.impact(p, { x: -look.x, y: 0.3, z: -look.z }, WEAPONS[id].color, true);
+      fx.impact(p, { x: -look.x, y: 0.3, z: -look.z }, WEAPONS[id].color, true, big ? 2.2 : 1.6);
     }
-    const big = heavy || this.step === 2;
     this.s.overlay.hitmark(big);
     audio.play("blade_hit", { vol: big ? 1 : 0.75, rate: clamp(1.35 - def.dmg / 200, 0.8, 1.3), gap: 0.04 });
     this.shake(big ? 0.4 : 0.16);

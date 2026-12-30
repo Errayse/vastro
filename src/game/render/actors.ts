@@ -19,6 +19,8 @@ const CAP = 64;
 /** An enemy as this client sees it: interpolated between snapshots. */
 export interface EnemyView extends EnemySnap {
   flash: number;
+  /** The glow a blow leaves in the body; it outlives the flash and cools down. */
+  heat: number;
   age: number;
   seen: boolean;
   speed: number;
@@ -60,6 +62,11 @@ export function settle(p: Push, dt: number) {
   }
 }
 
+/** A light bullet leaves a dull red, a hammer makes the body glow. */
+export const struckHeat = (power: number) => Math.min(1, 0.2 + 0.6 * power);
+/** Heat left after `dt`. */
+export const cooled = (heat: number, dt: number) => (heat < 0.02 ? 0 : heat * Math.exp(-5.5 * dt));
+
 /** A hit goes through a body along `d`; `power` is about 1 for a heavy shot. */
 export function jolt(v: EnemyView, d: { x: number; z: number }, power: number) {
   const l = Math.hypot(d.x, d.z) || 1;
@@ -75,6 +82,7 @@ export function jolt(v: EnemyView, d: { x: number; z: number }, power: number) {
     push.vz *= most / now;
   }
   v.jolted = 0;
+  v.heat = Math.max(v.heat, struckHeat(power));
 }
 
 interface Swarm {
@@ -172,7 +180,7 @@ export class Enemies {
       geometry.boundingBox?.getSize(size);
       const cap = ENEMIES[id].boss ? 1 : CAP;
       const fx = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
-      const move = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage);
+      const move = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute("iFx", fx);
       geometry.setAttribute("iMove", move);
       const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.7, side: THREE.DoubleSide }), {
@@ -206,7 +214,7 @@ export class Enemies {
     for (const s of list) {
       const v = this.views.get(s.id);
       if (!v || v.type !== s.type) {
-        this.views.set(s.id, { ...s, flash: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, jolted: 9 });
+        this.views.set(s.id, { ...s, flash: 0, heat: 0, age: 0, seen: true, speed: 0, lean: 0, stateT: 0, prevState: s.state, hop: Math.random() * 6, spin: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, jolted: 9 });
         continue;
       }
       if (v.state !== s.state) v.stateT = 0;
@@ -256,6 +264,7 @@ export class Enemies {
       v.age += dt;
       v.stateT += dt;
       v.flash = Math.max(0, v.flash - dt * 7);
+      v.heat = cooled(v.heat, dt);
       const shaken = this.shaken(v, dt);
       const elite = sizeOf(v);
       const born = v.state === ES.spawn ? clamp01(v.stateT / (ENEMIES[v.type].boss ? 2.4 : 0.6)) : 1;
@@ -286,7 +295,7 @@ export class Enemies {
           r.root.position.z += v.push.z * 0.3;
         }
         r.root.scale.setScalar(elite * (0.4 + 0.6 * grow));
-        r.uFx.value.set(v.flash, frozen, burn, 0);
+        r.uFx.value.set(v.flash, frozen, burn, v.heat);
         this.animate(r, v);
         r.mixer.update(v.state === ES.frozen ? 0 : dt);
         if (shaken) this.bend(r);
@@ -309,7 +318,7 @@ export class Enemies {
       this.M.compose(this.P, this.Q, this.S);
       s.mesh.setMatrixAt(i, this.M);
       s.fx.setXYZW(i, v.flash, frozen, burn + (v.status & SF.elite ? 0.5 : 0), (v.id * 0.37) % 1);
-      s.move.setX(i, v.state === ES.frozen ? 0 : moving);
+      s.move.setXY(i, v.state === ES.frozen ? 0 : moving, v.heat);
     }
     this.rings.count = rings;
     this.rings.instanceMatrix.needsUpdate = true;
@@ -698,8 +707,10 @@ export class Enemies {
 
 export function weaponMesh(id: WeaponId, view: boolean, finish?: SkinId, gear?: GunGear): THREE.Mesh {
   const { geometry, map } = staticMesh(WEAPONS[id].model);
-  const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1 }), { glow: view ? 1.3 : 1, rim: view ? 0.22 : 0.4, stuff: stuffOf(WEAPONS[id].model), size: 0.12, ...skinStyle(finish) });
+  const hot = view ? { value: new THREE.Vector4() } : undefined;
+  const mat = stylize(new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1 }), { hot, glow: view ? 1.3 : 1, rim: view ? 0.22 : 0.4, stuff: stuffOf(WEAPONS[id].model), size: 0.12, ...skinStyle(finish) });
   const gun = new THREE.Mesh(geometry, mat);
+  gun.userData.hot = hot;
   dressGun(gun, id, gear);
   return gun;
 }

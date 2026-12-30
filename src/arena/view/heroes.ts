@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { clamp, wrapAngle, type V3 } from "../../game/core/util";
 import type { ClassId } from "../../game/data/classes";
 import { WEAPONS } from "../../game/data/weapons";
-import { handOf, makeRig, play, settle, weaponMesh, type Push, type Rig } from "../../game/render/actors";
+import { cooled, handOf, makeRig, play, settle, struckHeat, weaponMesh, type Push, type Rig } from "../../game/render/actors";
 import { HEROES, type ArmId, type GunId } from "../data";
 import { HF, type HeroSnap } from "../protocol";
 
@@ -18,6 +18,7 @@ interface Figure {
   swingBig: number;
   guardK: number;
   flash: number;
+  heat: number;
   /** The blow that still runs through the body. */
   push: Push;
   fallen: boolean;
@@ -51,7 +52,7 @@ export class Heroes {
     blade.castShadow = this.shadow;
     blade.scale.setScalar(1.35);
     this.group.add(blade);
-    const f: Figure = { cls, rig, hand: handOf(rig), blade, swingT: 9, swingDur: 0.3, swingSide: 1, swingBig: 0, guardK: 0, flash: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, fallen: false, downT: 9 };
+    const f: Figure = { cls, rig, hand: handOf(rig), blade, swingT: 9, swingDur: 0.3, swingSide: 1, swingBig: 0, guardK: 0, flash: 0, heat: 0, push: { x: 0, z: 0, vx: 0, vz: 0 }, fallen: false, downT: 9 };
     this.group.add(rig.root);
     this.list.set(slot, f);
     return f;
@@ -70,6 +71,7 @@ export class Heroes {
     const f = this.list.get(slot);
     if (!f) return;
     f.flash = 1;
+    f.heat = Math.max(f.heat, struckHeat(power));
     const l = Math.hypot(d.x, d.z) || 1;
     f.push.vx = clamp(f.push.vx + (d.x / l) * 5 * power, -7, 7);
     f.push.vz = clamp(f.push.vz + (d.z / l) * 5 * power, -7, 7);
@@ -88,6 +90,7 @@ export class Heroes {
       f.swingT += dt;
       f.guardK += ((h.flags & HF.guard ? 1 : 0) - f.guardK) * Math.min(1, dt * 16);
       f.flash = Math.max(0, f.flash - dt * 7);
+      f.heat = cooled(f.heat, dt);
       settle(f.push, dt);
       if (dead && !f.fallen) f.downT = 0;
       f.fallen = dead;
@@ -99,7 +102,7 @@ export class Heroes {
       if (!shown) continue;
       root.position.set(h.x, h.y - Math.max(0, f.downT - 2) * (dead ? 1.5 : 0), h.z);
       root.rotation.set(h.flags & HF.slide ? -0.55 : 0, h.yaw, 0);
-      f.rig.uFx.value.set(f.flash, h.flags & HF.slow ? 0.45 : 0, h.flags & HF.burn ? 1 : 0, 0);
+      f.rig.uFx.value.set(f.flash, h.flags & HF.slow ? 0.45 : 0, h.flags & HF.burn ? 1 : 0, f.heat);
       const speed = Math.hypot(h.vx, h.vz);
       const back = speed > 1 && Math.abs(wrapAngle(Math.atan2(h.vx, h.vz) - h.yaw)) > 1.9;
       if (dead || h.flags & HF.stun) play(f.rig, "down", { once: true });

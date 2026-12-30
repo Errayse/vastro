@@ -557,7 +557,7 @@ export class Combat {
       return { x: eye.x + look.x * c + right.x * s, y: eye.y - 0.35 + look.y * c + (i / 6 - 0.5) * 0.7, z: eye.z + look.z * c + right.z * s };
     });
     // The blade leaves its own light in the hands; far from them only the strong blows glow.
-    if (heavy) arc.slice(1).forEach((b, i) => fx.beam(arc[i], b, def.color, 0.13 * (0.4 + i / 6), 0.14));
+    if (heavy) fx.slash(arc, def.color, 0.16, 0.22);
     ends.push(...arc);
     // The blade lands a moment after the click, when the lunge has closed the gap.
     const sprint = def.id === "twins" && body.sinceDash < 0.6 ? 2 : 1;
@@ -580,7 +580,8 @@ export class Combat {
     }).sort((a, b) => a.d - b.d).slice(0, def.pierce + 1);
     for (const { v, c, d } of hits) {
       this.strike(v, def, mul * this.situational(Math.min(d, 8)), false, c, heavy && def.id === "match" ? "fire" : undefined);
-      fx.impact(c, { x: -look.x, y: -look.y, z: -look.z }, def.color, true);
+      const near = Math.min(ENEMIES[v.type].r, d * 0.4);
+      fx.impact({ x: c.x - look.x * near, y: c.y - look.y * near, z: c.z - look.z * near }, { x: -look.x, y: -look.y, z: -look.z }, def.color, true, heavy ? 2.2 : 1.6);
       skills.bladeHit();
     }
     if (hits.length) {

@@ -1537,7 +1537,7 @@ export class Game {
         }
         if (WEAPONS[f.w].kind === "melee") {
           audio.play("shot_match", { at: f.a, vol: 0.5 });
-          f.b.slice(1).forEach((b, i) => fx.beam(f.b[i], b, WEAPONS[f.w].color, 0.14, 0.16));
+          fx.slash(f.b, WEAPONS[f.w].color, 0.16, 0.24);
           break;
         }
         if (WEAPONS[f.w].kind === "beam") {
