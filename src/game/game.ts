@@ -2992,8 +2992,9 @@ export class Game {
   private lesson(dt: number): Lesson | null {
     if (!this.lessons || this.abyss.here || this.downed || this.dead) return null;
     const { camp } = this.world;
-    if (!camp && this.hud.phase !== "beacons") this.lessons.did("beacon");
-    return this.lessons.next(this.store.state.modal === "none" ? dt : 0, !!camp, this.profile.settings.keys) ?? (camp ? { keys: [], text: "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю", done: false } : null);
+    const { phase } = this.hud;
+    if (!camp && (phase === "gate" || phase === "boss" || phase === "depart")) this.lessons.did("beacon");
+    return this.lessons.next(this.store.state.modal === "none" ? dt : 0, !!camp || phase === "delve", this.profile.settings.keys) ?? (camp ? { keys: [], text: "Осмотрись в лагере: верстак, стойка с оружием, тир. Потом иди к трамваю", done: false } : null);
   }
 
   private pushHud(dt = 0) {
