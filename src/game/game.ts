@@ -15,7 +15,7 @@ import { FRESH, foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, masteryLevel, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
+import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { beltOf, TRIAL } from "./data/belts";
 import { DAWNS, LETTERS, QUEST_INFO, type Letter } from "./data/story";
 import { AFFIX, affixesOf, nameOf, RANKS, sizeOf, UNIQUES } from "./data/ranks";
@@ -25,7 +25,7 @@ import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
 import { applyTree, flagsOf, UPGRADES, type Flag } from "./data/tree";
-import { DEEP_ARMS, ELEMENT_COLOR, ELEMENTS, isFlying, SHELF, WEAPON_IDS, WEAPONS, type Element, type WeaponId } from "./data/weapons";
+import { DEEP_ARMS, ELEMENT_COLOR, ELEMENTS, isFlying, SHELF, WEAPONS, type Element, type WeaponId } from "./data/weapons";
 import { AbyssView } from "./player/abyss";
 import { Body } from "./player/body";
 import { CampView, type Use } from "./player/camp";
@@ -35,7 +35,7 @@ import { Input } from "./player/input";
 import { IslandView } from "./player/island";
 import { Lessons, type Lesson } from "./player/lessons";
 import { Meter } from "./player/meter";
-import { Tally } from "./player/tally";
+import { grown, Tally } from "./player/tally";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
 import { Tricks } from "./player/tricks";
@@ -1103,10 +1103,7 @@ export class Game {
     const top = this.profile.maxDifficulty;
     const gain = this.bank(r.win, r);
     const night = this.profile.maxDifficulty > top ? DIFFICULTIES[this.profile.maxDifficulty - 1]?.name ?? "" : "";
-    const mastery = WEAPON_IDS.flatMap((id) => {
-      const now = masteryLevel(this.profile.mastery[id] ?? 0);
-      return now > masteryLevel(this.startMastery[id] ?? 0) ? [{ id, level: now }] : [];
-    });
+    const mastery = grown(this.startMastery, this.profile.mastery);
     const names = this.lobbyPlayers.map((p) => ({ slot: p.slot, name: p.name, color: p.color, kills: r.kills[p.slot] ?? 0 }));
     this.stopPlaying();
     this.overlay.clear();

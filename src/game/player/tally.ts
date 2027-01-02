@@ -1,8 +1,15 @@
-import type { Element, WeaponId } from "../data/weapons";
+import { masteryLevel, type Profile } from "../data/meta";
+import { WEAPON_IDS, type Element, type WeaponId } from "../data/weapons";
 
 /** Where the damage came from: a weapon by its name, the rest by its element. */
 export type Source = WeaponId | Element;
 export interface Share { by: Source; dmg: number }
+
+/** Weapons whose mastery went up between two counts of kills. */
+export const grown = (from: Profile["mastery"], to: Profile["mastery"]) => WEAPON_IDS.flatMap((id) => {
+  const level = masteryLevel(to[id] ?? 0);
+  return level > masteryLevel(from[id] ?? 0) ? [{ id, level }] : [];
+});
 
 interface Blast { by: WeaponId; el: Element; x: number; y: number; z: number; r: number; t: number }
 /** Seconds the host may take to answer a blast, and metres a foe may run or be thrown meanwhile. */

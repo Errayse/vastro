@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { Tally } from "../src/game/player/tally";
+import { grown, Tally } from "../src/game/player/tally";
 
 const at = (x: number) => ({ x, y: 0, z: 0 });
+
+describe("mastery of a run", () => {
+  it("names only the weapons that went up a level", () => {
+    expect(grown({ smg: 10, bow: 15 }, { smg: 61, bow: 20, rail: 3 })).toEqual([{ id: "smg", level: 2 }]);
+  });
+});
 
 describe("damage of a run by its source", () => {
   it("sums by source, the strongest first", () => {
