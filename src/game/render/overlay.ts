@@ -23,6 +23,15 @@ export interface Marker {
   clampEdge: boolean;
   progress?: number;
   maxDist?: number;
+  /** One of many that stand close together: small, and only one of them at a time says its name. */
+  quiet?: boolean;
+}
+/** Which of the quiet markers says its name: the one looked at, or else the one within arm's reach. */
+export function named(list: readonly { off: number; dist: number }[], reach: number): number {
+  let best = -1;
+  for (const [i, m] of list.entries()) if (m.off < reach && (best < 0 || m.off < list[best].off)) best = i;
+  if (best < 0) for (const [i, m] of list.entries()) if (m.dist < 7 && (best < 0 || m.dist < list[best].dist)) best = i;
+  return best;
 }
 
 export interface ChartMark {
@@ -491,6 +500,9 @@ export class Overlay {
     // The corner under the small map belongs to the task list.
     const edge = { x: this.w - 20 * this.rem, y: 26 * this.rem };
     const parked: { x: number; y: number }[] = [];
+    const quiet = list.filter((m) => m.quiet).map((m) => ({ m, s: this.project(m.p, cam) }))
+      .filter(({ m, s }) => !s.behind && s.x > 0 && s.x < this.w && s.y > 0 && s.y < this.h && s.dist <= (m.maxDist ?? Infinity));
+    const told = quiet[named(quiet.map(({ s }) => ({ off: Math.hypot(s.x - this.w / 2, s.y - this.h / 2), dist: s.dist })), this.h * 0.2)]?.m;
     for (const m of list) {
       const s = this.project(m.p, cam);
       if (m.maxDist && s.dist > m.maxDist) continue;
@@ -513,9 +525,12 @@ export class Overlay {
       }
       const near = Math.hypot(x - this.w / 2, y - this.h / 2) < 90;
       const under = !off && x > edge.x && y < edge.y;
-      c.globalAlpha = under ? 0.25 : near ? 0.4 : 0.95;
+      const small = m.quiet && m !== told;
+      c.globalAlpha = under ? 0.25 : small ? 0.85 : near && !m.quiet ? 0.4 : 0.95;
       c.save();
       c.translate(x, y);
+      if (small) c.scale(0.65, 0.65);
+      c.save();
       c.rotate(Math.PI / 4);
       c.fillStyle = "rgba(9,18,36,.72)";
       c.strokeStyle = m.color;
@@ -528,14 +543,15 @@ export class Overlay {
       c.restore();
       c.strokeStyle = c.fillStyle = m.color;
       c.lineWidth = 2;
-      this.glyph(m.icon, x, y);
+      this.glyph(m.icon, 0, 0);
+      c.restore();
       if (m.progress !== undefined && m.progress > 0) {
         c.beginPath();
         c.lineWidth = 4;
         c.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * m.progress);
         c.stroke();
       }
-      if (under) {
+      if (under || small) {
         c.globalAlpha = 1;
         continue;
       }
@@ -543,7 +559,7 @@ export class Overlay {
       c.font = `600 13px ${FONT}`;
       c.lineWidth = 3;
       c.strokeStyle = "rgba(8,12,28,.7)";
-      const ly = m.icon === "mate" ? y - 17 : y + 31;
+      const ly = m.icon === "mate" ? y - 17 : m.quiet ? y - 21 : y + 31;
       c.strokeText(label, x, ly);
       c.fillStyle = "#fff6e2";
       c.fillText(label, x, ly);

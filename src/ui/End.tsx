@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { formatTime } from "@/game/core/util";
 import { DAWNS, RIVETS, RIVETS_PER_DAWN } from "@/game/data/story";
-import { DIFFICULTIES, levelFromXp, PLAYER_COLORS } from "@/game/data/meta";
+import { DIFFICULTIES, levelFromXp, ownsWeapon, PLAYER_COLORS } from "@/game/data/meta";
 import type { Game } from "@/game/game";
 import type { UiState } from "@/game/store";
+import { ELEMENT_COLOR, SHELF, WEAPONS, type Element } from "@/game/data/weapons";
+import { BuildRow } from "./Modals";
 import { Speech } from "./Hud";
-import { Face, hex } from "./art";
+import { Face, Gun, hex, tone } from "./art";
 import { deepPoints, lightForPoint } from "@/game/data/abyss";
 import { Ember, Icon, Part } from "./icons";
 
@@ -22,6 +24,49 @@ function useSaid(speaking: boolean) {
     return () => clearTimeout(t);
   }, [speaking]);
   return said;
+}
+
+/** What is not a weapon is told by its element: spells, abilities, shards. */
+const OTHER: Record<Element, string> = { none: "Взрывы и приёмы", fire: "Огонь", frost: "Лёд", shock: "Гроза", void: "Пустота", light: "Свет" };
+const ROWS = 5;
+
+function Report({ game, s, e }: { game: Game; s: UiState; e: NonNullable<UiState["end"]> }) {
+  const p = game.profile;
+  const total = e.dealt.reduce((n, d) => n + d.dmg, 0);
+  const most = e.dealt[0]?.dmg ?? 1;
+  const next = SHELF.filter((id) => !ownsWeapon(p, id)).sort((a, b) => WEAPONS[a].cost - WEAPONS[b].cost)[0];
+  if (!total && !s.build.length) return null;
+  return (
+    <aside className="plate report">
+      {total > 0 && (
+        <>
+          <h3>Урон за рейс <b>{total.toLocaleString("ru-RU")}</b></h3>
+          <ul className="dealt">
+            {e.dealt.slice(0, ROWS).map(({ by, dmg }) => {
+              const w = by in WEAPONS ? WEAPONS[by as keyof typeof WEAPONS] : null;
+              return (
+                <li key={by} style={tone(w ? w.color : ELEMENT_COLOR[by as Element])}>
+                  {w ? <Gun id={w.id} /> : <i />}<span>{w ? w.name : OTHER[by as Element]}</span><em>{Math.round((dmg / total) * 100)}%</em>
+                  <div className="meter"><i style={{ transform: `scaleX(${dmg / most})` }} /></div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {s.build.length > 0 && <><h3>Сборка</h3><BuildRow s={s} /></>}
+      {(e.night || e.mastery.length > 0 || next) && (
+        <>
+          <h3>Дальше</h3>
+          <ul className="opened">
+            {e.night && <li><b>Открыта сложность «{e.night}»</b></li>}
+            {e.mastery.map((m) => <li key={m.id}><b>{WEAPONS[m.id].name}</b>: мастерство {m.level}, урон +{m.level * 2}%</li>)}
+            {next && <li>{p.embers >= WEAPONS[next].cost ? <><b>{WEAPONS[next].name}</b>: углей уже хватает</> : <><b>{WEAPONS[next].name}</b>: осталось накопить <Ember />{WEAPONS[next].cost - p.embers}</>}</li>}
+          </ul>
+        </>
+      )}
+    </aside>
+  );
 }
 
 export function End({ game, s }: { game: Game; s: UiState }) {
@@ -55,6 +100,7 @@ export function End({ game, s }: { game: Game; s: UiState }) {
           <button className="secondary" onClick={() => game.toMenu()}>В меню</button>
         </div>
       </section>
+      <Report game={game} s={s} e={e} />
       {s.line && <Speech line={s.line} />}
     </div>
   );

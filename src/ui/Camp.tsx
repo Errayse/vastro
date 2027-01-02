@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { label } from "@/game/data/binds";
 import { CLASSES } from "@/game/data/classes";
-import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type GunGear, type SkinDef } from "@/game/data/gear";
+import { CHARM_SLOTS, CHARMS, FIT_NAMES, FITS, finishFor, gunDef, ownsSkin, skinFor, SKINS, slotsOf, TEMPER_COST, TEMPER_DMG, TEMPER_MAX, type FitDef, type FitSlot, type GunDef, type GunGear, type SkinDef } from "@/game/data/gear";
 import { isNative, ownsWeapon, type Profile } from "@/game/data/meta";
 import { movesOf } from "@/game/data/moves";
 import { SHELF, WEAPONS, type WeaponId } from "@/game/data/weapons";
@@ -75,25 +75,38 @@ function Bench({ game }: { game: Game }) {
 
 const number = (v: number, digits = 0) => v.toFixed(digits).replace(".", ",");
 
-function Gauge({ name, now, bare, digits = 0, less = false, unit = "" }: { name: string; now: number; bare: number; digits?: number; less?: boolean; unit?: string }) {
-  const d = now - bare;
-  const same = Math.abs(d) < 0.5 / 10 ** digits;
-  return <div><dt>{name}</dt><dd>{number(now, digits)}{unit}{!same && <small className={d > 0 === less ? "worse" : "better"}>{d > 0 ? "+" : "−"}{number(Math.abs(d), digits)}</small>}</dd></div>;
+/** One number of the gun, and what it turns into with the part under the cursor. */
+function Gauge({ name, now, next, digits = 0, less = false, unit = "" }: { name: string; now: number; next: number; digits?: number; less?: boolean; unit?: string }) {
+  const same = number(now, digits) === number(next, digits);
+  return <div><dt>{name}</dt><dd className={same ? "" : next > now === less ? "worse" : "better"}>{number(next, digits)}{unit}{!same && <small>{number(now, digits)}</small>}</dd></div>;
 }
 
+const perSecond = (d: GunDef) => (d.dmg * d.pellets * (d.burst ?? 1) * d.rpm) / 60 / (1 + d.charge);
+
 function GunBench({ game }: { game: Game }) {
+  const [open, setOpen] = useState<FitSlot>("barrel");
+  const [over, setSeen] = useState<FitDef | "temper" | null>(null);
   const p = game.profile;
   const { combat } = game;
   if (!combat) return null;
   const { id } = combat.slots[combat.cur];
   const gear: GunGear = p.gear[id] ?? { lvl: 0, fit: {} };
+  const slots = slotsOf(id);
+  const slot = slots.includes(open) ? open : slots[0];
+  // A part that left the screen under a still cursor never says goodbye.
+  const seen = over === "temper" || over?.slot === slot ? over : null;
+  const cost = TEMPER_COST[gear.lvl];
   const now = gunDef(id, gear);
-  const bare = gunDef(id);
-  const perSecond = (d: typeof now) => (d.dmg * d.pellets * (d.burst ?? 1) * d.rpm) / 60 / (1 + d.charge);
+  const next = seen === null || (seen === "temper" && cost === undefined) ? now
+    : gunDef(id, seen === "temper" ? { ...gear, lvl: gear.lvl + 1 } : { ...gear, fit: { ...gear.fit, [seen.slot]: seen.id } });
+  const note = seen !== null && seen !== "temper" ? seen : FITS.find((f) => f.id === gear.fit[slot]);
+  const look = (what: FitDef | "temper") => ({
+    onMouseEnter: () => setSeen(what), onMouseLeave: () => setSeen(null), onFocus: () => setSeen(what), onBlur: () => setSeen(null),
+  });
   const change = (f: (g: GunGear) => void) => (q: Profile) => {
-    const next: GunGear = { lvl: gear.lvl, fit: { ...gear.fit } };
-    f(next);
-    q.gear[id] = next;
+    const g: GunGear = { lvl: gear.lvl, fit: { ...gear.fit } };
+    f(g);
+    q.gear[id] = g;
   };
   const pick = (f: FitDef) => {
     if (gear.fit[f.slot] === f.id) {
@@ -107,52 +120,56 @@ function GunBench({ game }: { game: Game }) {
       change((g) => { g.fit[f.slot] = f.id; })(q);
     });
   };
-  const cost = TEMPER_COST[gear.lvl];
   return (
     <div className="scroll bench">
       <div className="bench-hands">
         {combat.slots.map((s, i) => (
           <button key={s.id} className="slot" aria-pressed={combat.cur === i} style={tone(WEAPONS[s.id].color)} onClick={() => game.handTo(i === 0 ? 0 : 1)}>
-            <Gun id={s.id} /><span><small>В руках</small><b>{WEAPONS[s.id].name}</b></span>
+            <Gun id={s.id} /><span><small>{i ? "Второе" : "Первое"}</small><b>{WEAPONS[s.id].name}</b></span>
           </button>
         ))}
       </div>
-      <div className="plate temper" style={tone(WEAPONS[id].color)}>
-        <dl className="gauges">
-          <Gauge name="Урон в секунду" now={perSecond(now)} bare={perSecond(bare)} />
-          {now.kind !== "melee" && (
-            <>
-              <Gauge name="Магазин" now={now.mag} bare={bare.mag} />
-              <Gauge name="Перезарядка" now={now.reload} bare={bare.reload} digits={2} less unit=" с" />
-            </>
-          )}
-          <Gauge name="Дальность" now={now.range} bare={bare.range} unit=" м" />
-          <Gauge name="Крит" now={now.crit * 100} bare={bare.crit * 100} unit="%" />
-        </dl>
-        <div>
-          <b>Закалка <Lamps n={gear.lvl} max={TEMPER_MAX} label="Закалка" /></b>
-          <span>Каждая ступень: +{TEMPER_DMG * 100}% урона этому оружию</span>
-          <button className="primary" disabled={cost === undefined || p.parts < cost} onClick={() => pay(game, "parts", cost, "tree_buy", change((g) => { g.lvl++; }))}>{cost === undefined ? "Закалено" : <>Закалить <Part />{cost}</>}</button>
-        </div>
+      <dl className="bench-stats">
+        <Gauge name="Урон в секунду" now={perSecond(now)} next={perSecond(next)} />
+        {now.kind !== "melee" && (
+          <>
+            <Gauge name="Магазин" now={now.mag} next={next.mag} />
+            <Gauge name="Перезарядка" now={now.reload} next={next.reload} digits={2} less unit=" с" />
+          </>
+        )}
+        <Gauge name="Дальность" now={now.range} next={next.range} unit=" м" />
+        <Gauge name="Крит" now={now.crit * 100} next={next.crit * 100} unit="%" />
+      </dl>
+      <div className="temper" style={tone(WEAPONS[id].color)}>
+        <b>Закалка <Lamps n={gear.lvl} max={TEMPER_MAX} label="Закалка" /></b>
+        <span>+{TEMPER_DMG * 100}% урона</span>
+        <button className="primary" aria-disabled={cost === undefined || p.parts < cost} {...look("temper")} onClick={() => { if (cost !== undefined) pay(game, "parts", cost, "tree_buy", change((g) => { g.lvl++; })); }}>{cost === undefined ? "Закалено" : <>Закалить <Part />{cost}</>}</button>
       </div>
-      {slotsOf(id).map((slot) => (
-        <section key={slot}>
-          <h3>{FIT_NAMES[slot]}</h3>
-          <div className="fits">
-            {FITS.filter((f) => f.slot === slot).map((f) => {
-              const on = gear.fit[slot] === f.id;
-              const own = p.fits.includes(f.id);
-              return (
-                <button key={f.id} className={`fit ${on ? "on" : ""} ${own ? "" : "shut"}`} aria-pressed={on} disabled={!own && p.parts < f.cost} style={tone(f.color)} onClick={() => pick(f)}>
-                  <Art id={f.art} /><b>{f.name}</b><span>{f.plus}</span><small>{f.minus}</small>
-                  <em>{on ? "Стоит" : own ? "Поставить" : <><Part />{f.cost}</>}</em>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ))}
-      <p className="muted">Купленный обвес подходит ко всему оружию и остаётся навсегда.</p>
+      <div className="sockets" role="tablist" aria-label="Обвес">
+        {slots.map((k) => {
+          const f = FITS.find((x) => x.id === gear.fit[k]);
+          return (
+            <button key={k} role="tab" className="socket" aria-selected={k === slot} style={tone(f?.color ?? "#9fb4e8")} onClick={() => setOpen(k)}>
+              {f ? <Art id={f.art} /> : <i />}<b>{FIT_NAMES[k]}</b><small>{f?.name ?? "пусто"}</small>
+            </button>
+          );
+        })}
+      </div>
+      <div className="fits">
+        {FITS.filter((f) => f.slot === slot).map((f) => {
+          const on = gear.fit[slot] === f.id;
+          const own = p.fits.includes(f.id);
+          return (
+            <button key={f.id} className={`fit ${on ? "on" : ""} ${own ? "" : "shut"}`} aria-pressed={on} aria-disabled={!own && p.parts < f.cost} aria-describedby="fit-note" style={tone(f.color)} {...look(f)} onClick={() => pick(f)}>
+              <Art id={f.art} /><b>{f.name}</b>
+              <em>{on ? "Стоит" : own ? "Поставить" : <><Part />{f.cost}</>}</em>
+            </button>
+          );
+        })}
+      </div>
+      <div className="fit-note" id="fit-note">
+        {note ? <><span>{note.plus}</span><small>{note.minus}</small></> : <p>Наведи на деталь, и увидишь, что она изменит. Купленная подходит ко всему оружию.</p>}
+      </div>
     </div>
   );
 }

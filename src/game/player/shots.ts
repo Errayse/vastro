@@ -336,10 +336,10 @@ export class Shots {
     if (s.kind === "arrow" && s.r > 0) {
       fx.explosion(s.p, s.r, OWN.arrow.color);
       audio.play("explosion", { at: s.p, vol: 0.55, rate: 1.3 });
-      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, this.defOf("arrow").dmg * 0.55 * s.dmg, "none", 6, false);
+      if (s.mine) this.g.boom(s.p, s.r / this.g.stats.aoe, this.defOf("arrow").dmg * 0.55 * s.dmg, "none", 6, false, this.defOf("arrow").id);
     } else if (s.kind === "ball" || s.kind === "mine") {
       const def = this.defOf(s.kind);
-      if (s.mine) this.g.boom(s.p, def.aoe, def.dmg * (s.kind === "ball" ? 0.8 : 1) * s.dmg, s.el === "none" ? "fire" : s.el, 12);
+      if (s.mine) this.g.boom(s.p, def.aoe, def.dmg * (s.kind === "ball" ? 0.8 : 1) * s.dmg, s.el === "none" ? "fire" : s.el, 12, true, def.id);
       if (s.mine) this.g.shakeAt(s.p, 0.5);
     } else if (s.kind === "disc") fx.burst(s.p, { n: 9, color: 0xffffff, color2: OWN.disc.color, speed: 6, size: 0.24, life: 0.4, streak: 1 });
     return false;

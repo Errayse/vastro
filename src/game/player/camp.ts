@@ -400,13 +400,13 @@ export class CampView {
       const at = (h: number) => ({ x: s.x, y: s.y + h, z: s.z });
       if (s.kind === "vera" || s.kind === "guest") {
         const n = this.news(s.kind);
-        if (n?.fresh) out.push({ p: at(2.35), label: n.who === "vera" ? "Вера" : CLASSES[n.who].name, color: "#ffd98a", icon: "quest", clampEdge: false, maxDist });
+        if (n?.fresh) out.push({ p: at(2.35), label: n.who === "vera" ? "Вера" : CLASSES[n.who].name, color: "#ffd98a", icon: "quest", clampEdge: false, maxDist, quiet: true });
       } else if (s.kind !== "fire") {
-        out.push({ p: at(s.kind === "mirror" ? 3 : 2.3), label: { bench: "Верстак", rack: "Стойка", mirror: "Зеркало", shop: "Лавка" }[s.kind], color: s.kind === "bench" ? "#ffb45c" : s.kind === "rack" ? "#ff9d8a" : "#8ff0ff", icon: "goal", clampEdge: false, maxDist });
+        out.push({ p: at(s.kind === "mirror" ? 3 : 2.3), label: { bench: "Верстак", rack: "Стойка", mirror: "Зеркало", shop: "Лавка" }[s.kind], color: s.kind === "bench" ? "#ffb45c" : s.kind === "rack" ? "#ff9d8a" : "#8ff0ff", icon: "goal", clampEdge: false, maxDist, quiet: true });
       }
     }
     const { line } = this.camp;
-    if (this.camp.targets.length) out.push({ p: { x: line.x, y: line.y + 2, z: line.z }, label: "Тир", color: "#7dffc8", icon: "goal", clampEdge: false, maxDist });
+    if (this.camp.targets.length) out.push({ p: { x: line.x, y: line.y + 2, z: line.z }, label: "Тир", color: "#7dffc8", icon: "goal", clampEdge: false, maxDist, quiet: true });
     return out;
   }
 
