@@ -9,6 +9,7 @@ import type { AbyssUi } from "./player/abyss";
 import type { PowerUi } from "./player/island";
 import type { Lesson } from "./player/lessons";
 import type { Reading } from "./player/meter";
+import type { Share } from "./player/tally";
 import type { Spoken } from "./story";
 import type { LobbyPlayer, Phase, RunResult } from "./sim/protocol";
 import type { CrewState } from "../lib/platform";
@@ -118,7 +119,7 @@ export interface UiState {
   locked: boolean;
   /** The big map covers the screen. */
   map: boolean;
-  end: (RunResult & { embers: number; xp: number; parts: number; levelUp: number; light: number; points: number; /** The dawn of the plot this victory brought. */ dawn: number; names: { slot: number; name: string; color: number; kills: number }[] }) | null;
+  end: (RunResult & { embers: number; xp: number; parts: number; levelUp: number; light: number; points: number; /** The dawn of the plot this victory brought. */ dawn: number; names: { slot: number; name: string; color: number; kills: number }[]; dealt: Share[]; /** The night this victory opened, by name. */ night: string; /** Weapons that grew in the run. */ mastery: { id: WeaponId; level: number }[] }) | null;
   profileRev: number;
 }
 

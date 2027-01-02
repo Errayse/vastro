@@ -434,7 +434,7 @@ export class Combat {
         for (let i = 0; i < def.pellets; i++) {
           const d = jitter(look, (def.spread + this.bloom) * (def.pellets > 1 ? lerp(1, steady, 0.4) : steady) + extra);
           const end = this.ray(eye, d, def, mul, def.bounce ?? 0, ends);
-          if (def.burst && this.burst === 0) this.g.boom(end, def.aoe, def.dmg * 0.8 * mul, this.rollElement(def), 5);
+          if (def.burst && this.burst === 0) this.g.boom(end, def.aoe, def.dmg * 0.8 * mul, this.rollElement(def), 5, true, def.id);
           ends.push(end);
           fx.beam(muzzle, end, def.color, def.id === "rail" ? 0.22 : 0.05, def.id === "rail" ? 0.3 : 0.075);
         }
@@ -665,7 +665,7 @@ export class Combat {
     const burst = full ? 0.6 : move.burst;
     if (!burst) return;
     const p = { x: eye.x + look.x * reach * 0.6, y: Math.max(eye.y - 0.7 + look.y * reach * 0.6, body.p.y + 0.4), z: eye.z + look.z * reach * 0.6 };
-    this.g.boom(p, def.aoe, def.dmg * burst * mul, move.fire ? "fire" : "none", full ? 17 : 8);
+    this.g.boom(p, def.aoe, def.dmg * burst * mul, move.fire ? "fire" : "none", full ? 17 : 8, true, def.id);
     if (full) this.quake(def, { ...p, y: body.p.y }, def.aoe);
   }
 
@@ -711,7 +711,7 @@ export class Combat {
       return d - ENEMIES[v.type].r < r * 0.75 && this.g.world.clear(from, c) ? [{ v, c, d }] : [];
     }).sort((a, b) => a.d - b.d).slice(0, q.def.pierce + 1);
     this.wound(q.def, q.mul * (1 + 0.5 * drop), q.move, hits, true);
-    this.g.boom({ ...body.p, y: body.p.y + 0.5 }, r / stats.aoe, q.def.dmg * 0.5 * (q.move.burst ?? 0) * q.mul * (1 + 0.5 * drop), q.move.fire ? "fire" : "none", 12);
+    this.g.boom({ ...body.p, y: body.p.y + 0.5 }, r / stats.aoe, q.def.dmg * 0.5 * (q.move.burst ?? 0) * q.mul * (1 + 0.5 * drop), q.move.fire ? "fire" : "none", 12, true, q.def.id);
     this.quake(q.def, { ...body.p }, r);
     this.g.shake(0.35 + 0.3 * drop);
     this.g.send({ k: "fx", fx: { f: "slam", p: round(body.p), r: Math.min(40, r) } });
@@ -730,7 +730,7 @@ export class Combat {
     if (s.n < 8) return;
     this.pins.delete(v.id);
     this.g.audio.play("needle_pop", { at: p, vol: 0.9 });
-    this.g.boom(p, def.aoe, def.dmg * 9 * mul, "void", 3);
+    this.g.boom(p, def.aoe, def.dmg * 9 * mul, "void", 3, true, def.id);
   }
 
   private rollElement(def: GunDef): Element {
@@ -806,6 +806,8 @@ export class Combat {
     return e;
   }
 
+  /** The weapon whose blow is being counted; what the blow sets off is not its own. */
+  private by: WeaponId | null = null;
   /** `el` is what the shot carries. Shots that take time to arrive get it when they leave. */
   strike(v: EnemyView, def: GunDef, mul: number, weak: boolean, p: V3, el = this.rollElement(def), sure = false) {
     this.found = true;
@@ -813,6 +815,7 @@ export class Combat {
     if (v.type === "crab" && plated(v, this.g.body.p)) {
       this.g.audio.play("crab_block", { at: p, vol: 0.8, vary: 0.12, gap: 0.06 });
       this.g.fx.burst(p, { n: 5, color: 0xffffff, color2: 0x8ff0e0, speed: 7, size: 0.16, life: 0.25, streak: 1, gravity: 10 });
+      this.by = def.id;
       this.hit(v, def.dmg * mul * PLATE, false, "none", p, false, true);
       return;
     }
@@ -820,7 +823,9 @@ export class Combat {
     const body = this.g.body.p;
     const far = def.far !== 1 && Math.hypot(v.x - body.x, v.z - body.z) > FAR ? def.far : 1;
     const dmg = def.dmg * mul * far * (crit ? s.critMul : s.noncrit) * (weak ? def.weak : 1) * this.g.skills.opener(v);
+    this.by = def.id;
     this.hit(v, dmg, crit, el, p, true);
+    this.by = null;
     if (def.id !== "smg" || ++this.hive < KNACK.smg.row) return;
     this.hive = 0;
     const m = this.muzzle();
@@ -894,7 +899,10 @@ export class Combat {
     if (build.conductor && v.status & SF.shock) dmg *= 1.25;
     if (cold) dmg *= (1 + 0.18 * (build.brittle ?? 0)) * (crit && build.crack ? 1.35 : 1);
     this.hits.push([v.id, Math.round(dmg * 10) / 10 + (build.snuffer && !boss && v.hp < 0.14 ? 9e4 : 0), crit ? 1 : 0, ELEMENTS.indexOf(el)]);
-    this.g.meter.add(this.g.simTime, dmg * (v.status & SF.shock ? SHOCKED : 1) * (v.state === ES.frozen ? ICED : 1), crit);
+    const took = dmg * (v.status & SF.shock ? SHOCKED : 1) * (v.state === ES.frozen ? ICED : 1);
+    this.g.meter.add(this.g.simTime, took, crit);
+    if (!this.g.world.camp) this.g.tally.add(this.by ?? el, took);
+    this.by = null;
     v.flash = 1;
     const me = this.g.body.p;
     jolt(v, { x: p.x - me.x, z: p.z - me.z }, clamp((0.3 + dmg / 60) * (crit ? 1.25 : 1), 0.3, 1.5) * (dull ? 0.35 : 1));

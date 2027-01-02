@@ -15,7 +15,7 @@ import { FRESH, foulIn, holyOf, holyPrice, rollBoons, TIER, type Tier } from "./
 import { CHARM_BY_ID, finishFor, PARTS, PARTS_CAP, skinFor, skinIndex, SKINS } from "./data/gear";
 import { HOME, LEVELS } from "./data/levels";
 import { BOSS_TITLES, ENEMIES } from "./data/enemies";
-import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
+import { AIMS, DIFFICULTIES, kitOf, levelFromXp, loadProfile, masteryLevel, ownsWeapon, PLAYER_COLORS, saveProfile, takenBy, type Profile, type Settings } from "./data/meta";
 import { beltOf, TRIAL } from "./data/belts";
 import { DAWNS, LETTERS, QUEST_INFO, type Letter } from "./data/story";
 import { AFFIX, affixesOf, nameOf, RANKS, sizeOf, UNIQUES } from "./data/ranks";
@@ -25,7 +25,7 @@ import { CLASS_IDS, CLASSES, type ClassId } from "./data/classes";
 import { REACTIONS, SPELLS } from "./data/spells";
 import type { Talk } from "./data/talks";
 import { applyTree, flagsOf, UPGRADES, type Flag } from "./data/tree";
-import { DEEP_ARMS, ELEMENT_COLOR, ELEMENTS, isFlying, SHELF, WEAPONS, type Element, type WeaponId } from "./data/weapons";
+import { DEEP_ARMS, ELEMENT_COLOR, ELEMENTS, isFlying, SHELF, WEAPON_IDS, WEAPONS, type Element, type WeaponId } from "./data/weapons";
 import { AbyssView } from "./player/abyss";
 import { Body } from "./player/body";
 import { CampView, type Use } from "./player/camp";
@@ -35,6 +35,7 @@ import { Input } from "./player/input";
 import { IslandView } from "./player/island";
 import { Lessons, type Lesson } from "./player/lessons";
 import { Meter } from "./player/meter";
+import { Tally } from "./player/tally";
 import { Shots } from "./player/shots";
 import { Skills } from "./player/skills";
 import { Tricks } from "./player/tricks";
@@ -143,6 +144,9 @@ export class Game {
   readonly camp: CampView;
   readonly abyss: AbyssView;
   readonly meter = new Meter();
+  tally = new Tally();
+  /** Levels of the weapons when the run began. */
+  private startMastery: Profile["mastery"] = {};
   readonly stalls = new Stalls();
   enemies!: Enemies;
   combat: Combat | null = null;
@@ -860,6 +864,8 @@ export class Game {
       this.runParts = 0;
       this.delved = { embers: 0, light: 0, points: 0 };
       this.startLevel = levelFromXp(this.profile.xp);
+      this.tally = new Tally();
+      this.startMastery = { ...this.profile.mastery };
       for (const id of GIFTS) this.gifts[id] = 0;
       this.voice.reset();
       this.quests = 0;
@@ -1094,7 +1100,13 @@ export class Game {
 
   private finish(r: RunResult) {
     if (!this.playing) return;
+    const top = this.profile.maxDifficulty;
     const gain = this.bank(r.win, r);
+    const night = this.profile.maxDifficulty > top ? DIFFICULTIES[this.profile.maxDifficulty - 1]?.name ?? "" : "";
+    const mastery = WEAPON_IDS.flatMap((id) => {
+      const now = masteryLevel(this.profile.mastery[id] ?? 0);
+      return now > masteryLevel(this.startMastery[id] ?? 0) ? [{ id, level: now }] : [];
+    });
     const names = this.lobbyPlayers.map((p) => ({ slot: p.slot, name: p.name, color: p.color, kills: r.kills[p.slot] ?? 0 }));
     this.stopPlaying();
     this.overlay.clear();
@@ -1102,7 +1114,7 @@ export class Game {
     this.audio.setMusic(r.win ? "victory" : "defeat");
     this.voice.say(r.win ? "win" : "lose");
     if (r.win && this.profile.dawn === DAWNS.length) this.voice.say("coda");
-    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, end: { ...r, ...gain, dawn: this.profile.dawn, names } });
+    this.store.set({ screen: "end", modal: "none", hud: null, banner: null, build: this.buildList(), end: { ...r, ...gain, dawn: this.profile.dawn, names, dealt: this.tally.read(), night, mastery } });
     this.refreshKeepers();
   }
 
@@ -1222,6 +1234,7 @@ export class Game {
           // A mate's shot: nobody says where it came from, so it pushes the enemy back.
           jolt(v, { x: -Math.sin(v.yaw), z: -Math.cos(v.yaw) }, clamp(0.3 + dmg / 70, 0.3, 1.1));
           if (this.world.camp) this.meter.add(this.clock, dmg, crit === 1);
+          else this.tally.told(ELEMENTS[el] ?? "none", v, dmg, this.clock);
           overlay.number(center(v), dmg, crit === 1, hex(ELEMENT_COLOR[ELEMENTS[el] ?? "none"]), id + 1e5);
         }
         if (m.list.length) overlay.hitmark(false);
@@ -2028,8 +2041,10 @@ export class Game {
   volcano(dmg: number, el: Element): { dmg: number; el: Element } {
     return this.build.volcano ? { dmg: dmg * 1.6, el: el === "none" ? "fire" : el } : { dmg, el };
   }
-  boom(p: V3, r: number, dmg: number, el: Element, kb: number, fx = true) {
+  /** `by` is the weapon that set it off, if one did. */
+  boom(p: V3, r: number, dmg: number, el: Element, kb: number, fx = true, by?: WeaponId) {
     ({ dmg, el } = this.volcano(dmg, el));
+    if (by) this.tally.blast(by, el, p, r * this.stats.aoe, this.clock);
     this.send({ k: "boom", p, r: Math.min(40, r * this.stats.aoe), dmg: Math.round(dmg), el, kb, fx, rx: 1 + (this.build.alchemy ?? 0) });
   }
 
